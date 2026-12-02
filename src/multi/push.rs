@@ -1,6 +1,10 @@
 //! `push` (SPEC §8.2): publish project branches that are ahead, in dependency order. A rewritten branch is
-//! force-pushed only with the lease `update` recorded (§7.5); never a base or default branch, never a
-//! detached worktree. Every push names `origin` and full refs.
+//! force-pushed only with the lease `update` recorded (§7.5), and only from that rewrite or a descendant;
+//! never a base or default branch (configured, or advertised by the remote), never a detached worktree
+//! or one that isn't from the space's mirror. Every push goes to the repo's registered URL with an
+//! explicit `<tip>:refs/heads/<b>`, so no `origin` pushurl can redirect it.
+
+use std::path::Path;
 
 use anyhow::{Result, bail};
 
@@ -19,11 +23,12 @@ use crate::{error, git, lock};
 pub enum PushAction {
     Skip(String),
     UpToDate,
-    /// `git push [-u] origin refs/heads/<b>:refs/heads/<b>`; `upstream` = first push (sets `-u`).
+    /// `git push --no-follow-tags <url> <tip>:refs/heads/<b>`; `upstream` = first push (then set
+    /// `branch.<b>.remote/merge`, as `-u` would).
     Push {
         upstream: bool,
     },
-    /// `git push --force-with-lease=refs/heads/<b>:<oid> origin refs/heads/<b>:refs/heads/<b>`.
+    /// The same push with `--force-with-lease=refs/heads/<b>:<oid>`.
     ForceWithLease(String),
     Refuse(String),
 }
@@ -132,37 +137,108 @@ fn push_one(app: &App, space: &Space, p: &Project, r: &Name) -> Result<PushResul
             s.branch.as_deref().unwrap_or_default()
         )));
     }
-    let default = space
-        .cfg
-        .repos
-        .get(r)
-        .map_or(s.base.as_str(), |c| c.default.as_str());
+    let Some(reg) = space.cfg.repos.get(r) else {
+        return Ok(PushResult::Refused(format!(
+            "{r} is not registered in space {}; projectash repo add it, or drop it from the project",
+            space.name
+        )));
+    };
     let mirror = space.mirror(r);
-    let lease = lease_take(&mirror, &b)?;
-    let refspec = format!("refs/heads/{b}:refs/heads/{b}");
-    let mut args: Vec<String> = vec!["push".into(), "-q".into()];
-    match push_action(&s, default, lease.as_deref()) {
+    let lease = usable_lease(&s, &mirror, &b)?;
+    let (upstream, force) = match push_action(&s, &reg.default, lease.as_deref()) {
         PushAction::Skip(why) => return Ok(PushResult::Skipped(why)),
         PushAction::UpToDate => return Ok(PushResult::UpToDate),
         PushAction::Refuse(why) => return Ok(PushResult::Refused(why)),
-        PushAction::Push { upstream } => {
-            if upstream {
-                args.push("-u".into());
-            }
-        }
-        PushAction::ForceWithLease(oid) => {
-            args.push(format!("--force-with-lease=refs/heads/{b}:{oid}"));
-        }
+        PushAction::Push { upstream } => (upstream, None),
+        PushAction::ForceWithLease(oid) => (false, Some(oid)),
+    };
+    if let Some(why) = foreign_worktree(&s.path, &mirror)? {
+        return Ok(PushResult::Refused(why));
     }
-    args.extend(["origin".into(), refspec]);
-    app.out.step(&format!("pushing {r} ({b}) to origin…"));
-    let res = git::run(&s.path, &args);
-    Ok(match res {
-        Ok(_) => {
-            lease_clear(&mirror, &b)?;
-            PushResult::Pushed
-        }
-        Err(e) => PushResult::Failed(git::first_line(&e)),
+    let url = reg.url.as_str();
+    app.out.step(&format!("pushing {r} ({b}) to {url}…"));
+    if let Some(why) = remote_default_refusal(&s.path, url, &b)? {
+        return Ok(PushResult::Refused(why));
+    }
+    // Push the tip checked above, to the registered URL: never `origin`, whose pushurl could send it
+    // elsewhere, and never tags.
+    let mut args: Vec<String> = vec!["push".into(), "-q".into(), "--no-follow-tags".into()];
+    if let Some(oid) = &force {
+        args.push(format!("--force-with-lease=refs/heads/{b}:{oid}"));
+    }
+    args.extend([url.to_string(), format!("{}:refs/heads/{b}", s.tip)]);
+    if let Err(e) = git::run(&s.path, &args) {
+        return Ok(PushResult::Failed(git::first_line(&e)));
+    }
+    lease_clear(&mirror, &b)?;
+    // What `-u origin` would have done: the tracking ref, and the upstream on a first push.
+    let tracking = format!("refs/remotes/origin/{b}");
+    git::run(&s.path, ["update-ref", tracking.as_str(), s.tip.as_str()])?;
+    if upstream {
+        git::run(&s.path, ["config", &format!("branch.{b}.remote"), "origin"])?;
+        git::run(
+            &s.path,
+            [
+                "config",
+                &format!("branch.{b}.merge"),
+                &format!("refs/heads/{b}"),
+            ],
+        )?;
+    }
+    Ok(PushResult::Pushed)
+}
+
+/// The lease's expected remote commit, when `update` finished the rewrite it records and the local tip
+/// is that rewrite or builds on it. A pending lease, or one from a branch rewritten since, is no lease.
+fn usable_lease(s: &RepoState, mirror: &Path, b: &str) -> Result<Option<String>> {
+    let Some(l) = lease_take(mirror, b)? else {
+        return Ok(None);
+    };
+    let Some((expect, tip)) = l.promoted() else {
+        return Ok(None);
+    };
+    if !s.present || s.tip.is_empty() {
+        return Ok(None);
+    }
+    let descends = git::ok(
+        &s.path,
+        ["merge-base", "--is-ancestor", tip, s.tip.as_str()],
+    )?;
+    Ok(descends.then(|| expect.to_string()))
+}
+
+/// Why the worktree at `dir` isn't one of `mirror` (its git common dir is elsewhere), if it isn't.
+fn foreign_worktree(dir: &Path, mirror: &Path) -> Result<Option<String>> {
+    let common = git::run(
+        dir,
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    Ok((!same(Path::new(&common), mirror)).then(|| {
+        format!(
+            "{} is not a worktree of {} (its git dir is {common}); recreate it with projectash open",
+            dir.display(),
+            mirror.display()
+        )
+    }))
+}
+
+/// Why `b` must not be pushed to `url` after asking the remote for its default branch: it is that
+/// default, or the default can't be read.
+fn remote_default_refusal(dir: &Path, url: &str, b: &str) -> Result<Option<String>> {
+    Ok(match git::default_branch(dir, url) {
+        Ok(Some(d)) if d == b => Some(format!("{b} is the default branch of {url}; never pushed")),
+        Ok(Some(_)) => None,
+        Ok(None) => Some(format!(
+            "{url} advertises no default branch (HEAD); set one on the remote, then: projectash push"
+        )),
+        Err(e) => Some(format!(
+            "cannot read the default branch of {url} ({}); check the URL and your access, then: projectash push",
+            git::first_line(&e)
+        )),
     })
 }
 

@@ -208,7 +208,7 @@ work/hardware-encoding/
 │   ├── workspace.toml         # instance, space, project
 │   ├── notes.md -> <brain>/…/projects/hardware-encoding/notes.md
 │   ├── brain -> <brain root>
-│   ├── update.toml            # only while an update is paused on a conflict
+│   ├── update.toml            # only while an update runs or is paused
 ├── .claude/skills/<wf> -> <brain>/…/workflows/<wf>
 ├── .cargo/config.toml         # only if a hook wrote it
 ├── craft-libs/                # worktree
@@ -334,14 +334,18 @@ sync never changes a project branch.
 7.5 update: bring a project up to date with main
 Lock the workspace. Fetch, ignoring the TTL.
 Order the project's repos topologically by deps (libs before apps). Cycles are an error, and the message names the cycle.
+Before touching anything, refuse with exit 3 when a repo's worktree is missing, detached, on another branch than the project's, or has a rebase/merge in progress.
 For each repo whose base moved:
 Dirty: with --autostash / update.autostash, use git's --autostash; otherwise stop with exit 3 and list the dirty files.
-Run git rebase origin/<base> (or git merge origin/<base> with --merge / strategy = "merge").
-On conflict: write .projectash/update.toml (strategy, autostash, the repo it stopped in as current, and the repos remaining, done, unchanged and skipped) and exit 4, printing:
+Read origin/<base> once, then run git rebase <that commit> (or git merge with --merge / strategy = "merge").
+.projectash/update.toml holds the run (strategy, autostash, the repo being updated as current, and the repos remaining, done, unchanged and skipped). It is written before every git operation that changes a branch, with that operation as [step]: op (rebase or merge), branch, start (the tip before) and onto (the base commit). It is deleted when the run ends.
+Any stop after that is a pause: a conflict, git failing without one (git's reason is shown), or an autostash that git restored with conflicts (git exits 0 but unmerged files are left). A pause exits 4 and prints what stopped, git's reason, and the next line:
 effectcraft: conflict in src/render/blur.rs
-fix it, then: pa update --continue   (or --skip this repo, or --abort)
---continue runs git rebase --continue (or commits the merge) in the paused repo, then continues with the rest. --skip aborts that repo's rebase and moves on. --abort aborts the current repo; repos already done stay updated, and it says so.
-Before rewriting a branch that was already pushed, record the origin/<branch> commit it included in $XDG_STATE_HOME/projectash/leases.toml. The next push uses --force-with-lease=refs/heads/<b>:<that commit> and clears the lease on success; status shows ⇅ needs push. A diverged branch with no recorded lease was rewritten remotely, so push refuses it (§7.8).
+→ pa update --continue   (or --skip this repo, or --abort)
+--continue, --skip and --abort first check the paused repo against [step]: it must be on that branch, and any rebase/merge in progress must be that operation (same branch, same onto). Otherwise they refuse with exit 3 and change nothing.
+--continue then, in the paused repo: pauses again while files are unmerged; runs git rebase --continue (or commits the merge) when the operation is in progress; runs the operation again when the branch is still at start; counts it as updated when it already finished (say, before a crash); refuses when the branch moved anywhere else. Then it continues with the rest (after the preflight above for them).
+--skip aborts that repo's operation and moves on. --abort aborts the current repo without checking the repos not reached yet; repos already done stay updated, and it says so. Either keeps an operation that had already finished (it counts as updated).
+Leases: before a rebase that drops commits that were pushed, read origin/<branch> once; if it is in the start tip (or an earlier rewrite's lease still covers it and the start builds on that rewrite), record it as pending in $XDG_STATE_HOME/projectash/leases.toml. When the rebase finishes, the lease is promoted with the rewritten tip; --skip and --abort discard the pending lease. The next push uses --force-with-lease=refs/heads/<b>:<that commit>, only while the local tip is the rewritten tip or builds on it, and clears the lease on success; status shows ⇅ needs push. A diverged branch with no usable lease was rewritten remotely or by hand, so push refuses it (§7.8). Every read-modify-write of leases.toml holds leases.lock next to it.
 Summary per repo: updated / already current / skipped / conflict.
 7.6 Finishing: done
 
@@ -387,7 +391,8 @@ Want a shell? Pass one yourself: pa run -- sh -c 'cargo fmt && cargo clippy'.
 In work/main this is how you search or check across the whole suite.
 8.2 push
 
-For each repo with commits ahead of origin/<branch> (or with no remote branch yet): git push -u origin <branch>, using --force-with-lease with the lease recorded by §7.5 when it diverged. Never pushes a base or default branch, and never a detached worktree. Agents must ask the user before running it (stated in the generated AGENTS.md).
+For each repo with commits ahead of origin/<branch> (or with no remote branch yet): git push --no-follow-tags <registered url> <tip>:refs/heads/<branch>, using --force-with-lease=refs/heads/<branch>:<oid> with the lease recorded by §7.5 when it diverged. It pushes to the URL registered in space.toml, never through origin (whose pushurl could send it elsewhere), and only from a worktree whose git common dir is the space's mirror. After a successful push it sets refs/remotes/origin/<branch> to the pushed tip and, on the first push, branch.<branch>.remote/merge (what -u would do).
+Never pushes a base or default branch: a branch that is the configured default or the project base is skipped; then, right before pushing, it asks the remote (git ls-remote --symref <url> HEAD) and refuses when the branch is the remote's default or the default can't be read. Never pushes a detached worktree, or one on another branch. Agents must ask the user before running it (stated in the generated AGENTS.md).
 
 8.3 pr: linked PRs in merge order
 Push first (same rules as push).

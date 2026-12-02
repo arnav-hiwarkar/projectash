@@ -31,8 +31,9 @@ plain git: `cd app && git merge fix-x-2`.
 ## Keeping current
 - `projectash sync` fetches every mirror, refreshes `work/main` and every workspace's AGENTS.md. It never
   changes a project branch. `--all` covers every space.
-- `projectash update` stops on a conflict with exit 4. Fix the files, then
-  `projectash update --continue` (or `--skip` this repo, or `--abort`).
+- `projectash update` pauses with exit 4 on a conflict or when git stops. Fix it, then
+  `projectash update --continue` (or `--skip` this repo, or `--abort`). Leave the paused repo on its
+  project branch: update refuses to continue or abort a rebase/merge it didn't start.
 - A rebased branch that was already pushed shows `⇅`; the next `push` uses `--force-with-lease`.
 
 ## Safety

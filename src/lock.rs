@@ -81,6 +81,22 @@ fn workspace_path(state: &Path, space: &Name, project: &Name) -> PathBuf {
         .join(format!("{project}.lock"))
 }
 
+/// Held around a read-modify-write of `<state>/leases.toml`, which every project of every space shares.
+#[derive(Debug)]
+pub struct LeaseLock {
+    _file: File,
+    pub path: PathBuf,
+}
+
+/// `leases.lock` next to the leases file `leases`.
+pub fn leases(leases: &Path) -> Result<LeaseLock> {
+    let path = leases.with_file_name("leases.lock");
+    Ok(LeaseLock {
+        _file: take(&path)?,
+        path,
+    })
+}
+
 /// `config.lock` next to the user config file (`App::user_path`, already resolved), held around every
 /// user-config write. Re-read the config after taking it.
 pub fn config(user_path: &Path) -> Result<ConfigLock> {

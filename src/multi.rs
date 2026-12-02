@@ -14,7 +14,7 @@ pub use prblock::{BEGIN, END, block, body, title, with_block};
 #[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
 pub use topo::{cycle_message, find_cycle, order, topo, with_deps};
 
-pub use lease::{lease_record, lease_take};
+pub use lease::{lease_begin, lease_discard, lease_promote, lease_take};
 #[allow(unused_imports)] // packet pr calls these
 pub use push::{PushAction, PushResult, push_action, push_repos};
 
