@@ -6,7 +6,7 @@ the planner updates this table and writes the next briefs from the implementer's
 
 | M | Contents (SPEC §17) | Wave | Status | Plan | PR |
 |---|---|---|---|---|---|
-| M0 | Skeleton: clap tree, config, init, instance, context, ask, lock, output, prompt | A | planned | [M0.md](M0.md) | — |
+| M0 | Skeleton: clap tree, config, init, instance, context, ask, lock, output, prompt | A | in review | [M0.md](M0.md) | [#1](https://github.com/arnav-hiwarkar/projectash/pull/1) |
 | M1 | Spaces & mirrors: space, repo add/ls/rm, sync, save | B | planned | [M1.md](M1.md) | — |
 | M2 | Projects & worktrees, status/ls, done, context, hooks (may split M2a/M2b) | C | not planned | — | — |
 | M3 | Memory: learn, note, recall, resume, triage, log | D | not planned | — | — |
