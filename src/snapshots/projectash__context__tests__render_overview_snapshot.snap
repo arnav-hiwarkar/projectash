@@ -32,7 +32,7 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 Shared code goes in craft-libs, never copied into an app.
 
 ### Repo: effectcraft
-##### Testing
+#### Testing
 - Snapshot tests: `cargo insta review`.
 
 ## Learnings
@@ -44,14 +44,14 @@ Shared code goes in craft-libs, never copied into an app.
 - Metal shaders recompile on first run; the first frame is slow.
 
 ### Space: artcraft
-##### Builds
+#### Builds
 - Apps pin craft-libs by git rev; bump the rev after merging a lib change.
 
 ### Global
-##### Git
+#### Git
 - `git worktree prune` fixes stale worktree errors.
 
-##### Rust
+#### Rust
 - Run `cargo fmt` before committing.
 
 ## Workflows

@@ -1,0 +1,327 @@
+//! `context` and `path`: the generated workspace files, set up by hand (no `new` needed).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::common::Env;
+
+struct Fx {
+    env: Env,
+    brain: PathBuf,
+    code: PathBuf,
+    ws: PathBuf,
+}
+
+fn write(p: &Path, text: &str) {
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, text).unwrap();
+}
+
+/// `init`, a hand-written space `demo` with repo `libs`, and project `fix-x` with its workspace.toml.
+fn setup() -> Fx {
+    let env = Env::new();
+    env.run(&["init"]);
+    let brain = env.home.join("projectash").canonicalize().unwrap();
+    let code = env.root.join("code/demo");
+    fs::create_dir_all(&code).unwrap();
+    let space = brain.join("spaces/demo");
+    write(
+        &space.join("space.toml"),
+        &format!(
+            "root = \"{}\"\nowner = \"me\"\n\n[repos.libs]\nurl = \"git@github.com:me/libs.git\"\ndefault = \"main\"\n\n\
+             [repos.app]\nurl = \"https://github.com/me/app.git\"\ndefault = \"main\"\n",
+            code.display()
+        ),
+    );
+    let p = space.join("projects/fix-x");
+    write(
+        &p.join("project.toml"),
+        "name = \"fix-x\"\ncreated = \"2026-03-01\"\nblueprint = \"fix\"\n\n[repos.libs]\nbase = \"main\"\nbranch = \"fix-x\"\n",
+    );
+    write(&p.join("notes.md"), "# fix-x\n\n## Status\nstarted\n");
+    let ws = code.join("work/fix-x");
+    write(
+        &ws.join(".projectash/workspace.toml"),
+        "instance = \"main\"\nspace = \"demo\"\nproject = \"fix-x\"\n",
+    );
+    Fx {
+        env,
+        brain,
+        code,
+        ws,
+    }
+}
+
+impl Fx {
+    fn context(&self, extra: &[&str]) -> String {
+        let ws = self.ws.display().to_string();
+        let mut args = vec!["-C", ws.as_str(), "context"];
+        args.extend(extra);
+        self.env.run(&args)
+    }
+
+    fn agents(&self) -> String {
+        fs::read_to_string(self.ws.join("AGENTS.md")).unwrap()
+    }
+
+    fn skill(&self, dir: &str, name: &str, desc: &str) -> PathBuf {
+        let d = self.brain.join(dir).join("workflows").join(name);
+        write(
+            &d.join("SKILL.md"),
+            &format!("---\nname: {name}\ndescription: {desc}\n---\n# {name}\n"),
+        );
+        d
+    }
+
+    /// rules + learnings in every layer.
+    fn all_layers(&self) {
+        let b = &self.brain;
+        write(&b.join("global/rules.md"), "# Rules\n- RULE-GLOBAL\n");
+        write(&b.join("global/learnings.md"), "## Git\n- LEARN-GLOBAL\n");
+        write(&b.join("spaces/demo/rules.md"), "- RULE-SPACE\n");
+        write(&b.join("spaces/demo/learnings.md"), "- LEARN-SPACE\n");
+        write(&b.join("spaces/demo/repos/libs/rules.md"), "- RULE-REPO\n");
+        write(
+            &b.join("spaces/demo/repos/libs/learnings.md"),
+            "- LEARN-REPO\n",
+        );
+        let p = b.join("spaces/demo/projects/fix-x");
+        write(&p.join("rules.md"), "- RULE-PROJECT\n");
+        write(
+            &p.join("notes.md"),
+            "# fix-x\n\n## Status\nstarted\n\n## Learnings\n- LEARN-PROJECT\n",
+        );
+    }
+}
+
+fn at(text: &str, needle: &str) -> usize {
+    text.find(needle)
+        .unwrap_or_else(|| panic!("{needle:?} not in:\n{text}"))
+}
+
+#[test]
+fn context_writes_workspace_files() {
+    let fx = setup();
+    let out = fx.context(&[]);
+    assert!(out.starts_with("wrote "), "{out}");
+    assert!(out.contains("work/fix-x/AGENTS.md ("), "{out}");
+    let meta = fx.ws.join(".projectash");
+    let notes = fs::read_link(meta.join("notes.md")).unwrap();
+    assert!(notes.is_absolute());
+    assert_eq!(notes, fx.brain.join("spaces/demo/projects/fix-x/notes.md"));
+    let brain = fs::read_link(meta.join("brain")).unwrap();
+    assert_eq!(brain, fx.brain);
+    assert_eq!(
+        fs::read_link(fx.ws.join("CLAUDE.md")).unwrap(),
+        fx.ws.join("AGENTS.md")
+    );
+    let wt = fs::read_to_string(meta.join("workspace.toml")).unwrap();
+    assert!(wt.contains("project = \"fix-x\""), "{wt}");
+    let t = fx.agents();
+    assert!(t.contains("# fix-x · demo\n"), "{t}");
+    assert!(t.contains("| libs/ | me/libs | fix-x | main |"), "{t}");
+    assert!(t.contains("Repos in this space: app, libs."), "{t}");
+
+    // A stale symlink is replaced; running again is idempotent.
+    fs::remove_file(meta.join("brain")).unwrap();
+    std::os::unix::fs::symlink(&fx.code, meta.join("brain")).unwrap();
+    fx.context(&[]);
+    assert_eq!(fs::read_link(meta.join("brain")).unwrap(), fx.brain);
+}
+
+#[test]
+fn context_layers_in_order() {
+    let fx = setup();
+    fx.all_layers();
+    fx.skill("global", "wrap-up", "end of session");
+    fx.context(&[]);
+    let t = fx.agents();
+    let rules = at(&t, "## Rules\n");
+    let learn = at(&t, "## Learnings\n");
+    assert!(at(&t, "## Working with projectash") < rules);
+    let order = ["RULE-GLOBAL", "RULE-SPACE", "RULE-REPO", "RULE-PROJECT"];
+    assert!(rules < at(&t, order[0]));
+    for w in order.windows(2) {
+        assert!(at(&t, w[0]) < at(&t, w[1]), "{w:?}\n{t}");
+    }
+    assert!(at(&t, "RULE-PROJECT") < learn);
+    let order = ["LEARN-PROJECT", "LEARN-REPO", "LEARN-SPACE", "LEARN-GLOBAL"];
+    assert!(learn < at(&t, order[0]));
+    for w in order.windows(2) {
+        assert!(at(&t, w[0]) < at(&t, w[1]), "{w:?}\n{t}");
+    }
+    assert!(t.contains("### Global\n#### Git\n- LEARN-GLOBAL"), "{t}");
+    assert!(at(&t, "LEARN-GLOBAL") < at(&t, "## Workflows\n"));
+}
+
+#[test]
+fn context_explain_lists_files() {
+    let fx = setup();
+    fx.all_layers();
+    fx.skill("global", "review", "global review");
+    fx.skill("spaces/demo/repos/libs", "review", "libs review");
+    let out = fx.context(&["--explain"]);
+    let first = out.lines().next().unwrap();
+    assert!(first.starts_with("Global"), "{out}");
+    assert!(first.contains("rules"), "{out}");
+    assert!(first.contains("~/projectash/global/rules.md"), "{out}");
+    assert!(first.ends_with("inlined"), "{out}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("Repo: libs") && l.contains("learnings")),
+        "{out}"
+    );
+    assert!(
+        out.lines().any(|l| l.starts_with("workflow")
+            && l.contains("review")
+            && l.contains("Repo: libs")
+            && l.ends_with("(overrides Global)")),
+        "{out}"
+    );
+    assert!(out.contains("total "), "{out}");
+    assert!(out.contains(" of 48 KB"), "{out}");
+    assert!(!fx.ws.join("AGENTS.md").exists());
+}
+
+#[test]
+fn context_budget_references_global_learnings() {
+    let fx = setup();
+    fx.all_layers();
+    let big = format!(
+        "## Git\n{}\n## Rust\n- fmt first\n",
+        "- LEARN-GLOBAL a long line of advice\n".repeat(60)
+    );
+    write(&fx.brain.join("global/learnings.md"), &big);
+    let cfg = fx.brain.join("projectash.toml");
+    let text = fs::read_to_string(&cfg)
+        .unwrap()
+        .replace("context_kb = 48", "context_kb = 1");
+    fs::write(&cfg, text).unwrap();
+    fx.context(&[]);
+    let t = fx.agents();
+    assert!(!t.contains("LEARN-GLOBAL"), "{t}");
+    assert!(
+        t.contains("See ~/projectash/global/learnings.md (sections: Git, Rust)")
+            || t.contains(&format!(
+                "See {} (sections: Git, Rust)",
+                fx.brain.join("global/learnings.md").display()
+            )),
+        "{t}"
+    );
+    assert!(t.contains("RULE-GLOBAL"));
+    assert!(t.contains("LEARN-PROJECT"));
+    let out = fx.context(&["--explain"]);
+    assert!(
+        out.lines().any(|l| l.starts_with("Global")
+            && l.contains("learnings")
+            && l.ends_with("referenced")),
+        "{out}"
+    );
+    assert!(out.contains(" of 1 KB"), "{out}");
+}
+
+#[test]
+fn workflow_specific_layer_wins() {
+    let fx = setup();
+    fx.skill("global", "review", "global review");
+    let repo = fx.skill("spaces/demo/repos/libs", "review", "libs review");
+    fx.skill("spaces/demo/repos/app", "app-only", "not in this project");
+    fx.context(&[]);
+    let link = fx.ws.join(".claude/skills/review");
+    assert_eq!(fs::read_link(&link).unwrap(), repo);
+    assert!(!fx.ws.join(".claude/skills/app-only").exists());
+    let t = fx.agents();
+    assert!(
+        t.contains("- `review`: libs review (skill: .claude/skills/review)"),
+        "{t}"
+    );
+}
+
+#[test]
+fn refresh_removes_stale_skill_links_keeps_real_files() {
+    let fx = setup();
+    fx.skill("global", "keep", "kept");
+    let gone = fx.skill("global", "gone", "removed later");
+    fx.context(&[]);
+    let skills = fx.ws.join(".claude/skills");
+    assert_eq!(fs::read_link(skills.join("gone")).unwrap(), gone);
+    fs::remove_dir_all(&gone).unwrap();
+    // A real folder where a link belongs, and a foreign link: both left alone.
+    fs::remove_file(skills.join("keep")).unwrap();
+    write(&skills.join("keep/SKILL.md"), "mine\n");
+    std::os::unix::fs::symlink(&fx.code, skills.join("foreign")).unwrap();
+
+    let out = fx
+        .env
+        .cmd()
+        .args(["-C", &fx.ws.display().to_string(), "context"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("keep is a real file"), "{err}");
+    assert!(skills.join("gone").symlink_metadata().is_err());
+    assert_eq!(
+        fs::read_to_string(skills.join("keep/SKILL.md")).unwrap(),
+        "mine\n"
+    );
+    assert_eq!(fs::read_link(skills.join("foreign")).unwrap(), fx.code);
+}
+
+#[test]
+fn context_print_writes_nothing() {
+    let fx = setup();
+    let out = fx.context(&["--print"]);
+    assert!(out.starts_with("<!-- Generated by projectash."), "{out}");
+    assert!(out.contains("# fix-x · demo\n"));
+    assert!(!fx.ws.join("AGENTS.md").exists());
+    assert!(!fx.ws.join("CLAUDE.md").exists());
+    assert!(!fx.ws.join(".projectash/brain").exists());
+}
+
+#[test]
+fn context_outside_workspace_errors() {
+    let fx = setup();
+    let err = fx.env.fail(&["-s", "demo", "context"], 1);
+    assert!(
+        err.contains("no workspace here; cd into one or pass -C"),
+        "{err}"
+    );
+}
+
+#[test]
+fn path_variants() {
+    let fx = setup();
+    let path = |dir: &Path, args: &[&str]| fx.env.run_in(dir, args).trim().to_string();
+    let home = fx.env.home.clone();
+    assert_eq!(
+        path(&home, &["-s", "demo", "path", "fix-x"]),
+        fx.ws.display().to_string()
+    );
+    assert_eq!(
+        path(&home, &["-s", "demo", "path", "main"]),
+        fx.code.join("work/main").display().to_string()
+    );
+    assert_eq!(
+        path(&home, &["-s", "demo", "path"]),
+        fx.code.display().to_string()
+    );
+    assert_eq!(path(&fx.ws, &["path"]), fx.ws.display().to_string());
+
+    let out = fx
+        .env
+        .cmd()
+        .args(["-s", "demo", "path", "nope"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        fx.code.join("work/nope").display().to_string()
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("does not exist → projectash open nope"),
+        "{err}"
+    );
+}

@@ -1,0 +1,266 @@
+//! Generated workspace files (SPEC §4.6, §10.2, §10.3) and the `context` and `path` commands.
+
+use std::collections::BTreeMap;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow};
+
+use super::Project;
+use crate::brain;
+use crate::cli::{ContextArgs, PathArgs};
+use crate::config::WorkspaceToml;
+use crate::context::{self, ContextInput, Rendered, RepoRow};
+use crate::locate::{App, Instance, Space};
+use crate::lock;
+use crate::out;
+use crate::paths;
+
+/// Write every generated file of `p`'s workspace: `.projectash/workspace.toml`, the `notes.md` and `brain`
+/// symlinks, AGENTS.md, `CLAUDE.md -> AGENTS.md` and the workflow skill links. The caller holds the
+/// workspace lock. Real files where a link belongs are warned about and left alone.
+pub fn refresh(app: &App, inst: &Instance, space: &Space, p: &Project) -> Result<()> {
+    let meta = p.ws.join(".projectash");
+    std::fs::create_dir_all(&meta).with_context(|| format!("cannot create {}", meta.display()))?;
+    let wt = WorkspaceToml {
+        instance: inst.name.clone(),
+        space: space.name.clone(),
+        project: p.name.clone(),
+    };
+    let text = toml::to_string(&wt).context("cannot serialize workspace.toml")?;
+    write(&meta.join("workspace.toml"), &text)?;
+    link(app, &p.dir.join("notes.md"), &meta.join("notes.md"))?;
+    link(app, &inst.root, &meta.join("brain"))?;
+
+    let rendered = render(inst, space, p)?;
+    let agents = p.ws.join("AGENTS.md");
+    write(&agents, &rendered.text)?;
+    link(app, &agents, &p.ws.join("CLAUDE.md"))?;
+
+    let wanted: BTreeMap<&str, &Path> = rendered
+        .workflows
+        .iter()
+        .map(|w| (w.wf.name.as_str(), w.wf.dir.as_path()))
+        .collect();
+    for dir in &inst.cfg.agents.skills_dirs {
+        skills(app, inst, &p.ws.join(dir), &wanted)?;
+    }
+    Ok(())
+}
+
+/// Gather the layers and repo rows of `p` and render its AGENTS.md.
+fn render(inst: &Instance, space: &Space, p: &Project) -> Result<Rendered> {
+    let names: Vec<_> = p.cfg.repos.keys().cloned().collect();
+    let layers = brain::layers(inst, space, &names, Some(p))?;
+    let repos = p
+        .cfg
+        .repos
+        .iter()
+        .map(|(name, r)| RepoRow {
+            folder: name.to_string(),
+            slug: space
+                .cfg
+                .repos
+                .get(name)
+                .map_or_else(|| name.to_string(), |c| context::repo_slug(&c.url)),
+            branch: r.branch.clone(),
+            base: r.base.clone(),
+        })
+        .collect();
+    let skills_dir = inst
+        .cfg
+        .agents
+        .skills_dirs
+        .first()
+        .cloned()
+        .unwrap_or_else(|| ".claude/skills".into());
+    Ok(context::render(&ContextInput {
+        project: p.name.to_string(),
+        space: space.name.to_string(),
+        brain: paths::contract(&inst.root),
+        repos,
+        space_repos: space.cfg.repos.keys().cloned().collect(),
+        layers,
+        skills_dir,
+        budget_bytes: inst.cfg.budget.context_kb as usize * 1024,
+        overview: false,
+    }))
+}
+
+fn write(path: &Path, text: &str) -> Result<()> {
+    craft_atomic::atomic_write(path, text.as_bytes())
+        .with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Make `at` a symlink to `target`, replacing a symlink that points elsewhere. A real file or folder
+/// at `at` is never touched: warn and skip.
+fn link(app: &App, target: &Path, at: &Path) -> Result<()> {
+    match std::fs::read_link(at) {
+        Ok(cur) if cur == target => return Ok(()),
+        Ok(_) => std::fs::remove_file(at)
+            .with_context(|| format!("cannot replace the symlink {}", at.display()))?,
+        Err(_) if at.symlink_metadata().is_ok() => {
+            app.out.warn(&format!(
+                "{} is a real file, not a link to {}; left alone (move it away and run projectash context)",
+                paths::contract(at),
+                paths::contract(target)
+            ));
+            return Ok(());
+        }
+        Err(_) => {}
+    }
+    if let Some(dir) = at.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    std::os::unix::fs::symlink(target, at)
+        .with_context(|| format!("cannot link {} -> {}", at.display(), target.display()))
+}
+
+/// Link `<dir>/<name>` to each wanted workflow folder, then drop links in `dir` that point into the
+/// brain but are no longer wanted. Other entries are not ours and stay.
+fn skills(app: &App, inst: &Instance, dir: &Path, wanted: &BTreeMap<&str, &Path>) -> Result<()> {
+    for (name, target) in wanted {
+        if name.is_empty() || name.starts_with('.') || name.contains('/') {
+            app.out.warn(&format!(
+                "workflow name '{name}' in {} can't be a folder name; not linked (fix its SKILL.md name:)",
+                paths::contract(target)
+            ));
+            continue;
+        }
+        link(app, target, &dir.join(name))?;
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", dir.display())),
+    };
+    let roots = [
+        inst.root.clone(),
+        inst.root.canonicalize().unwrap_or_default(),
+    ];
+    for entry in entries {
+        let entry = entry.with_context(|| format!("cannot read {}", dir.display()))?;
+        let Ok(target) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        let name = entry.file_name();
+        let ours = roots
+            .iter()
+            .any(|r| !r.as_os_str().is_empty() && target.starts_with(r));
+        if ours && !name.to_str().is_some_and(|n| wanted.contains_key(n)) {
+            std::fs::remove_file(entry.path())
+                .with_context(|| format!("cannot remove {}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// `projectash context [--print|--explain]` (SPEC §10.2).
+pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
+    let loc = app.loc()?;
+    let name = match (&loc.workspace, &loc.project) {
+        (Some(_), Some(n)) => n.clone(),
+        _ => return Err(anyhow!("no workspace here; cd into one or pass -C")),
+    };
+    let inst = app.instance()?;
+    let space = app.space()?;
+    let p = Project::load(space, &name)?;
+    if a.print {
+        print!("{}", render(inst, space, &p)?.text);
+        return Ok(());
+    }
+    if a.explain {
+        return explain(app, inst, &render(inst, space, &p)?);
+    }
+    let _lock = lock::workspace(&space.name, &p.name)?;
+    refresh(app, inst, space, &p)?;
+    let len = std::fs::metadata(p.ws.join("AGENTS.md")).map_or(0, |m| m.len());
+    app.out.say(&format!(
+        "wrote {} ({})",
+        paths::contract(&p.ws.join("AGENTS.md")),
+        kb(len)
+    ));
+    Ok(())
+}
+
+fn explain(app: &App, inst: &Instance, r: &Rendered) -> Result<()> {
+    let mut rows: Vec<Vec<String>> = r
+        .report
+        .iter()
+        .map(|e| {
+            vec![
+                e.layer.clone(),
+                e.part.clone(),
+                paths::contract(&e.path),
+                kb(e.size),
+                if e.inlined { "inlined" } else { "referenced" }.into(),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        app.out.say("no rules or learnings files yet");
+    }
+    for line in out::table(&rows) {
+        app.out.say(&line);
+    }
+    rows = r
+        .workflows
+        .iter()
+        .map(|w| {
+            let mut row = vec!["workflow".into(), w.wf.name.clone(), w.layer.heading()];
+            if !w.overrides.is_empty() {
+                let beaten: Vec<String> = w.overrides.iter().map(|l| l.heading()).collect();
+                row.push(format!("(overrides {})", beaten.join(", ")));
+            }
+            row
+        })
+        .collect();
+    for line in out::table(&rows) {
+        app.out.say(&line);
+    }
+    app.out.say(&format!(
+        "total {} of {} KB",
+        kb(r.text.len() as u64),
+        inst.cfg.budget.context_kb
+    ));
+    app.out.next("projectash context");
+    Ok(())
+}
+
+/// Bytes as whole KB, rounded up (`0 KB` only for an empty file).
+fn kb(bytes: u64) -> String {
+    format!("{} KB", bytes.div_ceil(1024))
+}
+
+/// `projectash path [NAME]`: stdout only. NAME's workspace, else the current project's, else the space root.
+pub fn path(app: &App, a: &PathArgs) -> Result<()> {
+    let space = app.space()?;
+    let name = a.name.clone().or_else(|| app.loc().ok()?.project.clone());
+    let dir: PathBuf = match &name {
+        Some(n) => space.workspace(n),
+        None => space.root.clone(),
+    };
+    if !dir.exists() {
+        let fix = match &name {
+            Some(n) => format!("projectash open {n}"),
+            None => "projectash doctor".into(),
+        };
+        app.out
+            .warn(&format!("{} does not exist → {fix}", paths::contract(&dir)));
+    }
+    println!("{}", dir.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kb_rounds_up() {
+        assert_eq!(kb(0), "0 KB");
+        assert_eq!(kb(1), "1 KB");
+        assert_eq!(kb(1024), "1 KB");
+        assert_eq!(kb(1025), "2 KB");
+    }
+}
