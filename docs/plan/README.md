@@ -6,14 +6,15 @@ the planner updates this table and writes the next briefs from the implementer's
 
 | M | Contents (SPEC §17) | Wave | Status | Plan | PR |
 |---|---|---|---|---|---|
-| M0 | Skeleton: clap tree, config, init, instance, context, ask, lock, output, prompt | A | planned | [M0.md](M0.md) | — |
+| M0 | Skeleton: clap tree, config, init, instance, context, ask, lock, output, prompt | A | in progress | [M0.md](M0.md) | — |
 | M1 | Spaces & mirrors: space, repo add/ls/rm, sync, save | B | planned | [M1.md](M1.md) | — |
-| M2 | Projects & worktrees, status/ls, done, context, hooks (may split M2a/M2b) | C | not planned | — | — |
+| M2a | Workspaces & agent context: new, open, add, path, context (+explain), built-in project blueprints | C | planned | [M2a.md](M2a.md) | — |
+| M2b | State & lifecycle: model gather, merged detection, status, ls, done, main, sync refresh | C | planned | [M2b.md](M2b.md) | — |
 | M3 | Memory: learn, note, recall, resume, triage, log | D | not planned | — | — |
 | M4 | Setup & spawning: setup, import, repo create, blueprints | D | not planned | — | — |
-| M5 | Across repos: update, push, pr, run, fork, review | D | not planned | — | — |
+| M5 | Across repos: update, push, pr, run, fork, review, drop, rename (from M2) | D | not planned | — | — |
 | M6 | Views & shell: summary, board, --json docs, shell-init, completions, guide | D | not planned | — | — |
-| M7 | Maintenance: doctor, gc, schedule | D | not planned | — | — |
+| M7 | Maintenance: hooks + trust (from M2), doctor, gc, schedule | D | not planned | — | — |
 | M8 | Dashboard (ui) | E | not planned | — | — |
 | M9 | Ship: README, guides, install, release, examples; then remove `allow(dead_code)` | E | not planned | — | — |
 

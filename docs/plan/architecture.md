@@ -4,7 +4,7 @@ Read this with SPEC §16. Changing anything here means editing this file in the 
 ## Crate shape
 - One binary crate. `main.rs` carries `#![allow(dead_code)]` until the final M9 cleanup removes it and deletes leftovers.
 - Deps: M0 adds serde (derive), serde_json, toml, toml_edit, chrono (`serde`), anstyle; dev: tempfile, assert_cmd,
-  predicates, insta. M2 adds sha2, M6 clap_complete, M8 ratatui + crossterm. No other milestone edits Cargo.toml.
+  predicates, insta. M6 adds clap_complete, M7 sha2, M8 ratatui + crossterm. No other milestone edits Cargo.toml.
 - Commands: each handler is `pub fn <cmd>(app: &App, a: &<Cmd>Args) -> Result<()>`, or `(app)` if it takes no args.
   M0 writes the whole clap tree and the whole dispatch `match` in main.rs, with every handler stubbed in
   its owning module as `error::todo("status")`. Later milestones fill in bodies and do not touch dispatch.
@@ -26,7 +26,8 @@ Read this with SPEC §16. Changing anything here means editing this file in the 
 | space.rs | M1 | space new/ls, repo add/ls/rm, `ensure_mirrors()` |
 | sync.rs | M1 sync + fetch state, M5 update | `sync`, `fetch_if_stale`, `last_fetch`, `record_fetch`, `update` |
 | blueprint.rs | M1 `substitute`, M2 built-ins/apply, M4 user/path + ls/save | |
-| workspace.rs context.rs gh.rs model.rs views.rs | M2 (M6 adds board/summary to views.rs, model.rs) | |
+| workspace.rs context.rs gh.rs model.rs views.rs | M2a/M2b (M6 adds board/summary to views.rs, model.rs) | M2a: `Project`, `Start`, `create`, `refresh`; M2b: `model::project(s)`, gh PR cache |
+| hooks.rs | M2a seam (no-op), M7 trust + run | `run(app, space, Event, ws, project, repos)` |
 | memory.rs M3 · setup.rs M4 · multi.rs M5 (run/push/pr/fork/review) · shell.rs M0 prompt, M6 rest · doctor/gc/schedule.rs M7 · ui/ M8 | | |
 
 ## Core types (config.rs, locate.rs)
@@ -127,24 +128,23 @@ absolute paths (`/bin/sh`) or shell builtins. The gh stub sets PATH=/usr/bin:/bi
 answers from the first `responses/NNN.args` prefix match (`.out`, `.code`). No match exits 1. Later milestones stub `launchctl` the same way.
 
 ## Concurrency plan
-Waves, each merged to main before the next starts: **A** M0 → **B** M1 → **C** M2 (the M2 brief may split it
-into M2a/M2b, run back to back) → **D** M3 ∥ M4 ∥ M5 ∥ M6 ∥ M7 → **E** M8 ∥ M9, then the M9 dead-code cleanup last.
-Wave D/E agents each work in `git worktree add ../projectash-mN -b mN-<slug>`. Each copies the shared target dir
-with an APFS clone (`cp -cR /Users/ash/Projects/.projectash-target /Users/ash/Projects/.projectash-target-mN`)
-and uses it as CARGO_TARGET_DIR, so builds stay warm and don't wait on one cargo lock. Delete the copy after merge.
+Waves, each merged before the next: **A** M0 → **B** M1 → **C** M2a then M2b → **D** M3 ∥ M4 ∥ M5 ∥ M6 ∥ M7 → **E** M8 ∥ M9, then the M9 dead-code cleanup last.
+Wave D/E agents each work in `git worktree add ../projectash-mN -b mN-<slug>` and copy the shared target dir with an APFS clone (`cp -cR /Users/ash/Projects/.projectash-target /Users/ash/Projects/.projectash-target-mN`)
+and use it as CARGO_TARGET_DIR, so builds stay warm and don't wait on one cargo lock. Delete the copy after merge.
 
 Wave D ownership (files a milestone may create or edit; everything else is read-only to it):
 | M | owns | shared-file edits allowed |
 |---|---|---|
 | M3 memory | memory.rs, src/builtin/{brain,workflows}/**, tests/cli/memory.rs | its own builtin.rs section, docs/json.md section |
 | M4 setup | setup.rs, blueprint.rs, src/builtin/blueprints/basic/**, tests/cli/{setup,blueprint}.rs | `SetupArgs`/`Repo*Args`/`Blueprint*Args` in cli.rs, builtin.rs section |
-| M5 across | sync.rs, multi.rs, gh.rs, tests/cli/{multi,update}.rs | its own Args in cli.rs, docs/json.md section |
+| M5 across | sync.rs, multi.rs, gh.rs, tests/cli/{multi,update}.rs | its own Args in cli.rs, docs/json.md section, `drop`/`rename` stub bodies in workspace.rs |
 | M6 views | views.rs, shell.rs, model.rs (Board), locate.rs (name suggestions), docs/guide/*, docs/json.md frame, tests/cli/{views,shell}.rs | Cargo.toml (+clap_complete), builtin.rs guides section |
-| M7 maint | doctor.rs, gc.rs, schedule.rs, tests/cli/maint.rs | docs/json.md section |
+| M7 maint | doctor.rs, gc.rs, schedule.rs, hooks.rs, tests/cli/maint.rs | Cargo.toml (+sha2), docs/json.md section |
 
 Shared hot spots, and why they merge cleanly. M0 pre-creates dispatch, the clap tree, every test module file,
 and commented per-milestone sections in builtin.rs. M2 creates docs/json.md with one heading per milestone.
 model.rs, git.rs, brain.rs, workspace.rs and tests/common/mod.rs are frozen in wave D: wave-D helpers stay in
-the milestone's own module or test file. M2 must make `workspace::create` take per-repo start points and
-`blueprint::apply` take a vars slice, so M5's fork/review need no edits there. SPEC edits in wave D touch only
+the milestone's own module or test file. `workspace::create` takes per-repo `Start` points and
+`blueprint::apply` takes a vars slice, so M5's fork/review need no edits there. Exception: M5 fills in the `drop` and
+`rename` stubs in workspace.rs (deferred from M2), and M7 owns hooks.rs. SPEC edits in wave D touch only
 the milestone's own sections, plus new lines appended to §22.
