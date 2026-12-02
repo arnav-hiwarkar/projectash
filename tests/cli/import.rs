@@ -229,6 +229,80 @@ fn import_uses_reference_then_dissociates() {
     assert_eq!(env.git(&mirror, &["cat-file", "-t", &head]), "commit");
 }
 
+/// `old/<name>`: a clone made with `extra` clone flags of a remote whose history holds blobs the
+/// latest commit no longer uses, so a partial or shallow clone of it really lacks objects.
+fn thin_clone(env: &Env, old: &Path, name: &str, extra: &[&str]) -> String {
+    let url = env.remote(name);
+    env.commit_to(name, "main", "README.md", "second\n");
+    let head = env.commit_to(name, "main", "README.md", "third\n");
+    let mut args = vec!["clone", "-q"];
+    args.extend(extra);
+    args.extend([url.as_str(), name]);
+    env.git(old, &args);
+    head
+}
+
+#[test]
+fn import_partial_clone_makes_partial_mirror() {
+    let env = Env::new();
+    let code = env.space("demo", &[]);
+    let old = env.root.join("old");
+    fs::create_dir_all(&old).unwrap();
+    let head = thin_clone(&env, &old, "alpha", &["--filter=blob:none"]);
+    assert_eq!(
+        env.git(&old.join("alpha"), &["config", "remote.origin.promisor"]),
+        "true"
+    );
+    let before = snapshot(&old);
+
+    let o = import(&env, &[&old.display().to_string()]);
+    assert_eq!(o, "registered: alpha\n→ projectash main\n");
+    assert_eq!(snapshot(&old), before, "the imported folder changed");
+
+    let mirror = code.join("repos/alpha.git");
+    assert!(!mirror.join("objects/info/alternates").exists());
+    assert_eq!(
+        env.git(&mirror, &["config", "remote.origin.partialclonefilter"]),
+        "blob:none"
+    );
+    assert_eq!(
+        env.git(&mirror, &["rev-parse", "refs/remotes/origin/main"]),
+        head
+    );
+    let toml = space_toml(&env);
+    assert!(toml.contains("partial = true"), "{toml}");
+}
+
+#[test]
+fn import_shallow_clone_clones_from_url() {
+    let env = Env::new();
+    let code = env.space("demo", &[]);
+    let old = env.root.join("old");
+    fs::create_dir_all(&old).unwrap();
+    let head = thin_clone(&env, &old, "alpha", &["--depth", "1"]);
+    assert_eq!(
+        env.git(
+            &old.join("alpha"),
+            &["rev-parse", "--is-shallow-repository"]
+        ),
+        "true"
+    );
+    let before = snapshot(&old);
+
+    let o = import(&env, &[&old.display().to_string()]);
+    assert_eq!(o, "registered: alpha\n→ projectash main\n");
+    assert_eq!(snapshot(&old), before, "the imported folder changed");
+
+    let mirror = code.join("repos/alpha.git");
+    assert!(!mirror.join("shallow").exists(), "the mirror is shallow");
+    assert_eq!(
+        env.git(&mirror, &["rev-parse", "refs/remotes/origin/main"]),
+        head
+    );
+    env.git(&mirror, &["fsck", "--connectivity-only"]);
+    assert!(!space_toml(&env).contains("partial = true"));
+}
+
 /// Two imports on one day get their own batch folders and inbox lines: the second never overwrites
 /// or re-announces the first.
 #[test]
