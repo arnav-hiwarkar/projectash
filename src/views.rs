@@ -1,6 +1,7 @@
 //! Views: status, ls, board and the no-argument summary (SPEC §11). Owners: M2, M6.
 
 pub mod fmt;
+pub mod render;
 
 use anyhow::{Result, bail};
 

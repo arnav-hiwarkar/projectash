@@ -1,0 +1,12 @@
+---
+source: src/views/render.rs
+expression: "text(render_status(&s, now(), &Out::default()))"
+---
+fix-x · demo · fix · 6d · notes updated 1d ago
+
+ repo         branch     ↑  ↓main  local  PR
+ craft-libs   ash/fix-x  3  0      clean  #88   open   ✓ checks
+ effectcraft  ash/fix-x  5  12     ● 2    #412  draft  ✗ checks
+ filmcraft    ash/fix-x  0  4      clean  —
+
+ inbox: 2 from this project · issues: storytold/effectcraft#301 open, ENG-7

@@ -1,0 +1,8 @@
+---
+source: src/views/render.rs
+expression: "text(render_ls(&ps, now(), &Out::default()))"
+---
+ project                 blueprint  repos  ↑  local  PRs          touched
+ hardware-encoding       feature    3      8  ● 1    1 open 1 dr  1d
+ blur-edge               fix        1      1  clean  ✓ merged     2d       → done
+ review-effectcraft-412  review     1      0  clean  —            21d      stale
