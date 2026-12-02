@@ -1,0 +1,131 @@
+# projectash
+
+Shared, self-improving memory for coding agents, and one-command multi-repo workspaces to use it in.
+
+projectash is a CLI for macOS and Linux. It keeps your agents' rules, learnings, workflows and project
+notes in one git repo of plain markdown (the *brain*), and builds disposable workspaces of git worktrees
+across 1..n repos, each with a generated `AGENTS.md`, so every agent session starts with the right context.
+It never calls an LLM: agents do the thinking, projectash is the plumbing.
+
+> **Status:** pre-1.0, under active development. Not every command below works yet; see
+> [docs/plan/README.md](docs/plan/README.md) for what has landed. [docs/SPEC.md](docs/SPEC.md) is the design.
+
+## Why
+
+- **Agents forget.** What one session learns ("the blur kernel assumes premultiplied alpha") is gone by the
+  next. projectash gives every session the same layered memory (global → space → repo → project) and a
+  one-line way to write back to it (`pa learn`).
+- **Real work spans repos.** A fix that starts in an app ends up in a shared library. projectash puts all the
+  repos for a piece of work in one folder on one branch, rebases them in dependency order and opens linked
+  PRs in merge order.
+- **Workspaces are disposable.** Worktrees come from shared bare mirrors, so a new workspace is cheap and
+  deleting one loses nothing: the brain is the source of truth, and a new machine rebuilds from it.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/arnav-hiwarkar/projectash/main/install.sh | sh
+```
+
+This downloads the latest release for your platform (macOS or Linux, x86_64 or aarch64), verifies its
+sha256 and installs `projectash` to `~/.local/bin`. Set `PROJECTASH_INSTALL_DIR` to install elsewhere and
+`PROJECTASH_VERSION=v0.1.0` to pin a release. From source (Rust 1.95+):
+
+```sh
+cargo install --git https://github.com/arnav-hiwarkar/projectash projectash
+```
+
+Homebrew: a tap is planned; until then use the script or cargo.
+
+Then add shell integration (the `pa` shortcut, `pa cd`, completions) to your rc file:
+
+```sh
+eval "$(projectash shell-init zsh)"    # or bash; fish: projectash shell-init fish | source
+```
+
+Requires `git`; `gh` is used for PRs and reviews when present.
+
+## The one-minute tour
+
+```sh
+projectash setup                                  # brain, first space, repos, agent tool — guided
+pa new blur-edge effectcraft --open               # project from the "fix" blueprint, opens in your agent tool
+pa add craft-libs                                 # turns out the fix belongs in libs too
+pa learn --to repo:effectcraft "Blur kernel assumes premultiplied alpha"
+pa update                                         # rebase every repo onto latest main, libs first
+pa push && pa pr                                  # push all, open linked PRs in merge order
+pa                                                # where am I, what's next
+pa done blur-edge                                 # safe cleanup once merged
+pa triage                                         # weekly: agents fold learnings into the brain
+```
+
+Vocabulary: an **instance** (brain) holds **spaces** (a code root such as `~/Projects/artCraft`), which hold
+**repos** and **projects**. Knowledge lives in **layers**; agents append to the **inbox**; **blueprints** are
+reusable starting points for spaces, projects and new repos.
+
+## Playbooks
+
+**First run.** `projectash setup` walks you through brain location, a space, importing repos (and their
+existing memory files), cloning, shell integration and background sync. Then `pa open main`, open the
+brain in your agent tool and run `pa triage` to file the imported memory.
+
+**A fix that grows into a cross-repo change.**
+
+```sh
+pa new blur-edge effectcraft --open
+pa add craft-libs                 # same branch, appears in the open folder
+pa run -- cargo test              # run in every repo of the project
+pa push && pa pr                  # craft-libs PR first; effectcraft's says "merge after craft-libs#88"
+pa done blur-edge                 # after both merge
+```
+
+**Long cross-repo project.**
+
+```sh
+pa new hardware-encoding effectcraft filmcraft --blueprint feature
+pa resume                         # every session starts here
+pa update                         # libs first, then apps; on conflict: fix → pa update --continue
+pa status
+```
+
+**Two agents, two approaches.** `pa fork hardware-encoding-vt --open` gives agent B its own worktrees;
+merge the winner into the parent, then `pa done hardware-encoding-vt --force`.
+
+**PR review.**
+
+```sh
+pa review effectcraft 412 --open
+pa learn --to repo:effectcraft "Timeline tests need FFMPEG_PATH set"
+pa done review-effectcraft-412
+```
+
+**Reuse a pattern.** `pa blueprint save suite-feature --from hardware-encoding`, then
+`pa new plugin-system --blueprint suite-feature`. New repo: `pa repo create texturecraft-cli --blueprint rust-app`.
+
+**Routines.** Weekly: `pa board` → `pa gc` → `pa triage` in a brain session → `pa save`.
+Second machine: `projectash setup --from git@github.com:me/projectash-brain.git`, then `pa open <project>`.
+Unrelated work: `pa space new personal --root ~/Projects/personal` (global knowledge applies; space knowledge stays put).
+
+## Using it with agent tools
+
+- **Any tool:** open the workspace folder (`pa open NAME`). The tool reads the generated `AGENTS.md`
+  (or `CLAUDE.md`, a symlink to it). Set `agents.open` in `projectash.toml` to launch your tool directly.
+- **Claude Code:** reads `CLAUDE.md` and the linked `.claude/skills/`; global rules reach every session via
+  `~/.claude/CLAUDE.md` (offered by `setup`).
+- **Codex and others:** read `AGENTS.md`; add their skills folder to `agents.skills_dirs`.
+- **T3 Code:** one T3 Code project per long-lived projectash project, one for `work/main`, one for the brain.
+  Short projects (fix, review): `--open`, then remove the T3 Code project after `pa done`.
+- **Agents calling projectash:** `resume`, `status`, `learn`, `note`, `recall`, `add`, `run` and `context`
+  are safe and never prompt without a TTY. Every prompt has a flag; `--yes` or non-TTY stdin never prompts.
+- **Parallel agents:** one worktree per agent; use `pa fork` for sibling attempts. Locks keep concurrent
+  projectash processes from corrupting the brain or a workspace.
+
+projectash never edits a repo's tracked files, never pushes or resets a base branch, and refuses to delete
+unmerged or dirty work without `--force`. Publishing (`push`, `pr`) is always explicit.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your
+option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this
+work, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or
+conditions.
