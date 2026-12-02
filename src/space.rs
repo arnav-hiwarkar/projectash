@@ -260,7 +260,7 @@ pub fn create(
     let l = lock::brain(&inst.root)?;
     exists()?;
     let shown = paths::contract(root);
-    blueprint::apply(
+    blueprint::apply_space(
         &l,
         &bp,
         &dir,
