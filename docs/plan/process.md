@@ -36,8 +36,9 @@ truth); GitHub mirrors it so the work in flight is visible: one issue per packet
 - Load average over 14, or free+inactive memory under 3 GB: no new builds start until it drops.
 
 ## Compute split
-- **Local (cheap, incremental):** `cargo fmt`, `cargo check --all-targets`, the tests for your area (under ~1 min).
-- **CI (heavy):** clippy, the full suite, the minimal build, anything long (release timing, stress tests go in a
+- **Local (cheap, incremental):** `cargo fmt`, `cargo check --all-targets`, incremental clippy right before each push,
+  the tests for your area (under ~1 min).
+- **CI (heavy):** the full suite, the minimal build, clippy again, anything long (release timing, stress tests go in a
   PR-triggered or `workflow_dispatch` job). Wait with `gh pr checks <n> --watch` and fix what fails.
 
 ## Conflict rules
