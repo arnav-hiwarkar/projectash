@@ -1,0 +1,15 @@
+---
+source: tests/cli/shell.rs
+expression: ends(&out)
+---
+function pa; if test "$argv[1]" = cd; set -l d (command projectash path $argv[2..-1]); and cd $d; else; command projectash $argv; end; end
+# Print an optspec for argparse to handle cmd's options that are independent of any subcommand.
+function __fish_projectash_global_optspecs
+    string join \n i/instance= s/space= q/quiet y/yes json no-fetch C= h/help V/version
+end
+...
+complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from blueprint" -f -a "save" -d 'Capture a project as a blueprint'
+complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from schedule" -f -a "on" -d 'Turn background sync on'
+complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from schedule" -f -a "off" -d 'Turn background sync off'
+complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from schedule" -f -a "status" -d 'Show background sync status'
+complete -c pa -w projectash

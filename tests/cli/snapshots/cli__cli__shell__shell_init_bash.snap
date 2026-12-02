@@ -1,0 +1,15 @@
+---
+source: tests/cli/shell.rs
+expression: ends(&out)
+---
+pa() { if [ "$1" = cd ]; then shift; local d; d="$(command projectash path "$@")" && cd "$d"; else command projectash "$@"; fi; }
+_projectash() {
+    local i cur prev opts cmd
+    COMPREPLY=()
+    if [[ "${BASH_VERSINFO[0]}" -ge 4 ]]; then
+...
+    complete -F _projectash -o nosort -o bashdefault -o default projectash
+else
+    complete -F _projectash -o bashdefault -o default projectash
+fi
+complete -o bashdefault -o default -F _projectash pa

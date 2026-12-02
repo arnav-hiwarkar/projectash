@@ -4,11 +4,18 @@
 use crate::cli::ShellKind;
 
 /// The `<name>` shell function: `<name> cd ARGS` cds into `projectash path ARGS`, anything else runs projectash.
+/// zsh first loads compinit if needed: the clap script that follows calls `compdef`.
 pub fn function(kind: ShellKind, name: &str) -> String {
+    let posix = format!(
+        "{name}() {{ if [ \"$1\" = cd ]; then shift; local d; d=\"$(command projectash path \"$@\")\" && cd \"$d\"; else command projectash \"$@\"; fi; }}\n"
+    );
     match kind {
-        ShellKind::Zsh | ShellKind::Bash => format!(
-            "{name}() {{ if [ \"$1\" = cd ]; then shift; local d; d=\"$(command projectash path \"$@\")\" && cd \"$d\"; else command projectash \"$@\"; fi; }}\n"
-        ),
+        ShellKind::Zsh => {
+            format!(
+                "(( $+functions[compdef] )) || {{ autoload -Uz compinit && compinit; }}\n{posix}"
+            )
+        }
+        ShellKind::Bash => posix,
         ShellKind::Fish => format!(
             "function {name}; if test \"$argv[1]\" = cd; set -l d (command projectash path $argv[2..-1]); and cd $d; else; command projectash $argv; end; end\n"
         ),
@@ -18,9 +25,7 @@ pub fn function(kind: ShellKind, name: &str) -> String {
 /// The lines after the completion script that attach projectash's completions to `<name>`.
 pub fn wiring(kind: ShellKind, name: &str) -> String {
     match kind {
-        ShellKind::Zsh => format!(
-            "(( $+functions[compdef] )) || {{ autoload -Uz compinit && compinit; }}\ncompdef {name}=projectash\n"
-        ),
+        ShellKind::Zsh => format!("compdef {name}=projectash\n"),
         ShellKind::Bash => format!("complete -o bashdefault -o default -F _projectash {name}\n"),
         ShellKind::Fish => format!("complete -c {name} -w projectash\n"),
     }
@@ -34,17 +39,17 @@ mod tests {
 
     #[test]
     fn function_snapshots() {
-        insta::assert_snapshot!(function(ShellKind::Zsh, "pa"), @r#"pa() { if [ "$1" = cd ]; then shift; local d; d="$(command projectash path "$@")" && cd "$d"; else command projectash "$@"; fi; }"#);
+        insta::assert_snapshot!(function(ShellKind::Zsh, "pa"), @r#"
+        (( $+functions[compdef] )) || { autoload -Uz compinit && compinit; }
+        pa() { if [ "$1" = cd ]; then shift; local d; d="$(command projectash path "$@")" && cd "$d"; else command projectash "$@"; fi; }
+        "#);
         insta::assert_snapshot!(function(ShellKind::Bash, "pa"), @r#"pa() { if [ "$1" = cd ]; then shift; local d; d="$(command projectash path "$@")" && cd "$d"; else command projectash "$@"; fi; }"#);
         insta::assert_snapshot!(function(ShellKind::Fish, "pa"), @r#"function pa; if test "$argv[1]" = cd; set -l d (command projectash path $argv[2..-1]); and cd $d; else; command projectash $argv; end; end"#);
     }
 
     #[test]
     fn wiring_snapshots() {
-        insta::assert_snapshot!(wiring(ShellKind::Zsh, "pa"), @r"
-        (( $+functions[compdef] )) || { autoload -Uz compinit && compinit; }
-        compdef pa=projectash
-        ");
+        insta::assert_snapshot!(wiring(ShellKind::Zsh, "pa"), @"compdef pa=projectash");
         insta::assert_snapshot!(wiring(ShellKind::Bash, "pa"), @"complete -o bashdefault -o default -F _projectash pa");
         insta::assert_snapshot!(wiring(ShellKind::Fish, "pa"), @"complete -c pa -w projectash");
     }

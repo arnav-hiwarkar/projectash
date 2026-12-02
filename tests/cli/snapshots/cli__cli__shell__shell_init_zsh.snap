@@ -1,0 +1,15 @@
+---
+source: tests/cli/shell.rs
+expression: ends(&out)
+---
+(( $+functions[compdef] )) || { autoload -Uz compinit && compinit; }
+pa() { if [ "$1" = cd ]; then shift; local d; d="$(command projectash path "$@")" && cd "$d"; else command projectash "$@"; fi; }
+#compdef projectash
+
+autoload -U is-at-least
+...
+    _projectash "$@"
+else
+    compdef _projectash projectash
+fi
+compdef pa=projectash

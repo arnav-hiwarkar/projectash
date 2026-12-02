@@ -2,15 +2,15 @@
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use clap::CommandFactory;
 
-use crate::cli::{CompletionsArgs, GuideArgs, ShellInitArgs};
+use crate::cli::{Cli, CompletionsArgs, GuideArgs, ShellInitArgs, ShellKind};
 use crate::config::{self, WorkspaceToml};
 use crate::error;
 use crate::locate::App;
 
 mod init;
-#[allow(unused_imports)] // until the shell packet prints them
 pub use init::{function, wiring};
 
 /// `space/project` for the workspace containing `cwd`, if any. Walks up and reads one TOML; no git.
@@ -33,12 +33,42 @@ pub fn prompt() {
     }
 }
 
-pub fn shell_init(_app: &App, _a: &ShellInitArgs) -> Result<()> {
-    error::todo("shell-init")
+/// The function, then clap's completion script, then the lines attaching it to the function's name.
+/// The name is the instance's `views.shortcut`; with no instance (or a broken one) it is `pa`.
+pub fn shell_init(app: &App, a: &ShellInitArgs) -> Result<()> {
+    let name = app
+        .instance()
+        .map(|i| i.cfg.views.shortcut.clone())
+        .unwrap_or_else(|_| "pa".into());
+    let mut text = function(a.shell, &name);
+    text.push_str(&completion_script(a.shell)?);
+    text.push_str(&wiring(a.shell, &name));
+    emit(&text)
 }
 
-pub fn completions(_app: &App, _a: &CompletionsArgs) -> Result<()> {
-    error::todo("completions")
+pub fn completions(_app: &App, a: &CompletionsArgs) -> Result<()> {
+    emit(&completion_script(a.shell)?)
+}
+
+/// Write to stdout; a closed pipe (`| head`) is not an error.
+fn emit(text: &str) -> Result<()> {
+    use std::io::Write;
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        r => r.context("cannot write to stdout"),
+    }
+}
+
+fn completion_script(kind: ShellKind) -> Result<String> {
+    use clap_complete::Shell;
+    let shell = match kind {
+        ShellKind::Zsh => Shell::Zsh,
+        ShellKind::Bash => Shell::Bash,
+        ShellKind::Fish => Shell::Fish,
+    };
+    let mut buf = Vec::new();
+    clap_complete::generate(shell, &mut Cli::command(), "projectash", &mut buf);
+    String::from_utf8(buf).context("clap_complete wrote a non-UTF-8 script; report this as a bug")
 }
 
 pub fn guide(_app: &App, _a: &GuideArgs) -> Result<()> {
