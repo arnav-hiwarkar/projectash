@@ -1,0 +1,37 @@
+# Merged into the new space's space.toml. root comes from `space new --root`.
+owner = "storytold"
+default_blueprint = "fix"
+
+[repos.craft-libs]
+url = "git@github.com:storytold/craft-libs.git"
+
+[repos.effectcraft]
+url = "git@github.com:storytold/effectcraft.git"
+deps = ["craft-libs"]
+
+[repos.filmcraft]
+url = "git@github.com:storytold/filmcraft.git"
+deps = ["craft-libs"]
+
+[repos.photocraft]
+url = "git@github.com:storytold/photocraft.git"
+deps = ["craft-libs"]
+
+[repos.vectorcraft]
+url = "git@github.com:storytold/vectorcraft.git"
+deps = ["craft-libs"]
+
+[repos.pdfcraft]
+url = "git@github.com:storytold/pdfcraft.git"
+deps = ["craft-libs"]
+
+[repos.lightcraft]
+url = "git@github.com:storytold/lightcraft.git"
+deps = ["craft-libs"]
+
+[repos.designcraft]
+url = "git@github.com:storytold/designcraft.git"
+deps = ["craft-libs"]
+
+[hooks]
+after_workspace = "hooks/link-local-libs.sh"

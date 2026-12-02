@@ -282,7 +282,7 @@ Command	Purpose	§
 shell-init zsh|bash|fish	Print the pa function, pa cd, completions	12
 completions SHELL	Static completion script	12
 prompt	Fast prompt segment space/project	12
-guide [TOPIC]	Built-in docs: concepts, worktrees, memory, blueprints, agents	12
+guide [TOPIC]	Built-in docs: concepts, worktrees, memory, blueprints, agents, views	12
 doctor [--fix]	Health checks; --fix applies safe repairs	15.1
 gc [--apply]	Find stale/merged projects, prune, report disk use	15.2
 schedule on [--every 30m] | off | status	Background sync via launchd/systemd	15.3

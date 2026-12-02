@@ -1,0 +1,3 @@
+kind = "repo"
+description = "README, .gitignore and an AGENTS.md stub"
+visibility = "private"     # `repo create --public` overrides

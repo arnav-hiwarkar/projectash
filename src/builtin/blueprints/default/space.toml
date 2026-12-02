@@ -1,0 +1,13 @@
+# Space {{name}}. Mirrors live in <root>/repos, workspaces in <root>/work.
+root = "{{root}}"
+owner = "{{owner}}"            # default GitHub owner for `repo add NAME` / `repo create NAME`
+branch_prefix = ""             # e.g. "me/"; prepended to every project branch
+default_blueprint = "fix"      # project blueprint used by `new` without --blueprint
+
+# [repos.*] tables are managed by `projectash repo add`; edit deps/partial/submodules by hand if needed.
+
+[hooks]                        # paths relative to this folder; run with cwd = the workspace root
+after_workspace = ""           # after new/add/open/fork
+before_done = ""
+after_sync = ""
+# Hooks run only after you trust them (path + sha256 in your user config); see `projectash doctor`.

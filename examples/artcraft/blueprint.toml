@@ -1,0 +1,11 @@
+# The artCraft suite as a space blueprint: the craft apps, craft-libs as their shared dependency,
+# a hook that builds every app against the workspace's own craft-libs, and a suite-feature
+# project blueprint.
+#
+#   projectash space new artcraft --root ~/Projects/artCraft --blueprint ./examples/artcraft
+#   projectash sync
+#   projectash new plugin-system effectcraft --blueprint suite-feature
+#
+# The hook runs only after you trust it (projectash asks the first time, or see `projectash doctor`).
+kind = "space"
+description = "artCraft suite: craft apps on craft-libs, local-libs hook, suite-feature blueprint"

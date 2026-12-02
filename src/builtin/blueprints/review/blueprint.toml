@@ -1,0 +1,7 @@
+kind = "project"
+description = "Review a pull request (made by `projectash review REPO PR`)"
+repos = []            # the repo comes from `review REPO PR`
+ask_repos = false
+deps = false
+branch = "{{name}}"   # review-<repo>-<pr>; review then checks out the PR into it
+open = false          # `review … --open` opens it

@@ -1,0 +1,7 @@
+kind = "project"
+description = "Feature across one or more repos, with their deps; can be long-lived"
+repos = []            # always included; REPO… on the command line adds more
+ask_repos = true      # interactive runs ask for more repos
+deps = true           # also add each repo's deps (libs before apps)
+branch = "{{name}}"
+open = true

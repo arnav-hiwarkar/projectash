@@ -1,0 +1,7 @@
+kind = "project"
+description = "Feature across craft-libs and one or more apps, long-lived"
+repos = ["craft-libs"]   # always included
+ask_repos = true         # ask which apps when interactive
+deps = true
+branch = "{{name}}"
+open = true
