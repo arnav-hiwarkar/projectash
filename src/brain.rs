@@ -1,5 +1,9 @@
 //! The brain: init, instances, and the locked write/commit primitives every brain change goes through.
 
+pub mod layer;
+#[allow(unused_imports)] // used once the layers and context packets land
+pub use layer::{Doc, Layer, LayerId, Workflow};
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
