@@ -3,6 +3,9 @@
 mod text;
 #[allow(unused_imports)] // until the M3 learn/note wiring calls them
 pub use text::{check_learning, check_secret, known_in, looks_secret, normalize};
+mod recall;
+#[allow(unused_imports)] // until the recall command calls them
+pub use recall::{Hit, Source, rank, render_hits, search};
 
 use anyhow::Result;
 

@@ -1,0 +1,335 @@
+//! Recall matcher and ranking (SPEC §10.5). Pure: takes brain files already read and labelled.
+
+use std::collections::HashSet;
+
+use serde::Serialize;
+
+use crate::cli::Scope;
+use crate::out;
+
+/// One brain file to search, with its layer label.
+#[derive(Debug, Clone)]
+pub struct Source {
+    /// `project`, `repo:<r>`, `space:<s>`, `global`, `project:<other>` or `archive`.
+    pub label: String,
+    /// Path relative to the brain.
+    pub path: String,
+    pub text: String,
+    /// Workflow SKILL.md: only `description:` lines can hit, and there are no section hits.
+    pub description_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Hit {
+    pub layer: String,
+    pub path: String,
+    /// 1-based.
+    pub line: usize,
+    pub text: String,
+}
+
+/// Most specific layer first: project, repo, space, global, other projects, archive.
+pub fn rank(label: &str) -> u8 {
+    match label {
+        "project" => 0,
+        "global" => 3,
+        "archive" => 5,
+        l if l.starts_with("repo:") => 1,
+        l if l.starts_with("space:") => 2,
+        l if l.starts_with("project:") => 4,
+        _ => u8::MAX,
+    }
+}
+
+fn in_scope(label: &str, scope: &Scope) -> bool {
+    match scope {
+        Scope::Project => label == "project",
+        Scope::Space => label.starts_with("space:"),
+        Scope::Global => label == "global",
+        Scope::Repo(r) => label.strip_prefix("repo:") == Some(&**r),
+    }
+}
+
+/// A markdown heading of any level, outside a code fence.
+fn is_heading(line: &str) -> bool {
+    let hashes = line.chars().take_while(|c| *c == '#').count();
+    (1..=6).contains(&hashes)
+        && line[hashes..]
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace)
+}
+
+fn has_all(haystack: &str, words: &[String]) -> bool {
+    words.iter().all(|w| haystack.contains(w.as_str()))
+}
+
+fn cut(line: &str) -> String {
+    let t = line.trim();
+    if t.chars().count() <= 100 {
+        return t.to_string();
+    }
+    let mut s: String = t.chars().take(99).collect();
+    s.push('…');
+    s
+}
+
+/// 0-based indexes of the lines that hit in one file: line hits, then section heading hits.
+fn hit_lines(src: &Source, words: &[String]) -> Vec<usize> {
+    let lower: Vec<String> = src.text.lines().map(str::to_lowercase).collect();
+    if src.description_only {
+        return (0..lower.len())
+            .filter(|&i| {
+                lower[i].trim_start().starts_with("description:") && has_all(&lower[i], words)
+            })
+            .collect();
+    }
+    let mut hits: Vec<usize> = (0..lower.len())
+        .filter(|&i| has_all(&lower[i], words))
+        .collect();
+    // Sections: a heading up to the next heading of any level. Fenced lines never start one.
+    let mut fenced = false;
+    let mut starts = Vec::new();
+    for (i, l) in src.text.lines().enumerate() {
+        let t = l.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fenced = !fenced;
+        } else if !fenced && is_heading(l) {
+            starts.push(i);
+        }
+    }
+    for (k, &start) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).copied().unwrap_or(lower.len());
+        if has_all(&lower[start..end].join("\n"), words) {
+            hits.push(start);
+        }
+    }
+    hits
+}
+
+/// Lines (or section headings) holding every query word, most specific layer first, at most `n`.
+pub fn search(sources: &[Source], query: &[String], scope: Option<&Scope>, n: usize) -> Vec<Hit> {
+    let words: Vec<String> = query
+        .iter()
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut seen = HashSet::new();
+    let mut hits = Vec::new();
+    for src in sources
+        .iter()
+        .filter(|s| scope.is_none_or(|sc| in_scope(&s.label, sc)))
+    {
+        let lines: Vec<&str> = src.text.lines().collect();
+        for i in hit_lines(src, &words) {
+            if seen.insert((src.path.clone(), i)) {
+                hits.push(Hit {
+                    layer: src.label.clone(),
+                    path: src.path.clone(),
+                    line: i + 1,
+                    text: cut(lines[i]),
+                });
+            }
+        }
+    }
+    hits.sort_by(|a, b| (rank(&a.layer), &a.path, a.line).cmp(&(rank(&b.layer), &b.path, b.line)));
+    hits.truncate(n);
+    hits
+}
+
+/// `layer  path:line  text`, aligned.
+pub fn render_hits(hits: &[Hit]) -> Vec<String> {
+    let rows: Vec<Vec<String>> = hits
+        .iter()
+        .map(|h| {
+            vec![
+                h.layer.clone(),
+                format!("{}:{}", h.path, h.line),
+                h.text.clone(),
+            ]
+        })
+        .collect();
+    out::table(&rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn src(label: &str, path: &str, text: &str) -> Source {
+        Source {
+            label: label.into(),
+            path: path.into(),
+            text: text.into(),
+            description_only: false,
+        }
+    }
+
+    fn q(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    fn lines(hits: &[Hit]) -> Vec<(&str, usize)> {
+        hits.iter().map(|h| (h.path.as_str(), h.line)).collect()
+    }
+
+    #[test]
+    fn line_hit_all_words() {
+        let s = [src(
+            "global",
+            "learnings.md",
+            "- Use FFmpeg for Encoding\n- ffmpeg only\n- encoding only",
+        )];
+        let hits = search(&s, &q("ffmpeg ENCODING"), None, 30);
+        assert_eq!(lines(&hits), [("learnings.md", 1)]);
+        assert_eq!(hits[0].text, "- Use FFmpeg for Encoding");
+        assert_eq!(hits[0].layer, "global");
+    }
+
+    #[test]
+    fn section_hit_uses_heading_line() {
+        let text =
+            "# Notes\n## Build\n- run cargo\n- needs metal\n### Other\n- metal\n## Next\n- cargo";
+        let hits = search(
+            &[src("project", "projects/p/notes.md", text)],
+            &q("cargo metal"),
+            None,
+            30,
+        );
+        // `## Build` (line 2) holds both; `# Notes` ends at `## Build`; `### Other` and `## Next` hold one each.
+        assert_eq!(lines(&hits), [("projects/p/notes.md", 2)]);
+        assert_eq!(hits[0].text, "## Build");
+    }
+
+    #[test]
+    fn no_duplicate_lines() {
+        // The heading matches as a line and as a section; it is reported once.
+        let text = "## cargo metal\n- cargo metal";
+        let hits = search(
+            &[src("global", "rules.md", text)],
+            &q("cargo metal"),
+            None,
+            30,
+        );
+        assert_eq!(lines(&hits), [("rules.md", 1), ("rules.md", 2)]);
+    }
+
+    #[test]
+    fn rank_project_before_global() {
+        let s = [
+            src("archive", "projects/_archive/a/notes.md", "x"),
+            src("global", "learnings.md", "x"),
+            src("project:other", "projects/other/notes.md", "x"),
+            src("space:s", "spaces/s/learnings.md", "x"),
+            src("repo:r", "repos/r/learnings.md", "x"),
+            src("project", "projects/p/notes.md", "x"),
+        ];
+        let layers: Vec<String> = search(&s, &q("x"), None, 30)
+            .into_iter()
+            .map(|h| h.layer)
+            .collect();
+        assert_eq!(
+            layers,
+            [
+                "project",
+                "repo:r",
+                "space:s",
+                "global",
+                "project:other",
+                "archive"
+            ]
+        );
+        assert_eq!(rank("project"), 0);
+        assert_eq!(rank("archive"), 5);
+    }
+
+    #[test]
+    fn scope_filters_layers() {
+        let s = [
+            src("project", "projects/p/notes.md", "x"),
+            src("repo:a", "repos/a/learnings.md", "x"),
+            src("repo:b", "repos/b/learnings.md", "x"),
+            src("space:s", "spaces/s/learnings.md", "x"),
+            src("global", "learnings.md", "x"),
+        ];
+        let layers = |sc: Scope| -> Vec<String> {
+            search(&s, &q("x"), Some(&sc), 30)
+                .into_iter()
+                .map(|h| h.layer)
+                .collect()
+        };
+        assert_eq!(layers(Scope::Project), ["project"]);
+        assert_eq!(layers(Scope::Space), ["space:s"]);
+        assert_eq!(layers(Scope::Global), ["global"]);
+        assert_eq!(layers(Scope::Repo("b".parse().unwrap())), ["repo:b"]);
+    }
+
+    #[test]
+    fn limit_n() {
+        let s = [src("global", "learnings.md", "x1\nx2\nx3\nx4")];
+        let hits = search(&s, &q("x"), None, 2);
+        assert_eq!(lines(&hits), [("learnings.md", 1), ("learnings.md", 2)]);
+    }
+
+    #[test]
+    fn description_only_sources() {
+        let skill = "---\nname: wrap-up\ndescription: Wrap up a session and update notes\n---\n# Wrap up\n- update notes at session end";
+        let s = [Source {
+            description_only: true,
+            ..src("global", "workflows/wrap-up/SKILL.md", skill)
+        }];
+        let hits = search(&s, &q("notes"), None, 30);
+        assert_eq!(lines(&hits), [("workflows/wrap-up/SKILL.md", 3)]);
+        // "wrap" is on the heading and section, but those cannot hit.
+        assert_eq!(lines(&search(&s, &q("session end"), None, 30)), []);
+    }
+
+    #[test]
+    fn text_truncated_to_100() {
+        let long = format!("   {} needle  ", "a".repeat(120));
+        let hits = search(
+            &[src("global", "learnings.md", &long)],
+            &q("needle"),
+            None,
+            30,
+        );
+        let t = &hits[0].text;
+        assert_eq!(t.chars().count(), 100);
+        assert!(t.ends_with('…') && t.starts_with('a'));
+        let short = search(
+            &[src("global", "learnings.md", "  - needle  ")],
+            &q("needle"),
+            None,
+            30,
+        );
+        assert_eq!(short[0].text, "- needle");
+    }
+
+    #[test]
+    fn render_rows() {
+        let hits = [
+            Hit {
+                layer: "project".into(),
+                path: "projects/p/notes.md".into(),
+                line: 4,
+                text: "- a".into(),
+            },
+            Hit {
+                layer: "repo:effectcraft".into(),
+                path: "repos/effectcraft/learnings.md".into(),
+                line: 12,
+                text: "- b".into(),
+            },
+        ];
+        assert_eq!(
+            render_hits(&hits),
+            [
+                "project           projects/p/notes.md:4              - a",
+                "repo:effectcraft  repos/effectcraft/learnings.md:12  - b",
+            ]
+        );
+    }
+}
