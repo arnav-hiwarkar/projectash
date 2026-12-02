@@ -1,0 +1,221 @@
+//! `fork [NEW] [--open]` and `review REPO PR [--open]` (SPEC §8.4, §8.5).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::common::Env;
+use crate::common::ws::{brain, commit};
+
+const OPENER: &str = "/usr/bin/touch {path}/.opened";
+
+fn project_dir(env: &Env, p: &str) -> PathBuf {
+    brain(env).join("spaces/demo/projects").join(p)
+}
+
+fn project_toml(env: &Env, p: &str) -> toml::Table {
+    let text = fs::read_to_string(project_dir(env, p).join("project.toml")).unwrap();
+    toml::from_str(&text).unwrap()
+}
+
+fn head(env: &Env, wt: &Path) -> String {
+    env.git(wt, &["rev-parse", "HEAD"])
+}
+
+fn branch(env: &Env, wt: &Path) -> String {
+    env.git(wt, &["symbolic-ref", "--short", "HEAD"])
+}
+
+fn set_opener(env: &Env) {
+    let f = brain(env).join("projectash.toml");
+    let text = fs::read_to_string(&f).unwrap();
+    fs::write(
+        &f,
+        text.replacen("open = \"\"", &format!("open = \"{OPENER}\""), 1),
+    )
+    .unwrap();
+}
+
+/// Project fix-x over app + libs, with one local commit in app. Returns (code root, parent workspace, commit).
+fn parent(env: &Env) -> (PathBuf, PathBuf, String) {
+    let code = env.space("demo", &[("app", &[]), ("libs", &[])]);
+    env.run(&["new", "fix-x", "app", "libs"]);
+    let ws = code.join("work/fix-x");
+    let sha = commit(env, &ws.join("app"), "a.txt", "parent\n");
+    (code, ws, sha)
+}
+
+#[test]
+fn fork_branches_from_parent_head() {
+    let env = Env::new();
+    let (code, ws, sha) = parent(&env);
+    fs::write(
+        project_dir(&env, "fix-x").join("rules.md"),
+        "# Rules\n\n- parent rule\n",
+    )
+    .unwrap();
+
+    let out = env.run_in(&ws, &["fork"]);
+    assert!(out.contains("git merge fix-x-2"), "{out}");
+    assert!(out.contains("→ projectash open fix-x-2"), "{out}");
+    let fws = code.join("work/fix-x-2");
+    assert_eq!(
+        head(&env, &fws.join("app")),
+        sha,
+        "fork starts at the parent's head"
+    );
+    assert_eq!(branch(&env, &fws.join("app")), "fix-x-2");
+    assert_eq!(branch(&env, &fws.join("libs")), "fix-x-2");
+
+    let t = project_toml(&env, "fix-x-2");
+    assert_eq!(t["forked_from"].as_str(), Some("fix-x"));
+    assert_eq!(t["blueprint"].as_str(), Some("fix"));
+    assert_eq!(t["repos"]["app"]["start"].as_str(), Some("existing"));
+    assert_eq!(t["repos"]["app"]["base"].as_str(), Some("main"));
+    let notes = fs::read_to_string(project_dir(&env, "fix-x-2").join("notes.md")).unwrap();
+    assert!(
+        notes.starts_with("# fix-x-2\n\nForked from fix-x at "),
+        "{notes}"
+    );
+    assert_eq!(
+        fs::read_to_string(project_dir(&env, "fix-x-2").join("rules.md")).unwrap(),
+        "# Rules\n\n- parent rule\n"
+    );
+    let log = env.git(&brain(&env), &["log", "--format=%s"]);
+    assert!(log.starts_with("fork(fix-x-2): from fix-x\n"), "{log}");
+    assert_eq!(env.git(&brain(&env), &["status", "--porcelain"]), "");
+
+    // The parent brings the winner back with plain git: the branch is in the shared mirror.
+    let win = commit(&env, &fws.join("app"), "b.txt", "fork\n");
+    env.git(&ws.join("app"), &["merge", "-q", "--no-edit", "fix-x-2"]);
+    assert_eq!(head(&env, &ws.join("app")), win);
+    assert!(ws.join("app/b.txt").is_file());
+}
+
+#[test]
+fn fork_default_name_increments() {
+    let env = Env::new();
+    let (code, ws, _) = parent(&env);
+    env.run_in(&ws, &["fork"]);
+    env.run_in(&ws, &["fork"]);
+    assert!(code.join("work/fix-x-2/app").is_dir());
+    assert!(code.join("work/fix-x-3/app").is_dir());
+    assert_eq!(
+        project_toml(&env, "fix-x-3")["forked_from"].as_str(),
+        Some("fix-x")
+    );
+}
+
+#[test]
+fn fork_with_open_launches() {
+    let env = Env::new();
+    let (code, ws, sha) = parent(&env);
+    set_opener(&env);
+    env.run(&["save", "-m", "opener"]);
+    env.run_in(&ws, &["fork", "try-b", "--open"]);
+    let fws = code.join("work/try-b");
+    assert!(fws.join(".opened").is_file());
+    assert_eq!(head(&env, &fws.join("app")), sha);
+    assert_eq!(branch(&env, &fws.join("app")), "try-b");
+}
+
+#[test]
+fn fork_rebuild_uses_existing() {
+    let env = Env::new();
+    let (code, ws, sha) = parent(&env);
+    env.run_in(&ws, &["fork"]);
+    // Move the parent on: the rebuild must use the fork's own branch, not the parent's head.
+    commit(&env, &ws.join("app"), "c.txt", "later\n");
+    let fws = code.join("work/fix-x-2");
+    fs::remove_dir_all(fws.join("app")).unwrap();
+    let out = env.run(&["open", "fix-x-2"]);
+    assert!(out.contains("app  fix-x-2  reused local branch"), "{out}");
+    assert_eq!(head(&env, &fws.join("app")), sha);
+}
+
+#[test]
+fn fork_outside_project_exits_2() {
+    let env = Env::new();
+    env.space("demo", &[("app", &[])]);
+    let err = env.fail(&["fork"], 2);
+    assert!(err.contains("fork needs a project"), "{err}");
+}
+
+/// Space demo with app, whose remote has `refs/pull/7/head` (a commit on no branch). Returns (code, PR sha).
+fn pr_remote(env: &Env) -> (PathBuf, String) {
+    let code = env.space("demo", &[("app", &[])]);
+    let sha = env.commit_to("app", "pr-src", "pr.txt", "pr\n");
+    let remote = env.root.join("remotes/app.git");
+    env.git(&remote, &["update-ref", "refs/pull/7/head", &sha]);
+    env.git(&remote, &["update-ref", "-d", "refs/heads/pr-src"]);
+    (code, sha)
+}
+
+#[test]
+fn review_checks_out_pr_head() {
+    let env = Env::new();
+    let (code, sha) = pr_remote(&env);
+    env.gh(
+        "pr view 7",
+        r#"{"title":"Speed up","author":{"login":"alice"},"url":"https://github.com/o/app/pull/7"}"#,
+        0,
+    );
+    let out = env.run(&["review", "app", "7"]);
+    assert!(out.contains("app  review-app-7  new from pull/7"), "{out}");
+    assert!(out.contains("→ projectash open review-app-7"), "{out}");
+    let wt = code.join("work/review-app-7/app");
+    assert_eq!(head(&env, &wt), sha);
+    assert_eq!(branch(&env, &wt), "review-app-7");
+    let t = project_toml(&env, "review-app-7");
+    assert_eq!(t["blueprint"].as_str(), Some("review"));
+    assert_eq!(t["repos"]["app"]["pr"].as_integer(), Some(7));
+    assert!(
+        env.gh_calls()
+            .iter()
+            .any(|c| c.starts_with("pr view 7 --repo ") && c.ends_with("--json title,author,url")),
+        "{:?}",
+        env.gh_calls()
+    );
+
+    // Nothing committed locally: done is safe without --force.
+    env.run(&["done", "review-app-7"]);
+    assert!(!code.join("work/review-app-7").exists());
+}
+
+#[test]
+fn review_notes_seeded_from_pr() {
+    let env = Env::new();
+    pr_remote(&env);
+    env.gh(
+        "pr view 7",
+        r#"{"title":"Speed up","author":{"login":"alice"},"url":"https://github.com/o/app/pull/7"}"#,
+        0,
+    );
+    env.run(&["review", "app", "7"]);
+    let notes = fs::read_to_string(project_dir(&env, "review-app-7").join("notes.md")).unwrap();
+    assert!(notes.starts_with("# Review: Speed up\n"), "{notes}");
+    assert!(
+        notes.contains("app#7 by alice · https://github.com/o/app/pull/7 · review started"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn review_without_gh_uses_empty_vars() {
+    let env = Env::new();
+    let (code, sha) = pr_remote(&env);
+    env.no_gh();
+    env.run(&["review", "app", "7", "--open"]);
+    assert_eq!(head(&env, &code.join("work/review-app-7/app")), sha);
+    let notes = fs::read_to_string(project_dir(&env, "review-app-7").join("notes.md")).unwrap();
+    assert!(notes.starts_with("# Review: \n"), "{notes}");
+    assert!(notes.contains("app#7 by  ·  · review started"), "{notes}");
+    assert!(!notes.contains("{{"), "{notes}");
+}
+
+#[test]
+fn review_unknown_repo_exits_2() {
+    let env = Env::new();
+    env.space("demo", &[("app", &[])]);
+    let err = env.fail(&["review", "nope", "7"], 2);
+    assert!(err.contains("unknown repo 'nope'"), "{err}");
+}
