@@ -1,9 +1,13 @@
 //! Space hooks (SPEC §4.3 `[hooks]`). The seam callers use now; packet hooks (M7) fills it in.
 
+mod trust;
+
 use std::path::Path;
 
 use crate::config::Name;
 use crate::locate::{App, Space};
+#[allow(unused_imports)] // until packet hooks (M7) calls them
+pub use trust::{Trust, decide, hook_env, preview};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
