@@ -10,6 +10,7 @@ mod cli {
     mod done;
     mod drop;
     mod examples;
+    mod fork;
     mod gc;
     mod guide;
     mod import;

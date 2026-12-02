@@ -406,13 +406,13 @@ Part of **hardware-encoding** · merge in order: storytold/craft-libs#88 → sto
 Interactive runs show the plan (repos, PR create/update) and ask for confirmation; -y skips the question. Agents must ask the user first.
 8.4 review REPO PR
 
-new review-<repo>-<pr> <repo> --blueprint review, then gh pr checkout <pr> in that worktree (without gh: git fetch origin pull/<pr>/head:pr-<pr> and switch). The review blueprint seeds notes with the PR title, author and link. done is always safe for review projects with no local commits.
+new review-<repo>-<pr> <repo> --blueprint review, with the branch review-<repo>-<pr> started from the PR's head: git fetch origin +refs/pull/<pr>/head:refs/projectash/pr/<pr> in the mirror (no gh needed; pr = <pr> is recorded, so open rebuilds from it). The review blueprint seeds notes with the PR title, author and link from gh pr view <pr> --repo <owner/repo> --json title,author,url; without gh, or if it fails, those stay empty. done is always safe for review projects with no local commits.
 
 8.5 fork: parallel attempts and parallel agents
 
 pa fork [NEW] (default <project>-2, -3, …):
 
-Creates a sibling project: same repos, new branches started from the current local heads of this project's branches, forked_from recorded, its own notes (beginning "Forked from X at <date>"), and the parent's project rules.md copied over.
+Creates a sibling project: same repos and bases, the same blueprint, new branches started from the current local heads of this project's branches (start = "existing" recorded, so open rebuilds only from the fork's own branch), forked_from recorded, its own notes (beginning "Forked from X at <date>"), and the parent's project rules.md copied over.
 Because worktrees share one mirror, the parent can bring the winning attempt back with plain git: cd effectcraft && git merge hardware-encoding-2.
 Use it whenever two agents (e.g. two T3 Code threads) would otherwise edit the same worktree at the same time.
 9. Setup, import and blueprints
@@ -442,7 +442,7 @@ Report what was registered, what was skipped and why, and how many files are wai
 
 A blueprint is a folder with a blueprint.toml and template files. Lookup order: spaces/<s>/blueprints/ → global/blueprints/ → built-in. The first match wins, so you override a built-in by creating a folder with the same name. --blueprint also accepts a path.
 
-Templating is plain substitution, with no logic: {{name}}, {{space}}, {{date}}, {{branch}}, {{repos}}, {{owner}}, {{pr}}, {{pr_title}}, {{pr_url}} (review only). Unknown {{…}} is left as-is.
+Templating is plain substitution, with no logic: {{name}}, {{space}}, {{date}}, {{branch}}, {{repos}}, {{owner}}, {{pr}}, {{pr_title}}, {{pr_author}}, {{pr_url}} (review only). Unknown {{…}} is left as-is.
 
 Project blueprint:
 

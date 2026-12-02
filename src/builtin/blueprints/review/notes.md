@@ -3,7 +3,7 @@
 ## Status
 
 ## PR
-{{repos}}#{{pr}} · {{pr_url}} · review started {{date}}
+{{repos}}#{{pr}} by {{pr_author}} · {{pr_url}} · review started {{date}}
 
 ## Summary
 What the PR does, in two or three lines.
