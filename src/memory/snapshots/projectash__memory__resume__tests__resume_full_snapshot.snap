@@ -1,0 +1,51 @@
+---
+source: src/memory/resume.rs
+expression: "render_resume(&r, now(), \"projectash update --continue\", &Out::default())"
+---
+# fix-login · artcraft
+
+fix · 3d old · notes updated 3h ago
+
+## Status
+
+- [2026-03-09] login form posts twice; fix in web
+
+## Next steps
+
+- [2026-03-09] add a regression test
+- [2026-03-10] open PR for api
+
+## Repos
+
+- web: branch ash/fix-login, ↑2 ↓0 vs main, 1 dirty, PR #12 draft ✓
+- api: branch ash/fix-login, ↑0 ↓3 vs main, clean, rebase in progress, diverged, PR #13 open ✗
+- docs: missing
+
+## Commits
+
+### api
+
+- wip: rebase onto main
+
+### web
+
+- fix: debounce submit
+- test: submit once
+
+## PRs and issues
+
+- web: PR #12 draft, checks passing · https://github.com/o/web/pull/12
+- api: PR #13 open, checks failing · https://github.com/o/web/pull/13
+- issue storytold/effectcraft#301
+
+## Inbox from this project
+
+- [2026-03-09] (fix-login) forms must debounce submit
+
+## Warnings
+
+- update paused in api → projectash update --continue
+- api is 3 behind main → projectash update
+- api has diverged from its remote branch → projectash update
+
+→ projectash update --continue
