@@ -8,17 +8,19 @@ own heading. `tests/cli/json.rs` checks that every command documented here parse
 
 - One object per output, never a bare array or a stream.
 - Lists sit under plural keys (`projects`, `repos`, `hits`).
-- Views include `next`: the same command the text view prints after `→`.
+- Every output includes `next`: the same command the text view prints after `→`, or `null` when the text
+  view prints none (`ls --names`, `repo ls --names`, `recall` with hits, `log` unless learnings dominate).
 - Field names are snake_case. Enum values are kebab-case (`cherry-pick`, `merged`).
 - Timestamps are RFC3339 in UTC (`2026-12-02T13:23:07.170349333Z`). Dates are `YYYY-MM-DD`.
 - A missing value is `null`, not an absent key.
-- Paths under HOME are written `~/…` where the view writes them that way (`instance ls`, `space ls`); in
-  `status`/`ls` repo `path` is absolute.
+- Paths are absolute. `~/…` contraction is for the text views only. The one exception is `recall`'s hit
+  `path`, which is relative to the brain.
 - Changes are additive only: new keys may appear, existing keys keep their name, type and meaning. Read
   by key and ignore keys you don't know.
-- `guide` has no `--json`: its output is the guide text itself.
+- `guide` has no `--json`: its output is the guide text itself. `path` and `context --print` print a path
+  or a file and ignore `--json`.
 
-Examples below are real output, trimmed to one list item, with paths shortened to `~/…`.
+Examples below are real output, trimmed to one list item, with HOME shown as `/Users/me`.
 
 ## M0–M2
 
@@ -27,7 +29,7 @@ Examples below are real output, trimmed to one list item, with paths shortened t
 ```json
 {
   "instances": [
-    { "name": "main", "path": "~/projectash", "default": true, "exists": true }
+    { "name": "main", "path": "/Users/me/projectash", "default": true, "exists": true }
   ],
   "next": "projectash instance use NAME"
 }
@@ -40,7 +42,7 @@ Examples below are real output, trimmed to one list item, with paths shortened t
 ```json
 {
   "spaces": [
-    { "name": "demo", "root": "~/code/demo", "default": true, "repos": 1, "projects": 1 }
+    { "name": "demo", "root": "/Users/me/code/demo", "default": true, "repos": 1, "projects": 1 }
   ],
   "next": "projectash new NAME REPO"
 }
@@ -67,8 +69,13 @@ Examples below are real output, trimmed to one list item, with paths shortened t
 }
 ```
 
-`default`: the repo's default branch. `mirror`: `repos/<name>.git` exists. `--names` has no effect with
-`--json`; the full rows are printed.
+`default`: the repo's default branch. `mirror`: `repos/<name>.git` exists.
+
+`repo ls --names` (shell completion):
+
+```json
+{ "repos": ["app"], "next": null }
+```
 
 ### `blueprint ls`
 
@@ -159,11 +166,39 @@ Repo (`RepoState`): `branch` is `null` on a detached HEAD; `unpushed` is `null` 
 { "archived": ["2026-11-30-old-fix"], "next": "projectash ls" }
 ```
 
-`ls --names` (shell completion; no `next`):
+`ls --names` (shell completion):
 
 ```json
-{ "projects": ["fix-x"] }
+{ "projects": ["fix-x"], "next": null }
 ```
+
+### `context --explain`
+
+```json
+{
+  "files": [
+    {
+      "layer": "global",
+      "part": "learnings",
+      "path": "/Users/me/projectash/global/learnings.md",
+      "size": 32,
+      "inlined": true
+    }
+  ],
+  "workflows": [
+    { "name": "review-pr", "layer": "global", "overrides": [] }
+  ],
+  "size": 2592,
+  "budget_kb": 48,
+  "next": "projectash context"
+}
+```
+
+`files`: each rules/learnings file that went into the workspace AGENTS.md, general to specific. `layer` is
+`global`, `space:<name>`, `repo:<name>` or `project`. `part`: `rules` or `learnings`. `size` is in bytes;
+`inlined` is false when the file was replaced by a reference to fit the budget. `workflows`: the winning
+workflow of each name, with the less specific layers it `overrides`. Top-level `size` is the rendered
+AGENTS.md in bytes; `budget_kb` is `budget.context_kb`.
 
 ## M3
 
@@ -173,12 +208,14 @@ Repo (`RepoState`): `branch` is `null` on a detached HEAD; `unpushed` is `null` 
 {
   "entries": [
     { "date": "2026-12-02", "kind": "learn", "scope": "global", "summary": "run cargo test" }
-  ]
+  ],
+  "next": "projectash triage"
 }
 ```
 
-One entry per brain commit, newest first, parsed from `kind(scope): summary`. `scope` is `""` when the
-subject has none; a subject in another shape has `kind` `other`. No `next`.
+One entry per brain commit, newest first, parsed from `kind(scope): summary`. `scope` is `null` when the
+subject has none; a subject in another shape has `kind` `other`. `next` is `projectash triage` when most
+entries are learnings, else `null`.
 
 ### `recall`
 
@@ -186,17 +223,89 @@ subject has none; a subject in another shape has `kind` `other`. No `next`.
 {
   "hits": [
     { "layer": "global", "path": "global/learnings.md", "line": 1, "text": "- run cargo test before pushing" }
-  ]
+  ],
+  "next": null
 }
 ```
 
-`path` is relative to the brain; `line` is 1-based. Most specific layer first. No `next`.
+`path` is relative to the brain; `line` is 1-based. Most specific layer first. With no hits and without
+`--archive`, `next` is `projectash recall --archive <query>`; otherwise `null`.
 
 ## M4
 
 ## M5
 
 ## M6
+
+### `board`
+
+```json
+{
+  "board": {
+    "instance": "main",
+    "spaces": [
+      {
+        "name": "demo",
+        "root": "/Users/me/code/demo",
+        "synced": "2026-12-02T13:31:01Z",
+        "repos": 1,
+        "projects": [ { "space": "demo", "name": "fix-x", "…": "same fields as status.project" } ]
+      }
+    ],
+    "brain": {
+      "root": "/Users/me/projectash",
+      "inbox": 0,
+      "inbox_oldest": null,
+      "import_batches": 0,
+      "over_budget": [],
+      "unpushed": 0
+    }
+  },
+  "next": "projectash open fix-x -s demo"
+}
+```
+
+Every space of the located instance, from local state and the PR cache (no network). Space
+(`SpaceSummary`): `synced` is the newest fetch over its mirrors, `null` before the first; `repos` is the
+registered count. Brain (`BrainHealth`): `inbox_oldest` is the oldest inbox date or `null`;
+`import_batches` counts `spaces/*/imported/*` folders; `over_budget` lists memory files over their size
+budget; `unpushed` counts brain commits not on its upstream (0 without one).
+
+`board --all`: one board per registered instance, under `boards`. With more than one, `next` names `-i`.
+
+```json
+{
+  "boards": [ { "instance": "main", "spaces": ["…"], "brain": { "…": "as above" } } ],
+  "next": "projectash open fix-x -s demo -i main"
+}
+```
+
+### `projectash` (no arguments)
+
+Prints the object of the view it picks: in a project's workspace `{"project", "next"}` as `status`; in a
+space's root or `work/main` a `board` holding only that space; elsewhere the located instance's `board`;
+with no instance located, `boards` as `board --all`.
+
+### `resume`
+
+```json
+{
+  "resume": {
+    "project": { "space": "demo", "name": "fix-x", "…": "same fields as status.project" },
+    "status": ["crash reproduced on 1.2"],
+    "next_steps": ["- write the fix"],
+    "commits": { "app": ["fix the crash"] },
+    "inbox": [],
+    "warnings": ["app is 3 behind main → projectash update"]
+  },
+  "next": "projectash push"
+}
+```
+
+`status` and `next_steps` are the non-empty lines of those notes.md sections. `commits` maps each present
+repo to its commit subjects since `origin/<base>`, newest first, at most 10. `inbox` holds the inbox lines
+this project sent. `warnings` are the lines the view prints under its warnings (paused update, behind,
+diverged, stale notes).
 
 ## M7
 

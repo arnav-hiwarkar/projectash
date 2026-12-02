@@ -405,7 +405,7 @@ pub fn space_new(app: &App, a: &SpaceNewArgs) -> Result<()> {
 #[derive(Serialize)]
 struct SpaceRow {
     name: Name,
-    root: String,
+    root: PathBuf,
     default: bool,
     repos: usize,
     projects: usize,
@@ -424,7 +424,7 @@ pub fn space_ls(app: &App) -> Result<()> {
         let sp = inst.space(&n)?;
         spaces.push(SpaceRow {
             default: inst.cfg.default_space.as_ref() == Some(&n),
-            root: paths::contract(&sp.root),
+            root: sp.root.clone(),
             repos: sp.cfg.repos.len(),
             projects: sp.projects()?.len(),
             name: n,
@@ -449,7 +449,7 @@ pub fn space_ls(app: &App) -> Result<()> {
         .map(|s| {
             vec![
                 format!("{} {}", if s.default { "*" } else { " " }, s.name),
-                s.root.clone(),
+                paths::contract(&s.root),
                 plural(s.repos, "repo"),
                 plural(s.projects, "project"),
             ]
@@ -666,14 +666,20 @@ pub fn repo_ls(app: &App, a: &RepoLsArgs) -> Result<()> {
         Some(r) => format!("projectash new NAME {}", r.name),
         None => "projectash repo add URL|NAME".into(),
     };
-    if app.out.json {
-        return app.out.json(&RepoList { repos, next });
-    }
     if a.names {
+        if app.out.json {
+            let names: Vec<&Name> = repos.iter().map(|r| &r.name).collect();
+            return app
+                .out
+                .json(&serde_json::json!({ "repos": names, "next": null }));
+        }
         for r in &repos {
             app.out.say(&r.name);
         }
         return Ok(());
+    }
+    if app.out.json {
+        return app.out.json(&RepoList { repos, next });
     }
     if repos.is_empty() {
         app.out.say(&format!("no repos in {} yet", space.name));

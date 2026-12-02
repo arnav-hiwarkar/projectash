@@ -38,8 +38,7 @@ pub struct ContextInput {
 /// One brain file and how it ended up in the render.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Explain {
-    /// `LayerId::heading`.
-    pub layer: String,
+    pub layer: LayerId,
     /// `rules` or `learnings`.
     pub part: String,
     pub path: PathBuf,
@@ -294,7 +293,7 @@ fn report(layers: &[Layer], referenced: &[usize]) -> Vec<Explain> {
         for (part, doc, inlined) in parts {
             if let Some(d) = doc {
                 rows.push(Explain {
-                    layer: l.id.heading(),
+                    layer: l.id.clone(),
                     part: part.into(),
                     path: d.path.clone(),
                     size: d.text.len() as u64,
@@ -566,7 +565,7 @@ mod tests {
         let inlined = |r: &Rendered, layer: &str| {
             r.report
                 .iter()
-                .find(|e| e.layer == layer && e.part == "learnings")
+                .find(|e| e.layer.heading() == layer && e.part == "learnings")
                 .unwrap()
                 .inlined
         };
@@ -596,7 +595,7 @@ mod tests {
         let rows: Vec<(String, &str, u64)> = r
             .report
             .iter()
-            .map(|e| (e.layer.clone(), e.part.as_str(), e.size))
+            .map(|e| (e.layer.heading(), e.part.as_str(), e.size))
             .collect();
         let expect = |l: &Layer, part: &str| {
             let d = if part == "rules" {

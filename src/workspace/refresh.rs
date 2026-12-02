@@ -299,12 +299,46 @@ pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
 }
 
 fn explain(app: &App, inst: &Instance, r: &Rendered) -> Result<()> {
+    if app.out.json {
+        let files: Vec<serde_json::Value> = r
+            .report
+            .iter()
+            .map(|e| {
+                serde_json::json!({
+                    "layer": e.layer.label(),
+                    "part": e.part,
+                    "path": e.path,
+                    "size": e.size,
+                    "inlined": e.inlined,
+                })
+            })
+            .collect();
+        let workflows: Vec<serde_json::Value> = r
+            .workflows
+            .iter()
+            .map(|w| {
+                let overrides: Vec<String> = w.overrides.iter().map(|l| l.label()).collect();
+                serde_json::json!({
+                    "name": w.wf.name,
+                    "layer": w.layer.label(),
+                    "overrides": overrides,
+                })
+            })
+            .collect();
+        return app.out.json(&serde_json::json!({
+            "files": files,
+            "workflows": workflows,
+            "size": r.text.len(),
+            "budget_kb": inst.cfg.budget.context_kb,
+            "next": "projectash context",
+        }));
+    }
     let mut rows: Vec<Vec<String>> = r
         .report
         .iter()
         .map(|e| {
             vec![
-                e.layer.clone(),
+                e.layer.heading(),
                 e.part.clone(),
                 paths::contract(&e.path),
                 kb(e.size),

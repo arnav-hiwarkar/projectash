@@ -64,7 +64,7 @@ pub fn ls(app: &App, a: &LsArgs) -> Result<()> {
     if a.names {
         let names = space.projects()?;
         if app.g.json {
-            return app.out.json(&json!({ "projects": names }));
+            return app.out.json(&json!({ "projects": names, "next": null }));
         }
         for n in names {
             app.out.say(&n);

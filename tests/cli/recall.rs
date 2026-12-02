@@ -163,7 +163,7 @@ fn recall_json() {
             "path": "global/learnings.md",
             "line": 1,
             "text": "- blur kernel ignores gamma",
-        }]})
+        }], "next": null})
     );
 }
 
