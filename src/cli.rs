@@ -123,7 +123,7 @@ pub enum Cmd {
     Completions(CompletionsArgs),
     /// Fast prompt segment space/project
     Prompt,
-    /// Built-in docs: concepts, worktrees, memory, blueprints, agents
+    /// Built-in docs: concepts, worktrees, memory, blueprints, agents, views
     Guide(GuideArgs),
     /// Health checks; --fix applies safe repairs
     Doctor(DoctorArgs),
@@ -554,6 +554,9 @@ pub struct DoctorArgs {
     /// Apply safe repairs
     #[arg(long)]
     pub fix: bool,
+    /// With --fix: trust every new or changed hook without asking, printing each one's path, sha256 and first lines
+    #[arg(long, requires = "fix")]
+    pub trust_hooks: bool,
 }
 
 #[derive(Args, Debug)]

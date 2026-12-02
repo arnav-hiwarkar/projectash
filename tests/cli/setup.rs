@@ -305,6 +305,15 @@ fn setup_noninteractive_needs_space_exit_2() {
 }
 
 #[test]
+fn setup_rerun_without_space_uses_default_space() {
+    let env = Env::new();
+    setup(&env, &[]);
+    let b = brain(&env).display().to_string();
+    let out = env.run(&["setup", "-y", "--brain", &b]);
+    assert!(out.contains("ready: instance main, space demo"), "{out}");
+}
+
+#[test]
 fn setup_removed_flags_exit_2() {
     let env = Env::new();
     for flag in [&["--shell-rc"][..], &["--schedule", "30m"], &["--no-clone"]] {

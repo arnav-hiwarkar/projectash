@@ -133,7 +133,9 @@ Unrelated work: `pa space new personal --root ~/Projects/personal` (global knowl
   Locks keep concurrent projectash processes from corrupting the brain or a workspace.
 
 projectash never edits a repo's tracked files, never pushes or resets a base branch, and refuses to delete
-unmerged or dirty work without `--force`. Publishing (`push`, `pr`) is always explicit.
+unmerged or dirty work without `--force`. Publishing (`push`, `pr`) is always explicit. Space hooks run only
+once trusted: at a prompt, or with `pa doctor --fix --trust-hooks`, which shows each hook's path, sha256
+and first lines before trusting it.
 
 ## License
 

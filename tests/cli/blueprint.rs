@@ -319,7 +319,7 @@ fn blueprint_save_then_new_from_it() {
         "{out}"
     );
     assert!(
-        out.ends_with("→ projectash new NAME2 --blueprint mine\n"),
+        out.ends_with("→ projectash new NAME --blueprint mine\n"),
         "{out}"
     );
     let dir = brain(&env).join("spaces/s/blueprints/mine");

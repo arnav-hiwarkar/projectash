@@ -63,8 +63,7 @@ pub struct Rendered {
     pub workflows: Vec<WinningWorkflow>,
 }
 
-const ASK_FIRST: &str =
-    "- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`.";
+const ASK_FIRST: &str = "- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`, `doctor --fix --trust-hooks`.";
 const RUN: &str =
     "- Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.";
 const RECALL: &str = "- Looking for past knowledge? `projectash recall \"<words>\"`.";
@@ -509,7 +508,7 @@ mod tests {
         assert!(!t.contains("## Learnings"));
         assert!(!t.contains("## Workflows"));
         assert!(t.contains("## Working with projectash"));
-        assert!(t.ends_with("`setup`.\n"));
+        assert!(t.ends_with("`doctor --fix --trust-hooks`.\n"));
     }
 
     #[test]

@@ -65,7 +65,7 @@ fn hook_untrusted_skipped_noninteractive() {
     let (_, err) = run2(&env, &["new", "fix-x", "app"]);
     assert!(
         err.contains(
-            "hook hooks/h.sh is not trusted (new or changed); skipped. Review it with: projectash doctor --fix"
+            "hook hooks/h.sh is not trusted (new or changed); skipped. Review it, then trust it: projectash doctor --fix --trust-hooks"
         ),
         "{err}"
     );

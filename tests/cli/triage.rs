@@ -60,6 +60,19 @@ fn triage_without_space() {
 }
 
 #[test]
+fn triage_one_inbox_line_is_singular() {
+    let env = Env::new();
+    env.run(&["init"]);
+    fs::write(
+        brain(&env).join("inbox.md"),
+        "# Inbox\n- [2026-11-20] to=global · only one\n",
+    )
+    .unwrap();
+    let out = env.run(&["triage"]);
+    assert!(out.contains("Inbox: 1 line in inbox.md"), "{out}");
+}
+
+#[test]
 fn triage_mentions_save() {
     let env = Env::new();
     env.run(&["init"]);

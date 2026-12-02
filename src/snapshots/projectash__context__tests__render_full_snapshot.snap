@@ -22,7 +22,7 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 - Code belongs in another repo? `projectash add <repo>`, then put it there.
   Repos in this space: craft-libs, effectcraft, filmcraft, vectorcraft.
 - Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.
-- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`.
+- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`, `doctor --fix --trust-hooks`.
 
 ## Rules
 

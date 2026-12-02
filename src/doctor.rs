@@ -23,7 +23,7 @@ pub fn doctor(app: &App, a: &DoctorArgs) -> Result<()> {
     if !a.fix {
         return report(app);
     }
-    repair(app)?;
+    repair(app, a.trust_hooks)?;
     // The trust prompt wrote the user config; re-read it so the re-run sees the new trust.
     report(&App::new(app.g.clone())?)
 }
@@ -44,7 +44,7 @@ fn report(app: &App) -> Result<()> {
         })?;
     } else {
         for line in render(&checks, &app.out) {
-            app.out.say(&line);
+            app.out.row(&line);
         }
         app.out.next(next.as_deref().unwrap_or("projectash ls"));
     }
@@ -348,7 +348,8 @@ fn hooks_check(app: &App, setup: &Setup) -> Check {
         );
     }
     if !bad.is_empty() {
-        return Check::warn("hooks", bad.join(", ")).fixable();
+        // Without a TTY only the flag can trust them; agents ask the user before running it.
+        return Check::warn("hooks", bad.join(", ")).fix("projectash doctor --fix --trust-hooks");
     }
     if trusted == 0 {
         Check::ok("hooks", "none set")
@@ -473,7 +474,7 @@ fn ago(d: Duration) -> String {
 // ---- --fix ----
 
 /// The safe repairs (SPEC §15.1); each failure is a warning, never an abort.
-fn repair(app: &App) -> Result<()> {
+fn repair(app: &App, trust_hooks: bool) -> Result<()> {
     let setup = Setup::load(app);
     let mirrors: Vec<(String, PathBuf)> = setup
         .mirrors()
@@ -525,11 +526,26 @@ fn repair(app: &App) -> Result<()> {
 
     redetect_defaults(app, &setup);
 
-    if app.ask.interactive {
-        for (_, sp) in setup.spaces() {
-            if let Err(e) = hooks::review(app, sp) {
-                app.out.warn(&format!("hooks of {}: {e:#}", sp.name));
-            }
+    // Hooks are trusted only with --trust-hooks, or one by one at an interactive prompt.
+    for (_, sp) in setup.spaces() {
+        let r = if trust_hooks {
+            // What was trusted always shows, even with -q; on stderr with --json.
+            hooks::trust_all(app, sp).map(|lines| {
+                for l in lines {
+                    if app.g.json {
+                        eprintln!("{l}");
+                    } else {
+                        app.out.row(&l);
+                    }
+                }
+            })
+        } else if app.ask.interactive {
+            hooks::review(app, sp)
+        } else {
+            Ok(())
+        };
+        if let Err(e) = r {
+            app.out.warn(&format!("hooks of {}: {e:#}", sp.name));
         }
     }
     Ok(())

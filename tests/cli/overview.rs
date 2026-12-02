@@ -209,3 +209,32 @@ fn hook_runs_after_sync_event() {
         "after_sync app web\n"
     );
 }
+
+/// `status` and `resume` inside work/main show the overview, not "no project 'main'".
+#[test]
+fn status_and_resume_in_main_show_the_overview() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[]), ("web", &[])]);
+    env.run(&["main"]);
+    let ws = code.join("work/main");
+    let out = env.run_in(&ws, &["--no-fetch", "status"]);
+    assert!(
+        out.starts_with("main · demo · overview (read-only, not a project)\n"),
+        "{out}"
+    );
+    assert!(out.contains(" app   origin/main  0  clean\n"), "{out}");
+    assert!(out.ends_with("→ projectash board\n"), "{out}");
+
+    // Upstream moves; the stale mirror is fetched and app shows 1 behind.
+    env.commit_to("app", "main", "up.txt", "x");
+    fs::remove_file(env.home.join(".local/state/projectash/fetch.toml")).ok();
+    let out = env.run_in(&ws.join("app"), &["resume"]);
+    assert!(out.contains(" app   origin/main  1  clean\n"), "{out}");
+    assert!(out.ends_with("→ projectash main\n"), "{out}");
+    let v: serde_json::Value =
+        serde_json::from_str(&env.run_in(&ws, &["--json", "--no-fetch", "status"])).unwrap();
+    assert_eq!(v["overview"]["space"], "demo");
+    assert_eq!(v["overview"]["repos"][0]["repo"], "app");
+    assert_eq!(v["overview"]["repos"][0]["behind"], 1);
+    assert_eq!(v["next"], "projectash main");
+}

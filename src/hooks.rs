@@ -114,7 +114,7 @@ fn run_hook(
 fn ask_trust(app: &App, rel: &str, q: &str, key: &str, sha: &str, bytes: &[u8]) -> Result<bool> {
     if !app.ask.interactive {
         app.out.warn(&format!(
-            "hook {rel} is not trusted (new or changed); skipped. Review it with: projectash doctor --fix"
+            "hook {rel} is not trusted (new or changed); skipped. Review it, then trust it: projectash doctor --fix --trust-hooks"
         ));
         return Ok(false);
     }
@@ -125,6 +125,12 @@ fn ask_trust(app: &App, rel: &str, q: &str, key: &str, sha: &str, bytes: &[u8]) 
     if !app.ask.confirm(q, Some(false), "")? {
         return Ok(false);
     }
+    record_trust(app, key, sha)?;
+    Ok(true)
+}
+
+/// Store `sha` as the trusted hash of the hook at `key` in the user config.
+fn record_trust(app: &App, key: &str, sha: &str) -> Result<()> {
     let _lock = lock::config(&app.user_path)?;
     config::edit(&app.user_path, |doc| {
         let table = doc
@@ -139,8 +145,33 @@ fn ask_trust(app: &App, rel: &str, q: &str, key: &str, sha: &str, bytes: &[u8]) 
             })?;
         table.insert(key, toml_edit::value(sha));
         Ok(())
-    })?;
-    Ok(true)
+    })
+}
+
+/// doctor --fix --trust-hooks: trust each untrusted or changed hook of `space` without asking. Returns,
+/// per hook, the lines that show what was trusted: its path and event, its sha256 and its first lines.
+/// The hash is of the bytes shown, so a file that changes afterwards is untrusted again.
+pub fn trust_all(app: &App, space: &Space) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for (event, abs, t) in trust_status(app, space) {
+        if !matches!(t, Trust::Untrusted | Trust::Changed) {
+            continue;
+        }
+        let bytes =
+            std::fs::read(&abs).with_context(|| format!("cannot read {}", abs.display()))?;
+        let key = abs.display().to_string();
+        let sha = sha256_hex(&bytes);
+        record_trust(app, &key, &sha)?;
+        lines.push(format!(
+            "trusted hook {key} ({} in {})",
+            event.key(),
+            space.name
+        ));
+        lines.push(format!("  sha256 {sha}"));
+        let text = preview(&String::from_utf8_lossy(&bytes), 20);
+        lines.extend(text.lines().map(|l| format!("  | {l}")));
+    }
+    Ok(lines)
 }
 
 /// doctor --fix: show each untrusted or changed hook of `space` and ask whether to trust it.

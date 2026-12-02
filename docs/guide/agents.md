@@ -18,7 +18,7 @@ projectash context                         # regenerate AGENTS.md after brain ed
 ```
 These are safe and never prompt without a TTY. Run them from the workspace folder or a repo inside it,
 or pass `-C <workspace>`. Add `--json` to `resume`, `status` and `recall` for structured output.
-Ask the user before `push`, `pr`, `done`, `drop`, `repo create` and `setup`.
+Ask the user before `push`, `pr`, `done`, `drop`, `repo create`, `setup` and `doctor --fix --trust-hooks`.
 
 Useful paths: `.projectash/notes.md` (project notes), `.projectash/brain/` (the whole brain),
 `.claude/skills/<workflow>/` (workflows, linked into every `[agents] skills_dirs` entry).

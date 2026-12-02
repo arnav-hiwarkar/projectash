@@ -27,6 +27,16 @@ fn guide_lists_topics() {
 }
 
 #[test]
+fn guide_help_names_every_topic() {
+    let env = Env::new();
+    let out = env.run(&["guide", "--help"]);
+    let about = out.lines().next().unwrap_or_default();
+    for t in TOPICS {
+        assert!(about.contains(t), "{t} missing from {about:?}");
+    }
+}
+
+#[test]
 fn guide_prints_concepts() {
     let env = Env::new();
     let out = env.run(&["guide", "concepts"]);

@@ -124,6 +124,7 @@ the same name from an earlier origin wins.
         "dirty": 0,
         "blockers": [],
         "diverged": false,
+        "rewritten": false,
         "merged": false,
         "op": null,
         "pr": {
@@ -150,13 +151,33 @@ repo an `update` stopped on, else `null`; `inbox` counts inbox entries for this 
 
 Repo (`RepoState`): `branch` is the branch checked out, `null` on a detached HEAD; `unpushed` and
 `diverged` compare it with its own `origin/<branch>` (`unpushed` is `null` when detached or when there is
-none); `local_only` counts commits on HEAD on no origin ref; `in_review_ref` (review projects only) says
+none); `rewritten` is a diverged branch that `update` rewrote, with the lease `push` uses recorded (push it,
+don't reconcile it); `local_only` counts commits on HEAD on no origin ref; `in_review_ref` (review projects only) says
 HEAD is in the project's own `refs/projectash/pr/<n>`; `dirty` counts changed, staged and untracked files
 whatever git config says; `blockers` lists work a removal would lose that `dirty` can't show (files marked
 assume-unchanged or skip-worktree, submodules that are dirty or hold commits not on their remote); `merged`
 is display only (SPEC §7.7); `op` is `rebase`, `merge`, `cherry-pick` or `null`; `pr` is `null` without a
 PR for this branch into `base`. PR `state`: `open`, `draft`, `merged`, `closed`. `checks`: `passing`,
 `failing`, `pending`, `none`.
+
+Inside `work/main` (the overview, which is not a project) `status` and `resume` both print the overview
+(`Overview` in src/model.rs) instead:
+
+```json
+{
+  "overview": {
+    "space": "demo",
+    "path": "/home/me/code/demo/work/main",
+    "repos": [
+      { "repo": "app", "base": "main", "present": true, "behind": 1, "dirty": 0 }
+    ]
+  },
+  "next": "projectash main"
+}
+```
+
+`behind` counts commits on `origin/<base>` the overview's detached HEAD lacks; `next` is `projectash main`
+when a repo is behind or missing, else `projectash board`.
 
 ### `ls`
 

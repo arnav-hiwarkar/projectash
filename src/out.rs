@@ -81,16 +81,24 @@ impl Out {
         s.get(self.ascii)
     }
 
-    /// A result line on stdout; silent with -q.
+    /// A line of what a command did (`created …`, `saved …`, sync's per-space report); silent with -q.
     pub fn say(&self, s: &str) {
         if !self.quiet {
             println!("{s}");
         }
     }
 
-    /// One line on stderr before every network step.
+    /// A result row of a read command (status, ls, board, resume, …): printed even with -q, which
+    /// drops only progress, confirmations and hints (SPEC §6).
+    pub fn row(&self, s: &str) {
+        println!("{s}");
+    }
+
+    /// One line on stderr before every network step; silent with -q.
     pub fn step(&self, s: &str) {
-        eprintln!("{s}");
+        if !self.quiet {
+            eprintln!("{s}");
+        }
     }
 
     pub fn warn(&self, s: &str) {

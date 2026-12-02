@@ -29,6 +29,9 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
 pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
     let space = app.space()?;
     let name = app.project_name(a.name.as_ref())?;
+    if crate::views::is_overview(space, &name) {
+        return crate::views::overview(app, space);
+    }
     let p = crate::workspace::Project::load(space, &name)?;
     let repos: Vec<_> = p.cfg.repos.keys().cloned().collect();
     crate::sync::fetch_if_stale(app, space, &repos)?;
@@ -78,7 +81,7 @@ pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
         .map(crate::brain::inbox_line)
         .collect();
     let now = chrono::Utc::now();
-    let next = crate::views::render::next_for(&summary);
+    let next = crate::views::render::next_for_resume(&summary);
     let r = Resume {
         status: lines("Status"),
         next_steps: lines("Next steps"),
@@ -93,7 +96,7 @@ pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
             .json(&serde_json::json!({ "resume": r, "next": next }));
     }
     app.out
-        .say(render_resume(&r, now, &next, &app.out).trim_end());
+        .row(render_resume(&r, now, &next, &app.out).trim_end());
     Ok(())
 }
 
@@ -127,7 +130,7 @@ pub fn triage(app: &App, _a: &TriageArgs) -> Result<()> {
         template,
         &[
             ("brain", &brain),
-            ("inbox_count", &inbox.len().to_string()),
+            ("inbox_lines", &crate::space::plural(inbox.len(), "line")),
             ("inbox_oldest", &oldest),
             ("imports", &bullets(&imports)),
             ("over_budget", &bullets(&over)),
@@ -135,7 +138,7 @@ pub fn triage(app: &App, _a: &TriageArgs) -> Result<()> {
             ("learnings_kb", &inst.cfg.budget.learnings_kb.to_string()),
         ],
     );
-    app.out.say(prompt.trim_end());
+    app.out.row(prompt.trim_end());
     app.out
         .next(&format!("open {brain} in your agent tool and paste this"));
     Ok(())
@@ -240,10 +243,10 @@ pub fn log(app: &App, a: &LogArgs) -> Result<()> {
             .json(&serde_json::json!({ "entries": rows, "next": next(&entries) }));
     }
     if entries.is_empty() {
-        app.out.say("no brain commits match");
+        app.out.row("no brain commits match");
     }
     for line in render(&entries) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     if let Some(cmd) = next(&entries) {
         app.out.next(&cmd);

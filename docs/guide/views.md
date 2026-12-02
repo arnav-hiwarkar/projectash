@@ -16,7 +16,7 @@ projectash prompt     # space/project for a shell prompt, under 5 ms
 
 ## Reading status
 ```
-hardware-encoding · artcraft · feature · 6d · notes updated 1d ago
+hardware-encoding · artcraft · feature · created 6d ago · notes updated 1d ago
 
  repo         branch              ↑   ↓main  local   PR
  craft-libs   hardware-encoding   3   0      clean   #88  open   ✓ checks
@@ -33,14 +33,15 @@ hardware-encoding · artcraft · feature · 6d · notes updated 1d ago
 | ⇅ | `!` | diverged from `origin/<branch>` (after `update`, push uses --force-with-lease) |
 | ✓ / ✗ | `ok` / `x` | merged or passing / failing |
 
-`ls` and `board` never touch the network: PR state comes from a cache that `status`, `sync` and `pr`
-refresh. A project untouched for `[views] stale_days` (14) is marked stale; a merged one suggests `done`;
+`status`, `resume` and `board` first fetch mirrors older than `fetch_ttl_minutes` (`--no-fetch` skips);
+`ls` never touches the network. `ls` and `board` read PR state from a cache that `status`, `sync` and `pr`
+refresh. Inside `work/main`, `status` and `resume` show the overview: each repo and how far it is behind. A project untouched for `[views] stale_days` (14) is marked stale; a merged one suggests `done`;
 one with no commits beyond its bases shows `no changes`.
 
 ## Output switches
 `NO_COLOR=1` or a non-TTY drops colour. `PROJECTASH_ASCII=1` (or a non-UTF-8 locale) uses the ASCII
-symbols. `-q` silences stdout (results and the `→` line; `--json` still prints); errors and warnings
-still go to stderr. JSON shapes are documented in `docs/json.md`.
+symbols. `-q` drops progress lines, confirmations and the `→` line, never a view's rows: `-q status`,
+`-q ls` and `-q board` still print them, and `--json` is unchanged. Errors and warnings still go to stderr. JSON shapes are documented in `docs/json.md`.
 
 ## Shell
 ```sh

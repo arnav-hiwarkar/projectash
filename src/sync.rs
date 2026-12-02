@@ -69,7 +69,20 @@ pub fn record_fetch(mirrors: &[PathBuf]) -> Result<()> {
 /// Fetch, in parallel, the mirrors of `repos` last fetched longer ago than `fetch_ttl_minutes`. Does nothing
 /// with --no-fetch or a TTL of 0. Missing mirrors are skipped; failures become warnings.
 pub fn fetch_if_stale(app: &App, space: &Space, repos: &[Name]) -> Result<()> {
-    let ttl = app.instance()?.cfg.sync.fetch_ttl_minutes;
+    if app.g.no_fetch {
+        return Ok(());
+    }
+    fetch_stale(
+        app,
+        app.instance()?.cfg.sync.fetch_ttl_minutes,
+        space,
+        repos,
+    )
+}
+
+/// `fetch_if_stale` for a space of an instance whose `fetch_ttl_minutes` is `ttl` (board shows every
+/// instance's spaces).
+pub fn fetch_stale(app: &App, ttl: u32, space: &Space, repos: &[Name]) -> Result<()> {
     if app.g.no_fetch || ttl == 0 {
         return Ok(());
     }

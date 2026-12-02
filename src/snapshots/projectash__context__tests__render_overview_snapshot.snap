@@ -20,7 +20,7 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 - Learned something a future session needs? `projectash learn --to <scope> "<one line>"` (scopes: repo:<name> · space · global; use the narrowest true one).
 - Looking for past knowledge? `projectash recall "<words>"`.
 - Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.
-- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`.
+- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`, `doctor --fix --trust-hooks`.
 
 ## Rules
 

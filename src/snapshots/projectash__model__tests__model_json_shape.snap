@@ -25,6 +25,7 @@ expression: "serde_json::to_string_pretty(&s).unwrap()"
       "dirty": 1,
       "blockers": [],
       "diverged": false,
+      "rewritten": false,
       "merged": false,
       "op": "cherry-pick",
       "pr": {

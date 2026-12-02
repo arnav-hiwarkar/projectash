@@ -407,6 +407,22 @@ fn update_records_lease_then_push_force_with_lease() {
         "{}",
         fx.leases()
     );
+    // status and resume know the divergence is update's rewrite: push, not reconcile.
+    let r = fx.ok(&["--no-fetch", "status"]);
+    assert!(
+        r.stdout
+            .ends_with("→ app was rewritten by update: projectash push\n"),
+        "{}",
+        r.stdout
+    );
+    let r = fx.ok(&["--no-fetch", "resume"]);
+    assert!(
+        r.stdout
+            .contains("- app was rewritten by update → projectash push\n"),
+        "{}",
+        r.stdout
+    );
+    assert!(!r.stdout.contains("reconcile"), "{}", r.stdout);
 
     let r = fx.ok(&["push"]);
     assert!(r.stdout.contains("app   pushed"), "{}", r.stdout);
@@ -425,6 +441,14 @@ fn push_refuses_remote_rewrite_without_lease() {
     let theirs = fx.env.commit_to("app", "fix-x", "theirs.txt", "t\n");
     ws::commit(&fx.env, &fx.repo("app"), "mine.txt", "m\n");
     ws::fetch(&fx.env, &fx.code, "app");
+    let r = fx.ok(&["--no-fetch", "status"]);
+    assert!(
+        r.stdout.ends_with(
+            "→ app has diverged from origin/fix-x: reconcile it, then projectash push\n"
+        ),
+        "{}",
+        r.stdout
+    );
     let r = fx.exits(&["push"], 1);
     assert!(
         r.stdout

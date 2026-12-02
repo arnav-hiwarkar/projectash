@@ -420,7 +420,7 @@ pub fn blueprint_ls(app: &App) -> Result<()> {
         });
     }
     for line in render_ls(&rows) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     app.out.next(next);
     Ok(())
@@ -524,8 +524,12 @@ pub fn blueprint_save(app: &App, a: &BlueprintSaveArgs) -> Result<()> {
         if repos.len() == 1 { "" } else { "s" },
         paths::contract(&dest)
     ));
-    app.out
-        .next(&format!("projectash new NAME2 --blueprint {}", a.name));
+    // The blueprint brings its repos; without any, the new project needs some named.
+    let repo_arg = if repos.is_empty() { " REPO" } else { "" };
+    app.out.next(&format!(
+        "projectash new NAME{repo_arg} --blueprint {}",
+        a.name
+    ));
     Ok(())
 }
 

@@ -4,7 +4,7 @@ You are maintaining this brain: a git repo of markdown layers (global/, spaces/<
 spaces/<s>/projects/<p>/). Work only in this folder.
 
 ## Waiting
-- Inbox: {{inbox_count}} lines in inbox.md (oldest {{inbox_oldest}}).
+- Inbox: {{inbox_lines}} in inbox.md (oldest {{inbox_oldest}}).
 - Imported memory waiting in spaces/*/imported/:
 {{imports}}
 - Files over budget (rules.md {{rules_kb}} KB, learnings.md {{learnings_kb}} KB):

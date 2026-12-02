@@ -40,7 +40,8 @@ repos, its notes headings, `rules.md` and `workflows/`.
 `root` comes from `--root`. `rules.md` and `learnings.md` are substituted; `workflows/`, `hooks/` and
 `blueprints/` are copied as they are, exec bits kept. Repos listed in `space.toml` get their mirrors on
 the next `projectash sync`. Hooks run only after you trust them: run `projectash doctor --fix` in a
-terminal to review each one. Example: `examples/artcraft/` in the projectash repo.
+terminal to review each one, or `projectash doctor --fix --trust-hooks` (no terminal needed) to print
+each one's path, sha256 and first lines and trust it. Example: `examples/artcraft/` in the projectash repo.
 
 ## Repo blueprint (`kind = "repo"`)
 `files/…` becomes the new repo's first commit. `visibility = "private"` (default) or `"public"`;
