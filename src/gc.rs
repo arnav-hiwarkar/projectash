@@ -87,10 +87,10 @@ pub fn gc(app: &App, a: &GcArgs) -> Result<()> {
     }
     let lines = render(&for_text(&r));
     if lines.is_empty() {
-        app.out.say("nothing to clean up");
+        app.out.row("nothing to clean up");
     }
     for l in lines.iter().chain(&applied) {
-        app.out.say(l);
+        app.out.row(l);
     }
     app.out.next(&next);
     Ok(())

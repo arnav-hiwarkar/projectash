@@ -333,6 +333,7 @@ mod tests {
             in_review_ref: false,
             blockers: Vec::new(),
             diverged: false,
+            rewritten: false,
             merged: true,
             op: None,
             pr: pr.map(|number| Pr {
