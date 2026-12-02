@@ -189,6 +189,8 @@ issues = ["storytold/effectcraft#301"]  # optional, shown in status/resume (§10
 craft-libs = { base = "main" }
 effectcraft = { base = "main" }
 filmcraft = { base = "main", branch = "hw-enc-filmcraft" }   # rare override
+# per repo, set by review / fork: pr = 412 (rebuild starts from refs/pull/412/head, never a same-named
+# origin branch); start = "existing" (inherited by fork: rebuild only from the branch itself)
 4.5 Space code root
 ~/Projects/artCraft/
 ├── repos/                       # bare mirrors — never work here
@@ -306,9 +308,10 @@ Auto-fetch if the last fetch is older than fetch_ttl_minutes.
 Branch = per-repo override, else <branch_prefix><project.branch>.
 The base is a remote branch name: origin/<base> must exist when the project is created or a repo is added. Each repo's branch is resolved once, when it joins the project, and written into project.toml, so rebuilds use exactly that name. If a local <branch> exists (e.g. from an archived project): refuse, offering --reuse-branch or a new name (open reuses it, since it is the project's own). Else if origin/<branch> exists: worktree add <ws>/<repo> -b <branch> --track origin/<branch> (resuming existing work, e.g. on another machine). Else: worktree add <ws>/<repo> -b <branch> origin/<base>, then set branch.<b>.remote = origin and branch.<b>.merge = refs/heads/<b> so the first push sets up tracking cleanly.
 If submodules and .gitmodules exist: git submodule update --init --recursive.
+Branch and base must be plain branch names (git check-ref-format --branch returns them unchanged; no ~ ^ : ? * [ \ @{), and the base must exist exactly as refs/remotes/origin/<base>; recorded names are checked again on rebuild. Before any write, refuse a workspace folder or <ws>/.projectash that is a symlink, or a workspace inside a git work tree. A project blueprint may not contain project.toml or .projectash/.
 Write .projectash/, symlinks and context. Run the after_workspace hook (if trusted).
 
-Rebuild (open on a missing or partial workspace): recreate the missing worktrees from project.toml, using step 3's rules. Never touch worktrees that are already there.
+Rebuild (open on a missing or partial workspace): recreate the missing worktrees from project.toml, using step 3's rules. Never touch worktrees that are already there, except that one the mirror has registered at that path gets the steps after checkout again (upstream config where unset, submodules not yet initialised), so open repairs a failed first run. A missing worktree whose registration is locked is reported with its git -C <mirror> worktree unlock <path> command; it is never unlocked automatically.
 
 Drop (drop REPO): refuse if that worktree is dirty or has unmerged commits (§7.7) unless --force. Otherwise remove the worktree (keeping the branch) and update project.toml and the context.
 

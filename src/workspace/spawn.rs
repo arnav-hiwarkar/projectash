@@ -4,7 +4,7 @@
 //! are released.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Local;
@@ -12,12 +12,12 @@ use chrono::Local;
 use super::{Project, cmdline, refresh};
 use crate::blueprint::{self, Blueprint};
 use crate::cli::{AddArgs, NewArgs, OpenArgs};
-use crate::config::{self, Name, ProjectConfig, ProjectRepo};
+use crate::config::{self, Name, ProjectConfig, ProjectRepo, RepoStart};
 use crate::hooks::{self, Event};
 use crate::locate::{App, Instance, Space};
 use crate::lock::{self, BrainLock};
 use crate::multi::with_deps;
-use crate::space::plural;
+use crate::space::{MirrorReq, ensure_mirrors, plural};
 use crate::sync::fetch_if_stale;
 use crate::{brain, error, git, out, paths};
 
@@ -38,8 +38,10 @@ pub enum Start {
 #[derive(Debug, Clone)]
 pub struct NewSpec {
     pub name: Name,
-    /// In creation order; deps already added.
+    /// In creation order, without their deps (see `deps`).
     pub repos: Vec<Name>,
+    /// Add the repos' dependency closure, computed from space.toml under the brain lock.
+    pub deps: bool,
     pub blueprint: Blueprint,
     /// Unprefixed branch; None → the blueprint's branch template.
     pub branch: Option<String>,
@@ -119,12 +121,31 @@ fn check_free(space: &Space, name: &Name) -> Result<()> {
     Ok(())
 }
 
-/// `<prefix><branch>`, checked with `git check-ref-format --branch`.
+/// `name` is a plain branch name: not `@`, no revision syntax (`~ ^ : ? * [ \`, `@{`), and
+/// `git check-ref-format --branch` (run in `dir`) returns it unchanged, which refuses `@{-1}`.
+fn plain_ref(dir: &Path, name: &str) -> Result<bool> {
+    if name.is_empty()
+        || name == "@"
+        || name.contains(['~', '^', ':', '?', '*', '[', '\\'])
+        || name.contains("@{")
+    {
+        return Ok(false);
+    }
+    let out = git::raw(dir, ["check-ref-format", "--branch", name])?;
+    Ok(out.status.success()
+        && String::from_utf8_lossy(&out.stdout).strip_suffix('\n') == Some(name))
+}
+
+/// `refs/remotes/origin/<b>` exists in `mirror`, exactly (no revision syntax, no tag of that name).
+fn remote_branch(mirror: &Path, b: &str) -> Result<bool> {
+    let full = format!("refs/remotes/origin/{b}");
+    git::ok(mirror, ["show-ref", "--verify", "--quiet", full.as_str()])
+}
+
+/// `<prefix><branch>`, a plain branch name (`plain_ref`).
 fn full_branch(space: &Space, branch: &str) -> Result<String> {
     let b = format!("{}{branch}", space.cfg.branch_prefix);
-    let ok =
-        !branch.is_empty() && git::ok(&space.dir, ["check-ref-format", "--branch", b.as_str()])?;
-    if !ok {
+    if branch.is_empty() || !plain_ref(&space.dir, &b)? {
         return Err(error::usage(format!(
             "'{b}' is not a valid branch name; pass --branch NAME"
         )));
@@ -132,13 +153,19 @@ fn full_branch(space: &Space, branch: &str) -> Result<String> {
     Ok(b)
 }
 
-/// After the fetch, `origin/<base>` must exist. A repo without a mirror is left to `create`, which reports it.
+/// `base` is a plain branch name and, after the fetch, exactly `refs/remotes/origin/<base>` exists. A repo
+/// without a mirror is left to `create`, which reports it.
 fn check_base(space: &Space, r: &Name, base: &str) -> Result<()> {
+    if !plain_ref(&space.dir, base)? {
+        return Err(error::usage(format!(
+            "{r}: base '{base}' is not a branch name; use a remote branch such as main (no ~ ^ : ? * [ \\ or @{{)"
+        )));
+    }
     let mirror = space.mirror(r);
     if !mirror.exists() {
         return Ok(());
     }
-    if git::rev(&mirror, &format!("refs/remotes/origin/{base}"))?.is_none() {
+    if !remote_branch(&mirror, base)? {
         bail!(
             "{r}: no branch origin/{base} in {}; check the name, or fetch it → projectash sync",
             paths::contract(&mirror)
@@ -178,20 +205,29 @@ fn lock_space(inst: &Instance, space: &Space) -> Result<(BrainLock, Space)> {
 /// Prints a row per repo and the workspace path. Any failed repo → Err after the rows (nothing is rolled
 /// back; `open` repairs). Runs the after_workspace hook on success.
 pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Result<Project> {
-    fetch_if_stale(app, space, &spec.repos)?;
+    check_blueprint(&spec.blueprint)?;
+    let wanted = select(space, &spec.repos, spec.deps);
+    fetch_if_stale(app, space, &wanted)?;
     let (l, space) = lock_space(inst, space)?;
     let space = &space;
     check_free(space, &spec.name)?;
-    // Re-read under the lock: a concurrent `repo rm` may have removed one.
+    // Re-read under the lock: a concurrent `repo rm` may have removed one, or changed deps.
     for r in &spec.repos {
         if !space.cfg.repos.contains_key(r) {
             return Err(unknown_repo(space, r));
         }
     }
+    let repos_in = select(space, &spec.repos, spec.deps);
+    let added: Vec<Name> = repos_in
+        .iter()
+        .filter(|r| !wanted.contains(r))
+        .cloned()
+        .collect();
+    ensure(app, space, &added);
 
     let date = Local::now().date_naive();
     let date_s = date.format("%Y-%m-%d").to_string();
-    let repo_list = names(&spec.repos);
+    let repo_list = names(&repos_in);
     let mut vars: Vec<(&str, &str)> = vec![
         ("name", &*spec.name),
         ("space", &*space.name),
@@ -212,7 +248,7 @@ pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Resul
 
     let mut repos = BTreeMap::new();
     let mut plan = Vec::new();
-    for r in &spec.repos {
+    for r in &repos_in {
         let base = match spec.bases.get(r) {
             Some(b) => b.clone(),
             None => space
@@ -230,12 +266,14 @@ pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Resul
             Start::Pr(n) => Some(n),
             _ => None,
         };
+        let inherited = matches!(start, Start::At(_) | Start::Existing);
         repos.insert(
             r.clone(),
             ProjectRepo {
                 base,
                 branch: branch.clone(),
                 pr,
+                start: inherited.then_some(RepoStart::Existing),
             },
         );
         plan.push((r.clone(), start));
@@ -257,6 +295,7 @@ pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Resul
         cfg,
     };
     let ws_lock = lock::workspace(&space.name, &p.name)?;
+    refresh::guard(&p.ws)?;
     let text = toml::to_string(&p.cfg).context("cannot serialize project.toml")?;
     brain::write(&l, &p.dir.join("project.toml"), &text)?;
     vars.push(("branch", branch.as_str()));
@@ -274,7 +313,7 @@ pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Resul
             "new({}): {}, {}",
             p.name,
             spec.blueprint.name,
-            plural(spec.repos.len(), "repo")
+            plural(repos_in.len(), "repo")
         ),
     )?;
     drop(ws_lock);
@@ -290,15 +329,57 @@ pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Resul
         ));
         bail!("{} failed", plural(failed, "repo"));
     }
-    hooks::run(
-        app,
-        space,
-        Event::AfterWorkspace,
-        &p.ws,
-        &p.name,
-        &spec.repos,
-    );
+    hooks::run(app, space, Event::AfterWorkspace, &p.ws, &p.name, &repos_in);
     Ok(p)
+}
+
+/// A project blueprint may not carry project.toml or `.projectash/`: projectash writes those itself.
+fn check_blueprint(bp: &Blueprint) -> Result<()> {
+    for (rel, _) in &bp.files {
+        if rel == Path::new("project.toml") || rel.starts_with(".projectash") {
+            return Err(error::usage(format!(
+                "blueprint '{}' contains {}, which projectash writes itself; remove it from the blueprint",
+                bp.name,
+                rel.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// `repos`, plus their dependency closure from `space`'s space.toml when `deps`.
+fn select(space: &Space, repos: &[Name], deps: bool) -> Vec<Name> {
+    if deps {
+        with_deps(&space.cfg.repos, repos)
+    } else {
+        repos.to_vec()
+    }
+}
+
+/// Clone or fetch the mirrors of `repos`: deps that only the re-read of space.toml under the brain lock
+/// selected. A failure is a warning; `create` then reports that repo.
+fn ensure(app: &App, space: &Space, repos: &[Name]) {
+    let reqs: Vec<MirrorReq> = repos
+        .iter()
+        .filter_map(|r| {
+            space.cfg.repos.get(r).map(|c| MirrorReq {
+                name: r.clone(),
+                url: c.url.clone(),
+                partial: c.partial,
+                reference: None,
+            })
+        })
+        .collect();
+    if reqs.is_empty() {
+        return;
+    }
+    app.out
+        .step(&format!("fetching {} added by --deps…", names(repos)));
+    for (r, res) in ensure_mirrors(app, space, &reqs) {
+        if let Err(e) = res {
+            app.out.warn(&format!("{r}: {}", git::first_line(&e)));
+        }
+    }
 }
 
 /// One row per repo (`app  fix-x  new from origin/main`); with `all = false`, repos that already existed
@@ -313,7 +394,7 @@ fn report(app: &App, p: &Project, results: &[(Name, Result<Made>)], all: bool) -
             Ok(m) => m.describe(branch),
             Err(e) => {
                 failed += 1;
-                format!("failed: {}", git::first_line(e))
+                format!("failed: {}", fatal_line(e))
             }
         };
         rows.push(vec![r.to_string(), branch.to_string(), what]);
@@ -340,6 +421,8 @@ pub fn create(
         .collect()
 }
 
+/// A folder already at `<ws>/<repo>` is never touched, except that a worktree the mirror has registered
+/// there gets its setup re-run (`setup`), so `open` repairs a first run that failed half way.
 fn create_one(
     app: &App,
     space: &Space,
@@ -349,10 +432,11 @@ fn create_one(
     reuse_branch: bool,
 ) -> Result<Made> {
     let path = p.ws.join(&**r);
-    if path.symlink_metadata().is_ok() {
+    let mirror = space.mirror(r);
+    let exists = path.symlink_metadata().is_ok();
+    if exists && !(mirror.exists() && worktree_at(&mirror, &path)?.is_some()) {
         return Ok(Made::Existed);
     }
-    let mirror = space.mirror(r);
     if !mirror.exists() {
         bail!(
             "no mirror at {} → projectash sync",
@@ -365,40 +449,50 @@ fn create_one(
         .get(r)
         .ok_or_else(|| anyhow!("{r} is not in {}'s project.toml", p.name))?;
     let b = pr_cfg.branch.as_str();
+    let toml = paths::contract(&p.dir.join("project.toml"));
     if b.is_empty() {
-        bail!(
-            "no branch recorded for {r} in {}; set [repos.{r}] branch",
-            paths::contract(&p.dir.join("project.toml"))
-        );
+        bail!("no branch recorded for {r} in {toml}; set [repos.{r}] branch");
+    }
+    for (key, v) in [("branch", b), ("base", pr_cfg.base.as_str())] {
+        if !plain_ref(&mirror, v)? {
+            bail!("invalid {key} '{v}' recorded for {r}; fix [repos.{r}] {key} in {toml}");
+        }
+    }
+    if exists {
+        setup(app, space, r, &mirror, &path, b, false)?;
+        return Ok(Made::Existed);
     }
     git::run(&mirror, ["worktree", "prune"])?;
     std::fs::create_dir_all(&p.ws).with_context(|| format!("cannot create {}", p.ws.display()))?;
     let path_s = path.as_os_str();
-    let made = if git::rev(&mirror, &format!("refs/heads/{b}"))?.is_some() {
-        if !reuse_branch {
-            return Err(collision(b, &mirror));
+    let add = || -> Result<Made> {
+        if git::rev(&mirror, &format!("refs/heads/{b}"))?.is_some() {
+            if !reuse_branch {
+                return Err(collision(b, &mirror));
+            }
+            git::run(
+                &mirror,
+                ["worktree".as_ref(), "add".as_ref(), path_s, b.as_ref()],
+            )?;
+            return Ok(Made::Reused);
         }
-        git::run(
-            &mirror,
-            ["worktree".as_ref(), "add".as_ref(), path_s, b.as_ref()],
-        )?;
-        Made::Reused
-    } else if git::rev(&mirror, &format!("refs/remotes/origin/{b}"))?.is_some() {
-        let upstream = format!("origin/{b}");
-        git::run(
-            &mirror,
-            [
-                "worktree".as_ref(),
-                "add".as_ref(),
-                "--track".as_ref(),
-                "-b".as_ref(),
-                b.as_ref(),
-                path_s,
-                upstream.as_ref(),
-            ],
-        )?;
-        Made::Tracking
-    } else {
+        // A review branch always starts from the PR head, never from a same-named origin branch.
+        if !matches!(start, Start::Pr(_)) && remote_branch(&mirror, b)? {
+            let upstream = format!("refs/remotes/origin/{b}");
+            git::run(
+                &mirror,
+                [
+                    "worktree".as_ref(),
+                    "add".as_ref(),
+                    "--track".as_ref(),
+                    "-b".as_ref(),
+                    b.as_ref(),
+                    path_s,
+                    upstream.as_ref(),
+                ],
+            )?;
+            return Ok(Made::Tracking);
+        }
         let (from, shown) = match start {
             Start::Base => {
                 let o = format!("origin/{}", pr_cfg.base);
@@ -414,8 +508,7 @@ fn create_one(
                 (to, format!("pull/{n}"))
             }
             Start::Existing => bail!(
-                "missing source for {r}: branch {b} is neither local nor on origin; restore it, or remove {r} from {}",
-                paths::contract(&p.dir.join("project.toml"))
+                "missing source for {r}: branch {b} is neither local nor on origin; restore it, or remove {r} from {toml}"
             ),
         };
         git::run(
@@ -430,17 +523,112 @@ fn create_one(
                 from.as_ref(),
             ],
         )?;
-        git::run(&mirror, ["config", &format!("branch.{b}.remote"), "origin"])?;
-        let merge = format!("refs/heads/{b}");
-        git::run(&mirror, ["config", &format!("branch.{b}.merge"), &merge])?;
-        Made::New(shown)
+        Ok(Made::New(shown))
     };
+    let made = add().map_err(|e| locked_hint(&mirror, &path, e))?;
+    setup(
+        app,
+        space,
+        r,
+        &mirror,
+        &path,
+        b,
+        matches!(made, Made::New(_)),
+    )?;
+    Ok(made)
+}
+
+/// The steps after checkout, safe to repeat: upstream `origin/<b>` (always for a `fresh` branch, else only
+/// where unset), and submodules when some are not initialised yet (a checked-out one is never moved).
+fn setup(
+    app: &App,
+    space: &Space,
+    r: &Name,
+    mirror: &Path,
+    path: &Path,
+    b: &str,
+    fresh: bool,
+) -> Result<()> {
+    let merge = format!("refs/heads/{b}");
+    for (key, value) in [("remote", "origin"), ("merge", merge.as_str())] {
+        let key = format!("branch.{b}.{key}");
+        if fresh || !git::ok(mirror, ["config", "--get", key.as_str()])? {
+            git::run(mirror, ["config", key.as_str(), value])?;
+        }
+    }
     let submodules = space.cfg.repos.get(r).is_none_or(|c| c.submodules);
     if submodules && path.join(".gitmodules").is_file() {
-        app.out.step(&format!("initialising submodules of {r}…"));
-        git::run(&path, ["submodule", "update", "--init", "--recursive"])?;
+        let status = git::run(path, ["submodule", "status", "--recursive"])?;
+        if status.lines().any(|l| l.starts_with('-')) {
+            app.out.step(&format!("initialising submodules of {r}…"));
+            git::run(path, ["submodule", "update", "--init", "--recursive"])?;
+        }
     }
-    Ok(made)
+    Ok(())
+}
+
+/// The mirror's worktree registered at `path` (`git worktree list --porcelain`): `Some(locked)`.
+fn worktree_at(mirror: &Path, path: &Path) -> Result<Option<bool>> {
+    let want = real(path);
+    let list = git::run(mirror, ["worktree", "list", "--porcelain", "-z"])?;
+    let mut found = None;
+    for field in list.split('\0') {
+        if let Some(at) = field.strip_prefix("worktree ") {
+            if found.is_some() {
+                break;
+            }
+            if real(Path::new(at)) == want {
+                found = Some(false);
+            }
+        } else if found.is_some() && (field == "locked" || field.starts_with("locked ")) {
+            found = Some(true);
+        }
+    }
+    Ok(found)
+}
+
+/// `p` through symlinks; a missing `p` by its parent.
+fn real(p: &Path) -> PathBuf {
+    p.canonicalize()
+        .unwrap_or_else(|_| match (p.parent(), p.file_name()) {
+            (Some(dir), Some(name)) => dir
+                .canonicalize()
+                .map_or_else(|_| p.to_path_buf(), |d| d.join(name)),
+            _ => p.to_path_buf(),
+        })
+}
+
+/// When a locked registration still claims `path`, keep git's message and add the unlock command. Never
+/// unlocked automatically: a lock protects a worktree on a disk that is not mounted right now.
+fn locked_hint(mirror: &Path, path: &Path, e: anyhow::Error) -> anyhow::Error {
+    match worktree_at(mirror, path) {
+        Ok(Some(true)) => anyhow!(
+            "{}; if nothing uses it any more: git -C {} worktree unlock {}",
+            fatal_line(&e),
+            sh_quote(mirror),
+            sh_quote(path)
+        ),
+        _ => e,
+    }
+}
+
+/// git's `fatal:`/`error:` line if `e` came from git (`worktree add` prints `Preparing worktree` first),
+/// else the first line.
+fn fatal_line(e: &anyhow::Error) -> String {
+    e.chain()
+        .find_map(|c| c.downcast_ref::<git::GitError>())
+        .and_then(|g| {
+            g.stderr
+                .lines()
+                .find(|l| l.starts_with("fatal:") || l.starts_with("error:"))
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| git::first_line(e))
+}
+
+/// `p` in POSIX single quotes, for a command line the user copies.
+fn sh_quote(p: &Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', r"'\''"))
 }
 
 /// Launch `with`, else `agents.open`, on the workspace: quote-aware split, `{path}` replaced or the path
@@ -525,16 +713,18 @@ pub fn new(app: &App, a: &NewArgs) -> Result<()> {
     if repos.is_empty() {
         return Err(error::usage("no repos; pass REPO…"));
     }
-    if a.deps || bp.deps() {
-        repos = with_deps(&space.cfg.repos, &repos);
-    }
+    let deps = a.deps || bp.deps();
     let bases = match &a.base {
-        Some(b) => repos.iter().map(|r| (r.clone(), b.clone())).collect(),
+        Some(b) => select(space, &repos, deps)
+            .into_iter()
+            .map(|r| (r, b.clone()))
+            .collect(),
         None => BTreeMap::new(),
     };
     let spec = NewSpec {
         name,
         repos,
+        deps,
         blueprint: bp,
         branch: a.branch.clone(),
         bases,
@@ -551,7 +741,7 @@ pub fn new(app: &App, a: &NewArgs) -> Result<()> {
     if opener {
         app.out.next(&format!("projectash open {}", p.name));
     } else {
-        app.out.next(&format!("cd $(projectash path {})", p.name));
+        app.out.next(&format!("cd -- {}", sh_quote(&p.ws)));
     }
     Ok(())
 }
@@ -578,14 +768,15 @@ pub fn open(app: &App, a: &OpenArgs) -> Result<()> {
     let (l, space) = lock_space(inst, space)?;
     let p = Project::load(&space, &name)?;
     let ws_lock = lock::workspace(&space.name, &p.name)?;
+    refresh::guard(&p.ws)?;
     let plan: Vec<(Name, Start)> = p
         .cfg
         .repos
         .iter()
         .map(|(r, x)| {
-            let start = match (x.pr, &p.cfg.forked_from) {
+            let start = match (x.pr, x.start) {
                 (Some(n), _) => Start::Pr(n),
-                (None, Some(_)) => Start::Existing,
+                (None, Some(RepoStart::Existing)) => Start::Existing,
                 (None, None) => Start::Base,
             };
             (r.clone(), start)
@@ -618,11 +809,7 @@ pub fn add(app: &App, a: &AddArgs) -> Result<()> {
             return Err(unknown_repo(space, r));
         }
     }
-    let wanted = if a.deps {
-        with_deps(&space.cfg.repos, &a.repos)
-    } else {
-        a.repos.clone()
-    };
+    let wanted = select(space, &a.repos, a.deps);
     let mut fresh: Vec<Name> = Vec::new();
     for r in wanted {
         if p.cfg.repos.contains_key(&r) {
@@ -640,7 +827,24 @@ pub fn add(app: &App, a: &AddArgs) -> Result<()> {
     let (l, space) = lock_space(inst, space)?;
     let space = &space;
     let mut p = Project::load(space, &name)?;
-    fresh.retain(|r| !p.cfg.repos.contains_key(r));
+    // The dependency closure as space.toml says now, under the lock.
+    for r in &a.repos {
+        if !space.cfg.repos.contains_key(r) {
+            return Err(unknown_repo(space, r));
+        }
+    }
+    let before = std::mem::take(&mut fresh);
+    for r in select(space, &a.repos, a.deps) {
+        if !p.cfg.repos.contains_key(&r) && !fresh.contains(&r) {
+            fresh.push(r);
+        }
+    }
+    let added: Vec<Name> = fresh
+        .iter()
+        .filter(|r| !before.contains(r))
+        .cloned()
+        .collect();
+    ensure(app, space, &added);
     let short = if p.cfg.branch.is_empty() {
         p.name.to_string()
     } else {
@@ -659,6 +863,7 @@ pub fn add(app: &App, a: &AddArgs) -> Result<()> {
         rows.push((r.clone(), cfg.default.clone()));
     }
     let ws_lock = lock::workspace(&space.name, &p.name)?;
+    refresh::guard(&p.ws)?;
     let file = p.dir.join("project.toml");
     config::edit(&file, |doc| {
         let repos = doc
@@ -690,6 +895,7 @@ pub fn add(app: &App, a: &AddArgs) -> Result<()> {
                 base: base.clone(),
                 branch: branch.clone(),
                 pr: None,
+                start: None,
             },
         );
     }

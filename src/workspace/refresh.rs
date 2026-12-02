@@ -15,6 +15,7 @@ use crate::locate::{App, Instance, Space};
 use crate::lock;
 use crate::out;
 use crate::paths;
+use crate::{error, git};
 
 /// Write every generated file of `p`'s workspace: `.projectash/workspace.toml`, the `notes.md` and `brain`
 /// symlinks, AGENTS.md, `CLAUDE.md -> AGENTS.md` and the workflow skill links. The caller holds the
@@ -49,6 +50,7 @@ fn files(
     notes: Option<&Path>,
     rendered: &Rendered,
 ) -> Result<()> {
+    guard(ws)?;
     let meta = ws.join(".projectash");
     std::fs::create_dir_all(&meta).with_context(|| format!("cannot create {}", meta.display()))?;
     let wt = WorkspaceToml {
@@ -83,6 +85,37 @@ fn files(
             continue;
         }
         skills(app, inst, &at, &wanted)?;
+    }
+    Ok(())
+}
+
+/// Refuse to write into workspace `ws` when it or its `.projectash` is a symlink (the writes would land
+/// elsewhere) or when it lies inside a git work tree (they would land in someone's repo). The caller holds
+/// the workspace lock; call before the first write.
+pub fn guard(ws: &Path) -> Result<()> {
+    for at in [ws.to_path_buf(), ws.join(".projectash")] {
+        if at
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return Err(error::safety(format!(
+                "{} is a symlink; projectash writes workspaces only into real folders: move the link away, \
+                 then run the command again",
+                at.display()
+            )));
+        }
+    }
+    let Some(probe) = ws.ancestors().find(|a| a.symlink_metadata().is_ok()) else {
+        return Ok(());
+    };
+    let out = git::raw(probe, ["rev-parse", "--is-inside-work-tree"])?;
+    if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "true" {
+        let top = git::run(probe, ["rev-parse", "--show-toplevel"]).unwrap_or_default();
+        return Err(error::safety(format!(
+            "{} is inside the git work tree {top}; move the space's code root (root in space.toml) out of \
+             that repo, then run the command again",
+            ws.display()
+        )));
     }
     Ok(())
 }

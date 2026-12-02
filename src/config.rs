@@ -324,6 +324,17 @@ pub struct ProjectRepo {
     /// The PR number, for review projects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<u64>,
+    /// `existing` for repos a fork inherited; absent → a missing branch is made from origin/<base>.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<RepoStart>,
+}
+
+/// Where a rebuild may start a repo's missing branch (`start` in project.toml).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RepoStart {
+    /// Inherited from the parent project: only the branch itself, locally or on origin.
+    Existing,
 }
 
 /// `<workspace>/.projectash/workspace.toml` (§4.6).
