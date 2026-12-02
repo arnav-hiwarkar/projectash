@@ -200,15 +200,15 @@ fn review_notes_seeded_from_pr() {
 }
 
 #[test]
-fn review_without_gh_uses_empty_vars() {
+fn review_without_gh_falls_back_to_repo_and_pr() {
     let env = Env::new();
     let (code, sha) = pr_remote(&env);
     env.no_gh();
     env.run(&["review", "app", "7", "--open"]);
     assert_eq!(head(&env, &code.join("work/review-app-7/app")), sha);
     let notes = fs::read_to_string(project_dir(&env, "review-app-7").join("notes.md")).unwrap();
-    assert!(notes.starts_with("# Review: \n"), "{notes}");
-    assert!(notes.contains("app#7 by  ·  · review started"), "{notes}");
+    assert!(notes.starts_with("# Review: app#7\n"), "{notes}");
+    assert!(notes.contains("\napp#7 · review started"), "{notes}");
     assert!(!notes.contains("{{"), "{notes}");
 }
 

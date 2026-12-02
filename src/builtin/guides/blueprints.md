@@ -51,6 +51,7 @@ optional `rules.md` seeds the repo layer.
 ## Variables
 Plain substitution, no logic. Unknown `{{…}}` is left as it is.
 - project: `{{name}}`, `{{space}}`, `{{date}}`, `{{repos}}`, `{{owner}}`, `{{branch}}` (not in `branch`
-  itself); the built-in review blueprint also uses `{{pr}}`, `{{pr_title}}`, `{{pr_url}}`.
+  itself); review projects also get `{{pr}}`, `{{pr_title}}`, `{{pr_author}}`, `{{pr_url}}` and
+  `{{pr_line}}` (`<repo>#<pr> by <author> · <url>`, leaving out what gh could not tell).
 - space: `{{name}}`, `{{root}}`, `{{owner}}`.
 - repo: `{{name}}`, `{{owner}}`.

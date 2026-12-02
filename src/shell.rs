@@ -5,12 +5,13 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use clap::CommandFactory;
 
-use crate::cli::{Cli, CompletionsArgs, GuideArgs, ShellInitArgs, ShellKind};
+use crate::cli::{Cli, CompletionsArgs, ShellInitArgs, ShellKind};
 use crate::config::{self, WorkspaceToml};
 use crate::locate::App;
 
 mod guide;
 mod init;
+pub use guide::run as guide;
 pub use init::{function, wiring};
 
 /// `space/project` for the workspace containing `cwd`, if any. Walks up and reads one TOML; no git.
@@ -69,8 +70,4 @@ fn completion_script(kind: ShellKind) -> Result<String> {
     let mut buf = Vec::new();
     clap_complete::generate(shell, &mut Cli::command(), "projectash", &mut buf);
     String::from_utf8(buf).context("clap_complete wrote a non-UTF-8 script; report this as a bug")
-}
-
-pub fn guide(app: &App, a: &GuideArgs) -> Result<()> {
-    guide::run(app, a)
 }

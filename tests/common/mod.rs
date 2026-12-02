@@ -1,7 +1,6 @@
 //! Shared integration-test harness (docs/plan/architecture.md, "Test harness"). Every milestone reuses it.
 //! The real binary runs in a temp dir: HOME, XDG_* and PROJECTASH_CONFIG inside it, PATH = <root>/bin only
 //! (a git symlink and a gh stub), remotes are local bare repos. No network, no real home.
-#![allow(dead_code)]
 
 pub mod ws;
 
@@ -43,7 +42,8 @@ fn real_git() -> PathBuf {
 }
 
 pub struct Env {
-    pub tmp: TempDir,
+    /// Holds the temp dir; dropping the Env deletes it.
+    _tmp: TempDir,
     /// Canonicalized (macOS /var → /private/var).
     pub root: PathBuf,
     pub home: PathBuf,
@@ -67,7 +67,11 @@ impl Env {
         let gh = root.join("bin/gh");
         fs::write(&gh, GH_STUB).expect("gh stub");
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod gh");
-        Env { tmp, root, home }
+        Env {
+            _tmp: tmp,
+            root,
+            home,
+        }
     }
 
     pub fn cmd(&self) -> assert_cmd::Command {

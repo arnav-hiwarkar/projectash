@@ -1,6 +1,4 @@
 #![forbid(unsafe_code)]
-// Removed in the final M9 cleanup, with whatever it was hiding.
-#![allow(dead_code)]
 
 mod ask;
 mod blueprint;

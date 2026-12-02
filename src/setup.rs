@@ -1,28 +1,10 @@
-//! Guided setup, repo import and repo create (SPEC §9). Owner: M4.
-
-use anyhow::Result;
-
-use crate::cli::{RepoCreateArgs, RepoImportArgs, SetupArgs};
-use crate::locate::App;
+//! Guided setup, repo import and repo create (SPEC §9).
 
 mod create;
 mod import;
 mod plan;
 mod run;
-#[allow(unused_imports)] // until the setup and repo import wiring calls them
-pub use plan::{
-    claude_rules_line, codex_rules_line, gh_login, memory_files, openers, rc_line, shell_kind,
-    skills_dirs,
-};
-
-pub fn setup(app: &App, a: &SetupArgs) -> Result<()> {
-    run::run(app, a)
-}
-
-pub fn repo_import(app: &App, a: &RepoImportArgs) -> Result<()> {
-    import::run(app, a)
-}
-
-pub fn repo_create(app: &App, a: &RepoCreateArgs) -> Result<()> {
-    create::run(app, a)
-}
+pub use create::run as repo_create;
+pub use import::run as repo_import;
+pub use plan::memory_files;
+pub use run::run as setup;

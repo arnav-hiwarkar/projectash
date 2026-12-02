@@ -52,7 +52,8 @@ and the 10-minute watchdog:
 - Load average over 14 or free+inactive memory under 3 GB: the orchestrator starts no new builds until it drops.
 - Split compute by size. On this Mac, only cheap and incremental work: `cargo fmt`, `cargo check --all-targets`,
   `cargo clippy --all-targets --all-features -- -D warnings` right before each push (incremental, seconds; saves a CI round trip;
-  `scripts/hooks/pre-push` enforces fmt + clippy when `git config core.hooksPath scripts/hooks` is set, as it is on the dev Mac),
+  `scripts/hooks/pre-push` enforces fmt + clippy once hooks are enabled for the clone with
+  `git config core.hooksPath <absolute path to scripts/hooks>`; a relative path resolves against the main checkout),
   and the tests for the area you touched (`cargo test --test cli <filter>` / `cargo test --bin projectash <filter>`, under ~1 min).
 - Everything heavier runs on GitHub Actions (PRs only, Linux): the full nextest suite, the
   `--no-default-features` build. Push early, open the PR, then wait for it with `gh pr checks <n> --watch` and fix

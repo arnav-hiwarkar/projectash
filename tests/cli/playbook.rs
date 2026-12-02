@@ -1,8 +1,6 @@
 //! SPEC §18 playbooks, end to end. Each test drives the real binary through one user flow that crosses
 //! packets, and checks what a user sees: files on disk, git state of mirrors and worktrees, stdout and the
-//! `→ next` line, exit codes. A step whose command is still a stub (exit 1, "not yet implemented") ends
-//! that playbook early with a note on stderr, so every playbook covers more as packets land.
-//! `playbook_coverage` lists the commands still in the way.
+//! `→ next` line, exit codes.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -11,7 +9,6 @@ use std::time::Duration;
 
 use crate::common::Env;
 
-const STUB: &str = "is not yet implemented";
 /// `agents.open`: leaves a marker in the workspace, so a test can see the agent tool was launched.
 const OPENER: &str = "/usr/bin/touch {path}/.opened";
 
@@ -44,28 +41,20 @@ fn exec(env: &Env, args: &[&str]) -> Out {
     }
 }
 
-/// Run one playbook step expecting exit `code`. None (with a note) when the command is still a stub.
-fn step_code(env: &Env, args: &[&str], code: i32) -> Option<Out> {
+/// Run one playbook step expecting exit `code`.
+fn step_code(env: &Env, args: &[&str], code: i32) -> Out {
     let o = exec(env, args);
-    if o.code == 1 && o.stderr.contains(STUB) {
-        eprintln!(
-            "playbook stops at `projectash {}`: {}",
-            args.join(" "),
-            o.stderr.trim()
-        );
-        return None;
-    }
     assert_eq!(
         o.code, code,
         "projectash {args:?}\nstdout:\n{}\nstderr:\n{}",
         o.stdout, o.stderr
     );
-    Some(o)
+    o
 }
 
-/// Run one playbook step expecting success; returns stdout. None when the command is still a stub.
-fn step(env: &Env, args: &[&str]) -> Option<String> {
-    step_code(env, args, 0).map(|o| o.stdout)
+/// Run one playbook step expecting success; returns stdout.
+fn step(env: &Env, args: &[&str]) -> String {
+    step_code(env, args, 0).stdout
 }
 
 /// The `→ next` line (last one wins). Every view ends with one.
@@ -148,14 +137,6 @@ fn toml(p: &Path) -> toml::Value {
     toml::from_str(&read(p)).unwrap_or_else(|e| panic!("parse {}: {e}", p.display()))
 }
 
-/// True once packet `hooks` replaced the no-op `hooks::run`. Hook effects are checked only then.
-fn hooks_landed() -> bool {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/hooks.rs");
-    !fs::read_to_string(src)
-        .unwrap_or_default()
-        .contains("packet hooks (M7) implements this")
-}
-
 // ---- fixture ----
 
 /// A gh stub that behaves like GitHub for these flows. Queued `Env::gh` responses still win; then:
@@ -163,7 +144,8 @@ fn hooks_landed() -> bool {
 /// → the next PR URL (#88, #89, … per call, for the repo named by `--repo` or the cwd), `pr edit`/`pr ready`
 /// ok, and `repo create OWNER/NAME [--source DIR]` makes `remotes/NAME.git`, pushes DIR's HEAD to main, adds
 /// it as DIR's origin and prints its file:// URL. Every call is logged to calls.log (`Env::gh_calls`) and,
-/// with the cwd's folder name, to where.log.
+/// with the cwd's folder name, to where.log. A git `insteadOf` sends `git@github.com:storytold/` (the URL
+/// `repo create` registers) to those remotes.
 fn github(env: &Env) {
     const SCRIPT: &str = r#"#!/bin/sh
 PATH=/usr/bin:/bin
@@ -226,6 +208,16 @@ exit 1
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let remotes = format!("file://{}/", s(&env.root.join("remotes")));
+    env.git(
+        &env.home,
+        &[
+            "config",
+            "--global",
+            &format!("url.{remotes}.insteadOf"),
+            "git@github.com:storytold/",
+        ],
+    );
 }
 
 /// What `github` logged as `<cwd folder>: <args>`.
@@ -475,9 +467,7 @@ fn first_run() {
         "--import",
         &s(&common),
     ];
-    let Some(out) = step(&env, &setup) else {
-        return;
-    };
+    let out = step(&env, &setup);
     assert!(out.contains("eval \"$(projectash shell-init"), "{out}");
     assert!(out.contains("sync --all --quiet"), "{out}");
     let cfg = read(&env.home.join(".config/projectash/config.toml"));
@@ -521,9 +511,7 @@ fn first_run() {
     );
 
     // Re-running skips the finished steps.
-    let Some(_) = step(&env, &setup) else {
-        return;
-    };
+    step(&env, &setup);
     assert_eq!(
         env.gh_calls()
             .iter()
@@ -534,9 +522,7 @@ fn first_run() {
     );
 
     // pa open main
-    let Some(_) = step(&env, &["open", "main"]) else {
-        return;
-    };
+    step(&env, &["open", "main"]);
     let main = root.join("work/main");
     assert!(main.join(".opened").is_file(), "agent tool launched");
     assert!(read(&main.join("AGENTS.md")).contains("# main · artcraft (overview)"));
@@ -546,9 +532,7 @@ fn first_run() {
     );
 
     // Then open ~/projectash in the agent tool and run pa triage.
-    let Some(out) = step(&env, &["-C", &s(&brain), "triage"]) else {
-        return;
-    };
+    let out = step(&env, &["-C", &s(&brain), "triage"]);
     assert!(out.contains("imported"), "{out}");
     // The agent files the imported memory and cleans up.
     write(
@@ -557,9 +541,7 @@ fn first_run() {
     );
     fs::remove_dir_all(brain.join("spaces/artcraft/imported")).unwrap();
     fs::write(brain.join("inbox.md"), "# Inbox\n\n").unwrap();
-    let Some(out) = step(&env, &["save", "-m", "triage"]) else {
-        return;
-    };
+    let out = step(&env, &["save", "-m", "triage"]);
     assert!(out.contains("pushed to origin"), "{out}");
     assert_eq!(
         env.git(&brain_remote, &["log", "-1", "--format=%s", "main"]),
@@ -577,9 +559,7 @@ fn quick_fix_that_grows() {
     let w = s(&ws);
 
     // pa new blur-edge effectcraft --open
-    let Some(out) = step(env, &["new", "blur-edge", "effectcraft", "--open"]) else {
-        return;
-    };
+    let out = step(env, &["new", "blur-edge", "effectcraft", "--open"]);
     next_line(&out);
     let fx = ws.join("effectcraft");
     assert_eq!(branch(env, &fx), "blur-edge");
@@ -619,9 +599,7 @@ fn quick_fix_that_grows() {
     // …the agent works; it realises the kernel belongs in craft-libs…
     let fx_sha = commit(env, &fx, "src/blur.rs", "fn blur() {}\n", "Fix blur edge");
     // pa add craft-libs: appears in the open folder, same branch; the hook links local libs.
-    let Some(out) = step(env, &["-C", &s(&fx), "add", "craft-libs"]) else {
-        return;
-    };
+    let out = step(env, &["-C", &s(&fx), "add", "craft-libs"]);
     next_line(&out);
     let libs = ws.join("craft-libs");
     assert_eq!(branch(env, &libs), "blur-edge");
@@ -632,18 +610,14 @@ fn quick_fix_that_grows() {
             .get("craft-libs")
             .is_some()
     );
-    if hooks_landed() {
-        let cargo = read(&ws.join(".cargo/config.toml"));
-        assert!(
-            cargo.contains(&format!(
-                "craft-blur = {{ path = \"{}\" }}",
-                s(&libs.join("crates/blur"))
-            )),
-            "{cargo}"
-        );
-    } else {
-        eprintln!("hook effects not checked: packet hooks has not landed");
-    }
+    let cargo = read(&ws.join(".cargo/config.toml"));
+    assert!(
+        cargo.contains(&format!(
+            "craft-blur = {{ path = \"{}\" }}",
+            s(&libs.join("crates/blur"))
+        )),
+        "{cargo}"
+    );
     commit(
         env,
         &libs,
@@ -653,9 +627,7 @@ fn quick_fix_that_grows() {
     );
 
     // pa run -- cargo test (any command: here one that needs no toolchain)
-    let Some(out) = step(env, &["-C", &w, "run", "--", "/bin/cat", "README.md"]) else {
-        return;
-    };
+    let out = step(env, &["-C", &w, "run", "--", "/bin/cat", "README.md"]);
     let (l, a) = (
         out.find("# craft-libs").expect(&out),
         out.find("# effectcraft").expect(&out),
@@ -667,9 +639,7 @@ fn quick_fix_that_grows() {
         .iter()
         .map(|r| ref_of(env, &pb.remote(r), "main"))
         .collect();
-    let Some(_) = step(env, &["-C", &w, "push"]) else {
-        return;
-    };
+    step(env, &["-C", &w, "push"]);
     for (r, main) in ["craft-libs", "effectcraft"].iter().zip(&mains) {
         assert_eq!(
             ref_of(env, &pb.remote(r), "blur-edge"),
@@ -682,9 +652,7 @@ fn quick_fix_that_grows() {
             "{r} main untouched"
         );
     }
-    let Some(out) = step(env, &["-C", &w, "-y", "pr"]) else {
-        return;
-    };
+    let out = step(env, &["-C", &w, "-y", "pr"]);
     next_line(&out);
     assert_eq!(
         read(&env.root.join("gh/created.log")),
@@ -711,9 +679,7 @@ fn quick_fix_that_grows() {
             &["update-ref", "refs/heads/main", "refs/heads/blur-edge"],
         );
     }
-    let Some(out) = step(env, &["done", "blur-edge"]) else {
-        return;
-    };
+    let out = step(env, &["done", "blur-edge"]);
     next_line(&out);
     assert!(!ws.exists(), "workspace removed");
     assert!(!pb.project("blur-edge").exists());
@@ -742,7 +708,7 @@ fn long_cross_repo_project() {
     let repos = ["craft-libs", "effectcraft", "filmcraft"];
 
     // pa new hardware-encoding effectcraft filmcraft --blueprint feature (+ craft-libs via deps)
-    let Some(out) = step(
+    let out = step(
         env,
         &[
             "new",
@@ -752,9 +718,7 @@ fn long_cross_repo_project() {
             "--blueprint",
             "feature",
         ],
-    ) else {
-        return;
-    };
+    );
     next_line(&out);
     for r in repos {
         assert_eq!(branch(env, &ws.join(r)), "hardware-encoding", "{r}");
@@ -787,9 +751,7 @@ fn long_cross_repo_project() {
     );
 
     // pa resume: every session starts here
-    let Some(out) = step(env, &["-C", &w, "resume"]) else {
-        return;
-    };
+    let out = step(env, &["-C", &w, "resume"]);
     assert!(out.contains("hardware-encoding"), "{out}");
     for r in repos {
         assert!(out.contains(r), "{r}: {out}");
@@ -799,9 +761,7 @@ fn long_cross_repo_project() {
 
     // pa update: libs rebased first, then apps
     env.commit_to("craft-libs", "main", "CHANGELOG.md", "- 0.2\n");
-    let Some(out) = step(env, &["-C", &w, "update"]) else {
-        return;
-    };
+    let out = step(env, &["-C", &w, "update"]);
     let row = |r: &str| {
         out.lines()
             .find(|l| l.trim_start().starts_with(r))
@@ -826,9 +786,7 @@ fn long_cross_repo_project() {
         "src/encode.rs",
         "fn encode() { sw() }\n",
     );
-    let Some(o) = step_code(env, &["-C", &w, "update"], 4) else {
-        return;
-    };
+    let o = step_code(env, &["-C", &w, "update"], 4);
     let all = o.all();
     assert!(
         all.contains("effectcraft: conflict in src/encode.rs"),
@@ -843,9 +801,7 @@ fn long_cross_repo_project() {
     let fx = ws.join("effectcraft");
     write(&fx.join("src/encode.rs"), "fn encode() { vt_or_sw() }\n");
     env.git(&fx, &["add", "src/encode.rs"]);
-    let Some(out) = step(env, &["-C", &w, "update", "--continue"]) else {
-        return;
-    };
+    let out = step(env, &["-C", &w, "update", "--continue"]);
     next_line(&out);
     assert!(!ws.join(".projectash/update.toml").exists());
     assert_eq!(branch(env, &fx), "hardware-encoding");
@@ -857,9 +813,7 @@ fn long_cross_repo_project() {
     assert_eq!(env.git(&fx, &["status", "--porcelain"]), "");
 
     // pa status
-    let Some(out) = step(env, &["-C", &w, "status"]) else {
-        return;
-    };
+    let out = step(env, &["-C", &w, "status"]);
     for r in repos {
         assert!(out.contains(r), "{r}: {out}");
     }
@@ -872,7 +826,7 @@ fn two_agents_two_approaches() {
     let pb = artcraft();
     let env = &pb.env;
     let ws = pb.ws("hardware-encoding");
-    let Some(_) = step(
+    step(
         env,
         &[
             "new",
@@ -881,9 +835,7 @@ fn two_agents_two_approaches() {
             "--blueprint",
             "feature",
         ],
-    ) else {
-        return;
-    };
+    );
     let fx = ws.join("effectcraft");
     let parent = commit(
         env,
@@ -894,12 +846,10 @@ fn two_agents_two_approaches() {
     );
 
     // pa fork hardware-encoding-vt --open: agent B tries VideoToolbox-first
-    let Some(out) = step(
+    let out = step(
         env,
         &["-C", &s(&ws), "fork", "hardware-encoding-vt", "--open"],
-    ) else {
-        return;
-    };
+    );
     next_line(&out);
     let fws = pb.ws("hardware-encoding-vt");
     let ffx = fws.join("effectcraft");
@@ -920,15 +870,11 @@ fn two_agents_two_approaches() {
     assert_eq!(head(env, &fx), vt);
 
     // Its work exists only locally, so done refuses without --force.
-    let Some(o) = step_code(env, &["done", "hardware-encoding-vt"], 3) else {
-        return;
-    };
+    let o = step_code(env, &["done", "hardware-encoding-vt"], 3);
     assert!(o.stderr.contains("effectcraft"), "{}", o.stderr);
     assert!(fws.exists());
     // pa done hardware-encoding-vt --force: its branches are already merged into the parent
-    let Some(_) = step(env, &["-y", "done", "hardware-encoding-vt", "--force"]) else {
-        return;
-    };
+    step(env, &["-y", "done", "hardware-encoding-vt", "--force"]);
     assert!(!fws.exists());
     assert!(pb.archive("hardware-encoding-vt").is_dir());
     assert_eq!(head(env, &fx), vt, "parent keeps the merged work");
@@ -957,9 +903,7 @@ fn pr_review() {
     .unwrap();
 
     // pa review effectcraft 412 --open
-    let Some(out) = step(env, &["review", "effectcraft", "412", "--open"]) else {
-        return;
-    };
+    let out = step(env, &["review", "effectcraft", "412", "--open"]);
     next_line(&out);
     let ws = pb.ws("review-effectcraft-412");
     assert_eq!(
@@ -978,7 +922,7 @@ fn pr_review() {
     );
 
     // pa learn --to repo:effectcraft "Timeline tests need FFMPEG_PATH set"
-    let Some(out) = step(
+    let out = step(
         env,
         &[
             "-C",
@@ -988,9 +932,7 @@ fn pr_review() {
             "repo:effectcraft",
             "Timeline tests need FFMPEG_PATH set",
         ],
-    ) else {
-        return;
-    };
+    );
     assert!(out.contains("repo:effectcraft"), "{out}");
     let inbox = read(&pb.brain.join("inbox.md"));
     assert!(
@@ -1003,9 +945,7 @@ fn pr_review() {
     assert_eq!(env.git(&pb.brain, &["status", "--porcelain"]), "");
 
     // pa done review-effectcraft-412: safe without --force, nothing was committed locally
-    let Some(out) = step(env, &["done", "review-effectcraft-412"]) else {
-        return;
-    };
+    let out = step(env, &["done", "review-effectcraft-412"]);
     assert!(!ws.exists());
     assert!(pb.archive("review-effectcraft-412").is_dir());
     assert!(
@@ -1019,7 +959,7 @@ fn pr_review() {
 fn make_a_pattern_reusable() {
     let pb = artcraft();
     let env = &pb.env;
-    let Some(_) = step(
+    step(
         env,
         &[
             "new",
@@ -1029,9 +969,7 @@ fn make_a_pattern_reusable() {
             "--blueprint",
             "feature",
         ],
-    ) else {
-        return;
-    };
+    );
     let rules = "# Rules\n- Encode on a worker thread, never the UI thread.\n";
     let p = pb.project("hardware-encoding");
     write(&p.join("rules.md"), rules);
@@ -1045,7 +983,7 @@ fn make_a_pattern_reusable() {
     );
 
     // pa blueprint save suite-feature --from hardware-encoding
-    let Some(out) = step(
+    let out = step(
         env,
         &[
             "blueprint",
@@ -1054,9 +992,7 @@ fn make_a_pattern_reusable() {
             "--from",
             "hardware-encoding",
         ],
-    ) else {
-        return;
-    };
+    );
     assert!(
         next_line(&out).contains("--blueprint suite-feature"),
         "{out}"
@@ -1084,12 +1020,10 @@ fn make_a_pattern_reusable() {
     assert_eq!(env.git(&pb.brain, &["status", "--porcelain"]), "");
 
     // pa new plugin-system --blueprint suite-feature
-    let Some(_) = step(
+    step(
         env,
         &["new", "plugin-system", "--blueprint", "suite-feature"],
-    ) else {
-        return;
-    };
+    );
     let ws = pb.ws("plugin-system");
     for r in ["craft-libs", "effectcraft", "filmcraft"] {
         assert_eq!(branch(env, &ws.join(r)), "plugin-system", "{r}");
@@ -1122,7 +1056,7 @@ fn spawn_a_new_repo() {
     );
 
     // pa repo create texturecraft-cli --blueprint rust-app
-    let Some(out) = step(
+    let out = step(
         env,
         &[
             "repo",
@@ -1131,9 +1065,7 @@ fn spawn_a_new_repo() {
             "--blueprint",
             "rust-app",
         ],
-    ) else {
-        return;
-    };
+    );
     assert!(next_line(&out).contains("texturecraft-cli"), "{out}");
     assert!(
         env.gh_calls()
@@ -1173,12 +1105,10 @@ fn spawn_a_new_repo() {
     assert_eq!(env.git(&pb.brain, &["status", "--porcelain"]), "");
 
     // pa new first-cut texturecraft-cli --deps --open
-    let Some(_) = step(
+    step(
         env,
         &["new", "first-cut", "texturecraft-cli", "--deps", "--open"],
-    ) else {
-        return;
-    };
+    );
     let ws = pb.ws("first-cut");
     for r in ["texturecraft-cli", "craft-libs"] {
         assert_eq!(branch(env, &ws.join(r)), "first-cut", "{r}");
@@ -1203,7 +1133,7 @@ fn second_machine() {
     assert!(out.contains("pushed to origin"), "{out}");
 
     let ws = a.ws("hardware-encoding");
-    let Some(_) = step(
+    step(
         env,
         &[
             "new",
@@ -1212,9 +1142,7 @@ fn second_machine() {
             "--blueprint",
             "feature",
         ],
-    ) else {
-        return;
-    };
+    );
     let pushed = commit(
         env,
         &ws.join("effectcraft"),
@@ -1222,9 +1150,7 @@ fn second_machine() {
         "fn encode() {}\n",
         "Encoder",
     );
-    let Some(_) = step(env, &["-C", &s(&ws), "push"]) else {
-        return;
-    };
+    step(env, &["-C", &s(&ws), "push"]);
     env.run(&["save"]);
     let remote = env.root.join("remotes/projectash-brain.git");
     env.git(
@@ -1238,9 +1164,7 @@ fn second_machine() {
 
     // machine B
     let b = Env::new();
-    let Some(out) = step(&b, &["-y", "setup", "--from", &url]) else {
-        return;
-    };
+    let out = step(&b, &["-y", "setup", "--from", &url]);
     assert!(out.contains("hardware-encoding"), "{out}");
     assert!(out.contains("open hardware-encoding"), "{out}");
     let root = b.home.join("Projects/artCraft");
@@ -1252,9 +1176,7 @@ fn second_machine() {
             "{r}"
         );
     }
-    let Some(_) = step(&b, &["open", "hardware-encoding"]) else {
-        return;
-    };
+    step(&b, &["open", "hardware-encoding"]);
     let bws = root.join("work/hardware-encoding");
     let fx = bws.join("effectcraft");
     assert_eq!(branch(&b, &fx), "hardware-encoding");
@@ -1315,9 +1237,7 @@ fn non_artcraft_work() {
     assert!(!out.contains("effectcraft"), "{out}");
     assert_eq!(env.run_in(&personal, &["path"]).trim_end(), s(&personal));
 
-    let Some(_) = step(env, &["-s", "personal", "new", "site-redesign", "site"]) else {
-        return;
-    };
+    step(env, &["-s", "personal", "new", "site-redesign", "site"]);
     let ws = personal.join("work/site-redesign");
     assert_eq!(branch(env, &ws.join("site")), "site-redesign");
     let agents = read(&ws.join("AGENTS.md"));
@@ -1338,61 +1258,4 @@ fn non_artcraft_work() {
     let explain = env.run(&["-C", &s(&ws), "context", "--explain"]);
     assert!(explain.contains("global/rules.md"), "{explain}");
     assert!(!explain.contains("artcraft"), "{explain}");
-}
-
-/// Which commands the playbooks use are still stubs. Informational; always passes.
-#[test]
-fn playbook_coverage() {
-    let env = Env::new();
-    github(&env);
-    env.run(&["init"]);
-    // (label, argv): any argv that reaches the handler will do; only the stub message matters.
-    let commands: &[(&str, &[&str])] = &[
-        (
-            "setup",
-            &["-y", "setup", "-s", "cov", "--root", "/nonexistent/cov"],
-        ),
-        ("(no-argument summary)", &[]),
-        ("new", &["new", "cov", "cov"]),
-        ("open", &["open", "cov"]),
-        ("add", &["add", "cov"]),
-        ("run", &["run", "--", "true"]),
-        ("push", &["push"]),
-        ("pr", &["-y", "pr"]),
-        ("update", &["update"]),
-        ("resume", &["resume"]),
-        ("status", &["status"]),
-        ("fork", &["fork", "cov"]),
-        ("review", &["review", "cov", "1"]),
-        ("learn", &["learn", "cov"]),
-        ("triage", &["triage"]),
-        ("done", &["done", "cov"]),
-        ("blueprint save", &["blueprint", "save", "cov"]),
-        ("repo create", &["repo", "create", "cov"]),
-    ];
-    let mut stubbed = Vec::new();
-    for (label, args) in commands {
-        let o = env
-            .cmd()
-            .args(*args)
-            .write_stdin("")
-            .timeout(Duration::from_secs(60))
-            .output()
-            .expect("run projectash");
-        if String::from_utf8_lossy(&o.stderr).contains(STUB) {
-            stubbed.push(label.to_string());
-        }
-    }
-    if !hooks_landed() {
-        stubbed.push("hooks (after_workspace)".into());
-    }
-    if stubbed.is_empty() {
-        eprintln!("playbook coverage: every command the playbooks use is implemented");
-    } else {
-        eprintln!(
-            "playbook coverage: still stubbed ({}): {}",
-            stubbed.len(),
-            stubbed.join(", ")
-        );
-    }
 }

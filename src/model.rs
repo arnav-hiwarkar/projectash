@@ -13,7 +13,6 @@ use crate::workspace::Project;
 use crate::{brain, gh, git};
 
 mod safety;
-#[allow(unused_imports)] // done, drop and gc call these (SPEC §7.6)
 pub use safety::{Cleanup, delete_merged_branch, is_safe_to_remove, preserve, recheck};
 
 /// A git operation left in progress in a worktree.
@@ -218,7 +217,7 @@ mod tests {
     }
 }
 
-// --- gather (packet: state)
+// --- gather
 
 impl GitOp {
     /// `rebase`, `merge`, `cherry-pick`: the word in `<op> in progress`.
@@ -667,7 +666,7 @@ mod gather_tests {
     }
 }
 
-// --- M6: Board
+// --- board
 
 /// A board over `spaces` of `inst` (SPEC §11.4): per space its newest fetch, repo count and projects
 /// (cached PRs, no network), then the brain's health. Takes explicit targets, never the cwd (the TUI
