@@ -93,6 +93,14 @@ pub fn memory_files(rel_paths: &[PathBuf], repo_dirs: &[String]) -> Vec<PathBuf>
             if rest.is_empty() {
                 return *first == "AGENTS.md" || *first == "CLAUDE.md";
             }
+            if *first == ".claude"
+                && rest.iter().any(|c| {
+                    let c = c.to_lowercase();
+                    c.contains("settings") || c.contains("credentials")
+                })
+            {
+                return false;
+            }
             MEMORY_DIRS.contains(first) && p.extension().is_some_and(|e| e == "md")
         })
         .cloned()
@@ -200,6 +208,28 @@ mod tests {
         assert_eq!(
             memory_files(&paths[..2], &[]),
             [PathBuf::from("AGENTS.md"), PathBuf::from("notes/b.md")]
+        );
+    }
+
+    #[test]
+    fn memory_files_skip_claude_credentials_and_settings() {
+        let paths: Vec<PathBuf> = [
+            ".claude/credentials/x.md",
+            ".claude/settings.local.md",
+            ".claude/Settings/deep/y.md",
+            ".claude/agents/credentials-notes.md",
+            ".claude/commands/go.md",
+            "notes/settings.md",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        assert_eq!(
+            memory_files(&paths, &[]),
+            [
+                PathBuf::from(".claude/commands/go.md"),
+                PathBuf::from("notes/settings.md")
+            ]
         );
     }
 

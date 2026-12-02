@@ -4,13 +4,13 @@
 
 /// Tracks whether we are inside a fenced code block, line by line.
 #[derive(Default)]
-struct Fence {
+pub(crate) struct Fence {
     open: Option<(char, usize)>,
 }
 
 impl Fence {
     /// Feeds one line; returns true if the line is markdown (not part of a fence).
-    fn is_markdown(&mut self, line: &str) -> bool {
+    pub(crate) fn is_markdown(&mut self, line: &str) -> bool {
         let t = line.trim_start();
         let marker = t.chars().next().filter(|c| *c == '`' || *c == '~');
         let run = marker.map_or(0, |c| t.chars().take_while(|x| *x == c).count());
@@ -30,9 +30,18 @@ impl Fence {
 }
 
 /// Lines paired with whether each is markdown (outside any fence).
-fn scan(doc: &str) -> Vec<(&str, bool)> {
+pub(crate) fn scan(doc: &str) -> Vec<(&str, bool)> {
     let mut fence = Fence::default();
     doc.lines().map(|l| (l, fence.is_markdown(l))).collect()
+}
+
+/// The line that closes the fence `doc` ends inside (same marker, same length), if it does.
+pub fn unclosed_fence(doc: &str) -> Option<String> {
+    let mut fence = Fence::default();
+    doc.lines().for_each(|l| {
+        fence.is_markdown(l);
+    });
+    fence.open.map(|(c, n)| c.to_string().repeat(n))
 }
 
 fn h1_text(line: &str) -> Option<&str> {
@@ -125,7 +134,8 @@ fn atx_level(line: &str) -> Option<usize> {
 }
 
 /// Drops a first-line `# ` title (and the blank lines after it), then adds
-/// `levels` `#` to every other ATX heading, capped at six. Fenced code is untouched.
+/// `levels` `#` to every other ATX heading, capped at six. A later `# ` counts as a `## `, so no
+/// heading lands above `levels + 2`. Fenced code is untouched.
 pub fn demote(doc: &str, levels: usize) -> String {
     let lines = scan(doc);
     let mut skip = 0;
@@ -139,7 +149,7 @@ pub fn demote(doc: &str, levels: usize) -> String {
         .iter()
         .map(|(l, md)| match atx_level(l).filter(|_| *md) {
             Some(n) => {
-                let to = (n + levels).min(6);
+                let to = (n.max(2) + levels).min(6);
                 format!("{}{}", "#".repeat(to), &l[n..])
             }
             None => (*l).to_string(),
@@ -285,7 +295,11 @@ mod tests {
             demote(doc, 3),
             "Intro\n##### A\n###### B\n###### C\n###### D\n###### E\n#hashtag\n"
         );
-        assert_eq!(demote("Intro\n# Later\n", 1), "Intro\n## Later\n");
+        assert_eq!(demote("Intro\n# Later\n", 1), "Intro\n### Later\n");
+        assert_eq!(
+            demote("# T\n# Later\n## Sub\n", 2),
+            "#### Later\n#### Sub\n"
+        );
         assert_eq!(demote("# Only", 2), "");
     }
 
@@ -296,6 +310,17 @@ mod tests {
             demote(doc, 3),
             "##### Run\n```sh\n# comment\n## also\n```\n~~~\n# x\n~~~\n##### After\n"
         );
+    }
+
+    #[test]
+    fn unclosed_fence_cases() {
+        assert_eq!(unclosed_fence("a\n```\nb\n```\n"), None);
+        assert_eq!(
+            unclosed_fence("a\n````sh\nb\n```\n").as_deref(),
+            Some("````")
+        );
+        assert_eq!(unclosed_fence("~~~\nx").as_deref(), Some("~~~"));
+        assert_eq!(unclosed_fence(""), None);
     }
 
     #[test]

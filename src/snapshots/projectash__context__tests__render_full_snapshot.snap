@@ -40,6 +40,12 @@ Shared code goes in craft-libs, never copied into an app.
 ### Project
 - Target macOS 14+ only (VideoToolbox).
 
+#### Bench
+````sh
+cargo bench
+```
+````
+
 ## Learnings
 
 ### Project
