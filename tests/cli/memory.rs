@@ -118,7 +118,7 @@ fn learn_global_and_space_go_to_inbox() {
     let inbox = fx.inbox();
     let d = today();
     assert!(inbox.contains(&format!("- [{d}] to=global from=fix-x · prefer rebase\n")));
-    assert!(inbox.contains(&format!("- [{d}] to=space · mirrors are bare\n")));
+    assert!(inbox.contains(&format!("- [{d}] to=space:demo · mirrors are bare\n")));
 }
 
 #[test]

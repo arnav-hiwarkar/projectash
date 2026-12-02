@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::common::Env;
 use crate::common::ws::{self, brain, hand_workspace};
+use crate::common::{Env, redact_ages};
 
 /// Space `alpha` (repo app) with project `fix-x` merged into main, space `beta` (repo lib) with project
 /// `wip` one commit ahead and one dirty file. Returns (env, alpha's code root, fix-x's workspace).
@@ -57,7 +57,7 @@ fn board_snapshot() {
     let (env, _, _) = two_spaces();
     inbox(&env, 3, "prefer small PRs");
     let out = env.run(&["board"]);
-    insta::assert_snapshot!(env.redact(&out));
+    insta::assert_snapshot!(redact_ages(&env.redact(&out)));
 }
 
 #[test]

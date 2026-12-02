@@ -521,14 +521,14 @@ context --explain prints which files were included, from which layer, their size
 workflows/<name>/SKILL.md with frontmatter name and description. The workflows visible in a workspace are global + space + the project's repos + the project; the most specific layer wins a name clash. Each is symlinked into every agents.skills_dirs entry and listed in AGENTS.md.
 
 10.4 learn
---to project (the default inside a project) appends to notes.md ## Learnings. Other scopes append one line to inbox.md: - [2026-12-02] to=repo:effectcraft from=hardware-encoding · TEXT.
+--to project (the default inside a project) appends to notes.md ## Learnings. Other scopes append one line to inbox.md: - [2026-12-02] to=repo:effectcraft from=hardware-encoding · TEXT. The space scope is written with its name, to=space:artcraft, the same form repo import uses.
 Dedupe: skip (and say so) if the normalized text, lowercased with whitespace collapsed, already exists in the target file or the inbox.
 Secret guard: refuse text that looks like a credential (e.g. ghp_, github_pat_, sk-, AKIA, xox[bp]-, -----BEGIN, or a long high-entropy string next to key/token/secret). Tell the user to rephrase.
 One line, at most 300 chars; longer text is refused with a hint to put details in notes.
 Autocommit; with git.push = true, the push happens on the next save/sync, so learn stays fast and works offline.
 10.5 recall
 
-A case-insensitive search over rules, learnings, notes and workflow descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section. Output: layer  path:line  text, most specific layer first, limited to 30 results (-n). --json for tools. No index; a plain walk is fast enough for a brain.
+A case-insensitive search over rules, learnings, notes and workflow descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section. Output: layer  path:line  text, most specific layer first, limited to 30 results (-n). It ends with → projectash recall --archive QUERY; after --archive, → projectash log --project P for the first archived project hit, else → projectash log. --json for tools. No index; a plain walk is fast enough for a brain.
 
 10.6 resume and note
 
@@ -851,3 +851,4 @@ Is a 300-char limit on learn right? Revisit after a month of dogfooding.
 TUI actions: should the TUI call core functions directly? (Answer: no. It reads via the shared gather functions and runs its own binary with the CLI argv it displays; §11.6.)
 Who may hold locks together? (Answer: brain → workspace, never the reverse; mirror membership and worktree creation take the brain lock and re-read space.toml.)
 What makes a folder a brain? (Answer: it is the top of its own git repo (git rev-parse --show-toplevel is the folder), its projectash.toml parses, and it has a commit. init and instance add refuse a folder inside another repo. init finishes any partial state (empty folder, a fresh .git, projectash.toml without a repo) and always makes the first commit, whatever git.autocommit says, before registering.)
+Does every view end with a → next line, even when it has nothing urgent to suggest (recall with hits)? (Answer: yes, the AGENTS.md rule wins over M3 §3. --json next carries the same command, null only where the text view prints none. learn and note stay terse confirmations, not views.)

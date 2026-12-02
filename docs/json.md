@@ -9,7 +9,7 @@ own heading. `tests/cli/json.rs` checks that every command documented here parse
 - One object per output, never a bare array or a stream.
 - Lists sit under plural keys (`projects`, `repos`, `hits`).
 - Every output includes `next`: the same command the text view prints after `→`, or `null` when the text
-  view prints none (`ls --names`, `repo ls --names`, `recall` with hits, `log` unless learnings dominate).
+  view prints none (`ls --names`, `repo ls --names`, `log` unless learnings dominate).
 - Field names are snake_case. Enum values are kebab-case (`cherry-pick`, `merged`).
 - Timestamps are RFC3339 in UTC (`2026-12-02T13:23:07.170349333Z`). Dates are `YYYY-MM-DD`.
 - A missing value is `null`, not an absent key.
@@ -224,12 +224,13 @@ entries are learnings, else `null`.
   "hits": [
     { "layer": "global", "path": "global/learnings.md", "line": 1, "text": "- run cargo test before pushing" }
   ],
-  "next": null
+  "next": "projectash recall --archive cargo"
 }
 ```
 
-`path` is relative to the brain; `line` is 1-based. Most specific layer first. With no hits and without
-`--archive`, `next` is `projectash recall --archive <query>`; otherwise `null`.
+`path` is relative to the brain; `line` is 1-based. Most specific layer first. `next` is never `null`:
+without `--archive` it is `projectash recall --archive <query>`; with it, `projectash log --project <p>`
+for the first archived project hit, else `projectash log`.
 
 ## M4
 

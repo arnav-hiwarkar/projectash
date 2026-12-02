@@ -13,7 +13,7 @@ SPEC §7.3, §7.4; M2b.md §5; docs/plan/packets/context.md (`refresh`), context
 - workspace.rs: the `overview` handler and the `main` branch inside `open` (`open main` = overview + launch; a few lines in
   the open handler; keep the rest of open as packet worktree wrote it).
 - sync.rs: the code at the `// M2:` comment only.
-- tests/cli/main.rs (new) + its line in tests/cli.rs.
+- tests/cli/overview.rs (new; tests/cli/main.rs would collide with the cli test target) + its line in tests/cli.rs.
 
 ## Behaviour
 M2b.md §5 exactly: overview under brain lock then `lock::workspace(space, main)`; missing → `git worktree add --detach <path>
@@ -23,7 +23,7 @@ layer. sync after fetching: refresh work/main if it exists (never create it); re
 (warn and continue on error); gather all projects with `net = true` and print `behind: a (app 3)` and `merged: b → projectash
 done b`; `hooks::run(AfterSync)`; then the existing save.
 
-## Tests (tests/cli/main.rs)
+## Tests (tests/cli/overview.rs)
 `main_creates_detached_overview` (AGENTS.md title `# main · demo (overview)`) · `main_is_idempotent` · `open_main_launches`
 (`--with '/usr/bin/touch {path}/opened'`) · `sync_moves_clean_main_skips_dirty` · `sync_regenerates_contexts` (edit
 global/rules.md, sync, AGENTS.md changes) · `sync_reports_merged_projects` · `sync_reports_behind`.

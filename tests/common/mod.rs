@@ -301,3 +301,21 @@ impl Env {
             .replace(&today, "<DATE>")
     }
 }
+
+/// Replace every compact age (`0m`, `13h`, `3d`: a space-separated word of digits and one unit) with `<AGE>`,
+/// so a slow runner crossing a minute can't change a snapshot.
+pub fn redact_ages(s: &str) -> String {
+    let is_age = |w: &str| {
+        w.strip_suffix(['m', 'h', 'd'])
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    s.lines()
+        .map(|l| {
+            l.split(' ')
+                .map(|w| if is_age(w) { "<AGE>" } else { w })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

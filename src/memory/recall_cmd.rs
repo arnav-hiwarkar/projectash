@@ -26,9 +26,7 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
         .map(|(s, p)| (s.name.to_string(), p.to_string()));
     let sources = gather(&inst.root, here.as_ref(), a.archive)?;
     let hits = search(&sources, &a.query, a.scope.as_ref(), a.n);
-    // M3 §3: a next line only when there are no hits and the archive is still unsearched.
-    let next = (hits.is_empty() && !a.archive)
-        .then(|| format!("projectash recall --archive {}", a.query.join(" ")));
+    let next = Some(next_for(&hits, &a.query, a.archive));
     if app.g.json {
         return app.out.json(&Hits { hits, next });
     }
@@ -42,6 +40,35 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
         app.out.next(n);
     }
     Ok(())
+}
+
+/// Every view ends with a `→` line (SPEC §22): widen to the archive first; after an archive
+/// search, the history of the first archived project hit, else the brain's history.
+fn next_for(hits: &[Hit], query: &[String], archive: bool) -> String {
+    if !archive {
+        return format!("projectash recall --archive {}", query.join(" "));
+    }
+    hits.iter()
+        .filter(|h| h.layer == "archive")
+        .find_map(|h| archived_project(&h.path))
+        .map_or_else(
+            || "projectash log".to_string(),
+            |p| format!("projectash log --project {p}"),
+        )
+}
+
+/// `spaces/<s>/projects/_archive/<date>-<name>/…` → `<name>`.
+fn archived_project(path: &str) -> Option<&str> {
+    let dir = path
+        .split_once("/projects/_archive/")?
+        .1
+        .split('/')
+        .next()?;
+    let dated = dir.as_bytes().get(10) == Some(&b'-')
+        && dir
+            .get(..10)
+            .is_some_and(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok());
+    Some(if dated { &dir[11..] } else { dir })
 }
 
 /// Every memory file of the brain at `root`, labelled. `here` is the located (space, project).
@@ -176,4 +203,18 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archived_project_strips_date() {
+        let p = "spaces/demo/projects/_archive/2026-01-02-old-one/notes.md";
+        assert_eq!(archived_project(p), Some("old-one"));
+        let undated = "spaces/d/projects/_archive/old/notes.md";
+        assert_eq!(archived_project(undated), Some("old"));
+        assert_eq!(archived_project("global/rules.md"), None);
+    }
 }

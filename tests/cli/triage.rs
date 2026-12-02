@@ -24,7 +24,7 @@ fn triage_lists_inbox_and_over_budget() {
     let b = brain(&env);
     fs::write(
         b.join("inbox.md"),
-        "# Inbox\n- [2026-11-20] to=repo:x · old one\n- [2026-12-01] to=space from=fix-x · newer\n",
+        "# Inbox\n- [2026-11-20] to=repo:x · old one\n- [2026-12-01] to=space:demo from=fix-x · newer\n",
     )
     .unwrap();
     fs::write(b.join("global/rules.md"), "x".repeat(5 * 1024)).unwrap();

@@ -1,11 +1,11 @@
 ---
 source: tests/cli/board.rs
-expression: env.redact(&out)
+expression: redact_ages(&env.redact(&out))
 ---
-alpha  <ROOT>/code/alpha  synced 0m ago  1 repo
-  fix-x  fix  ✓ merged    0m  → done
-beta   <ROOT>/code/beta   synced 0m ago  1 repo
-  wip    fix  ↑1  ● 1     0m
+alpha  <ROOT>/code/alpha  synced <AGE> ago  1 repo
+  fix-x  fix  ✓ merged    <AGE>  → done
+beta   <ROOT>/code/beta   synced <AGE> ago  1 repo
+  wip    fix  ↑1  ● 1     <AGE>
 
 brain ~/projectash: inbox 1 (oldest 3d)
 → projectash triage

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::common::Env;
+use crate::common::{Env, redact_ages};
 
 /// A space `demo` with repo `app` and a project `fix-x` made by `new`. Returns (env, workspace).
 fn setup() -> (Env, PathBuf) {
@@ -22,20 +22,6 @@ fn work(env: &Env, ws: &Path) {
     env.git(&app, &["add", "fix.txt"]);
     env.git(&app, &["commit", "-q", "-m", "fix the crash"]);
     env.run_in(ws, &["note", "--section", "status", "crash reproduced"]);
-}
-
-/// The header carries ages that depend on the clock; replace them.
-fn redact_ages(s: &str) -> String {
-    s.lines()
-        .map(|l| {
-            if l.starts_with("fix · ") {
-                "fix · <AGE> old · notes updated <AGE> ago".to_string()
-            } else {
-                l.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[test]
