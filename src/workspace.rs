@@ -1,6 +1,7 @@
 //! Projects and workspaces (SPEC §7.2-§7.6, §10.2). Owner: M2.
 
 mod cmdline;
+mod done;
 mod drop;
 mod overview;
 mod refresh;
@@ -114,8 +115,8 @@ pub fn path(app: &App, a: &PathArgs) -> Result<()> {
     refresh::path(app, a)
 }
 
-pub fn done(_app: &App, _a: &DoneArgs) -> Result<()> {
-    error::todo("done")
+pub fn done(app: &App, a: &DoneArgs) -> Result<()> {
+    done::done(app, a)
 }
 
 pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
