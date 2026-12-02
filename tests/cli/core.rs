@@ -173,7 +173,12 @@ fn instance_ls_json() {
     assert_eq!(
         v,
         serde_json::json!({
-            "instances": [{"name": "main", "path": "~/projectash", "default": true, "exists": true}],
+            "instances": [{
+                "name": "main",
+                "path": env.home.join("projectash").display().to_string(),
+                "default": true,
+                "exists": true
+            }],
             "next": "projectash instance use NAME"
         })
     );

@@ -426,6 +426,14 @@ pub fn instance_ls(app: &App) -> Result<()> {
         "projectash instance use NAME"
     };
     if app.out.json {
+        // JSON paths are absolute; `~/…` is for the text view only.
+        let instances = instances
+            .into_iter()
+            .map(|r| InstanceRow {
+                path: paths::expand(&r.path).map_or(r.path, |p| p.display().to_string()),
+                ..r
+            })
+            .collect();
         return app.out.json(&InstanceList {
             instances,
             next: next.into(),

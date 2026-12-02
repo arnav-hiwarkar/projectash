@@ -4,7 +4,7 @@ mod log;
 mod resume;
 mod text;
 mod write;
-pub use log::{Entry, filter, layer_text, next, parse, render};
+pub use log::{filter, layer_text, next, parse, render};
 #[allow(unused_imports)] // repo_bullet has no caller outside resume.rs yet
 pub use resume::{Resume, render_resume, repo_bullet, warnings};
 #[allow(unused_imports)] // looks_secret and normalize have no caller outside text.rs yet
@@ -189,11 +189,6 @@ fn subdirs(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
     Ok(out)
 }
 
-#[derive(serde::Serialize)]
-struct LogJson {
-    entries: Vec<Entry>,
-}
-
 pub fn log(app: &App, a: &LogArgs) -> Result<()> {
     let inst = app.instance()?;
     let layer = match &a.layer {
@@ -228,7 +223,21 @@ pub fn log(app: &App, a: &LogArgs) -> Result<()> {
         a.n,
     );
     if app.out.json {
-        return app.out.json(&LogJson { entries });
+        // A subject without a scope has `scope: null` (docs/json.md: a missing value is null).
+        let rows: Vec<serde_json::Value> = entries
+            .iter()
+            .map(|e| {
+                serde_json::json!({
+                    "date": e.date,
+                    "kind": e.kind,
+                    "scope": (!e.scope.is_empty()).then_some(&e.scope),
+                    "summary": e.summary,
+                })
+            })
+            .collect();
+        return app
+            .out
+            .json(&serde_json::json!({ "entries": rows, "next": next(&entries) }));
     }
     if entries.is_empty() {
         app.out.say("no brain commits match");

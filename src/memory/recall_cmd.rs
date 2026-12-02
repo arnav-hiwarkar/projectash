@@ -13,6 +13,7 @@ use crate::locate::App;
 #[derive(Serialize)]
 struct Hits {
     hits: Vec<Hit>,
+    next: Option<String>,
 }
 
 pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
@@ -25,21 +26,20 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
         .map(|(s, p)| (s.name.to_string(), p.to_string()));
     let sources = gather(&inst.root, here.as_ref(), a.archive)?;
     let hits = search(&sources, &a.query, a.scope.as_ref(), a.n);
+    // M3 §3: a next line only when there are no hits and the archive is still unsearched.
+    let next = (hits.is_empty() && !a.archive)
+        .then(|| format!("projectash recall --archive {}", a.query.join(" ")));
     if app.g.json {
-        return app.out.json(&Hits { hits });
+        return app.out.json(&Hits { hits, next });
     }
     for line in render_hits(&hits) {
         app.out.say(&line);
     }
-    // M3 §3: a next line only when there are no hits and the archive is still unsearched.
     if hits.is_empty() {
         app.out.say("no hits");
-        if !a.archive {
-            app.out.next(&format!(
-                "projectash recall --archive {}",
-                a.query.join(" ")
-            ));
-        }
+    }
+    if let Some(n) = &next {
+        app.out.next(n);
     }
     Ok(())
 }
