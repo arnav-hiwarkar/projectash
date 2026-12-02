@@ -543,34 +543,47 @@ fn gather(
     });
     let cache = gh::load_cache();
     let net = net && gh::available();
-    let jobs: Vec<(usize, &Project, &Name)> = ps
+    // Only repos on github.com have PRs to ask gh about; the rest show none.
+    let jobs: Vec<(usize, &Project, &Name, Option<gh::GhRepo>)> = ps
         .iter()
         .enumerate()
-        .flat_map(|(i, p)| p.cfg.repos.keys().map(move |r| (i, p, r)))
+        .flat_map(|(i, p)| {
+            p.cfg.repos.keys().map(move |r| {
+                let gh_repo = space
+                    .cfg
+                    .repos
+                    .get(r)
+                    .and_then(|c| gh::GhRepo::github(&c.url));
+                (i, p, r, gh_repo)
+            })
+        })
         .collect();
-    if net && !jobs.is_empty() {
+    if net && jobs.iter().any(|j| j.3.is_some()) {
         app.out.step("checking PRs with gh…");
     }
-    let results = git::par_map(&jobs, |(_, p, r)| {
+    let out = &app.out;
+    let results = git::par_map(&jobs, |(_, p, r, gh_repo)| {
         let b = branch_of(p, r);
         let base = base_of(space, p, r);
         let key = gh::cache_key(&space.mirror(r), &b, &base);
         let mut fresh = None;
-        let pr = if let Some(c) = space.cfg.repos.get(*r).filter(|_| net) {
-            let dir = p.ws.join(&***r);
-            let dir = if dir.is_dir() { dir } else { space.mirror(r) };
-            match gh::lookup_pr(&dir, &gh::GhRepo::from_url(&c.url), &b, &base) {
-                Ok(pr) => {
-                    fresh = Some((key, pr.clone()));
-                    pr
-                }
-                Err(e) => {
-                    gh::warn_once(&e);
-                    cache.get(&key).cloned()
+        let pr = match gh_repo {
+            None => None,
+            Some(_) if !net => cache.get(&key).cloned(),
+            Some(gh_repo) => {
+                let dir = p.ws.join(&***r);
+                let dir = if dir.is_dir() { dir } else { space.mirror(r) };
+                match gh::lookup_pr(&dir, gh_repo, &b, &base) {
+                    Ok(pr) => {
+                        fresh = Some((key, pr.clone()));
+                        pr
+                    }
+                    Err(e) => {
+                        gh::warn_once(out, &e);
+                        cache.get(&key).cloned()
+                    }
                 }
             }
-        } else {
-            cache.get(&key).cloned()
         };
         let state = gather_repo(space, p, r, pr)
             .with_context(|| format!("cannot read {} in project {}", r, p.name));
@@ -579,7 +592,7 @@ fn gather(
 
     let mut fresh = Vec::new();
     let mut per: Vec<Vec<Result<Gathered>>> = ps.iter().map(|_| Vec::new()).collect();
-    for ((i, _, _), (state, f)) in jobs.iter().zip(results) {
+    for ((i, _, _, _), (state, f)) in jobs.iter().zip(results) {
         fresh.extend(f);
         per[*i].push(state);
     }

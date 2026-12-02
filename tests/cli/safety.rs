@@ -17,7 +17,7 @@ use crate::common::ws::{self, brain, hand_workspace};
 fn setup(repos: &[&str]) -> (Env, PathBuf, PathBuf) {
     let env = Env::new();
     let specs: Vec<(&str, &[&str])> = repos.iter().map(|r| (*r, &[][..])).collect();
-    let code = env.space("demo", &specs);
+    let code = env.github_space("demo", &specs);
     let ws = hand_workspace(&env, &code, "demo", "fix-x", repos);
     (env, code, ws)
 }
@@ -120,7 +120,7 @@ fn submodule_work_blocks_removal() {
     env.git(&scratch, &["add", ".gitmodules"]);
     env.git(&scratch, &["commit", "-q", "-m", "add lib"]);
     env.git(&scratch, &["push", "-q", "origin", "HEAD:main"]);
-    let code = env.space("demo", &[("app", &[])]);
+    let code = env.github_space("demo", &[("app", &[])]);
     let ws = hand_workspace(&env, &code, "demo", "fix-x", &["app"]);
     let app = ws.join("app");
     git_with_tools(&env, &app, &["submodule", "update", "--init", "-q"]);
@@ -347,7 +347,7 @@ fn reset_away_work_is_not_merged() {
 #[test]
 fn concurrent_refreshes_keep_every_pr_cache_entry() {
     let env = Env::new();
-    let code = env.space("demo", &[("app", &[])]);
+    let code = env.github_space("demo", &[("app", &[])]);
     let names: Vec<String> = (0..8).map(|i| format!("p{i}")).collect();
     let wss: Vec<PathBuf> = names
         .iter()

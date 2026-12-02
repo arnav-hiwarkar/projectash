@@ -12,7 +12,7 @@ use crate::common::{Env, redact_ages};
 fn setup(repos: &[&str]) -> (Env, PathBuf, PathBuf) {
     let env = Env::new();
     let specs: Vec<(&str, &[&str])> = repos.iter().map(|r| (*r, &[][..])).collect();
-    let code = env.space("demo", &specs);
+    let code = env.github_space("demo", &specs);
     let ws = hand_workspace(&env, &code, "demo", "fix-x", repos);
     (env, code, ws)
 }
@@ -91,7 +91,7 @@ fn status_shows_pr_from_gh() {
         calls[0].starts_with("pr list --head fix-x --base main --state all --limit 100 --json "),
         "{calls:?}"
     );
-    assert!(calls[0].ends_with(" --repo remotes/app"), "{calls:?}");
+    assert!(calls[0].ends_with(" --repo acme/app"), "{calls:?}");
 }
 
 #[test]
@@ -455,4 +455,73 @@ fn quiet_keeps_view_rows() {
     let v = json_of(&env, &ws, &["-q", "--no-fetch"]);
     assert_eq!(v["project"]["name"], "fix-x");
     assert!(v["next"].is_string());
+}
+
+/// stdout and stderr of a successful run in `dir`.
+fn run_both(env: &Env, dir: &Path, args: &[&str]) -> (String, String) {
+    let out = env.cmd().current_dir(dir).args(args).output().unwrap();
+    let (o, e) = (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    );
+    assert!(out.status.success(), "{args:?}\n{o}\n{e}");
+    (o, e)
+}
+
+/// A repo that isn't on github.com (here file://) has no PRs to ask gh about.
+#[test]
+fn status_never_asks_gh_about_non_github_repos() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    let ws = hand_workspace(&env, &code, "demo", "fix-x", &["app"]);
+    ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    env.gh("pr list", &pr_json("OPEN", "x"), 0);
+    let (out, err) = run_both(&env, &ws, &["status"]);
+    assert_eq!(env.gh_calls(), Vec::<String>::new());
+    assert_eq!(row(&out, "app")[5], "—", "{out}");
+    assert!(!err.contains("gh"), "{err}");
+}
+
+/// gh installed but not logged in: one short warning for the whole view, rows still printed.
+#[test]
+fn status_without_gh_login_warns_once() {
+    let (env, _code, ws) = setup(&["app", "lib"]);
+    ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    env.gh_logged_out();
+    let (out, err) = run_both(&env, &ws, &["status"]);
+    assert_eq!(env.gh_calls().len(), 2);
+    let warnings: Vec<&str> = err.lines().filter(|l| l.contains("warning")).collect();
+    assert_eq!(
+        warnings,
+        ["warning: gh isn't logged in; PR info skipped → gh auth login"],
+        "{err}"
+    );
+    assert!(
+        !err.contains("To get started") && !err.contains("pr list"),
+        "{err}"
+    );
+    assert_eq!(row(&out, "app")[..4], ["app", "fix-x", "1", "0"], "{out}");
+    assert!(row(&out, "lib").len() > 1, "{out}");
+}
+
+/// Any other gh failure: one line with gh's first stderr line, never the command.
+#[test]
+fn status_gh_failure_warns_one_line() {
+    let (env, _code, ws) = setup(&["app", "lib"]);
+    fs::write(
+        env.root.join("bin/gh"),
+        "#!/bin/sh\necho 'HTTP 502: Bad Gateway' >&2\necho 'more detail' >&2\nexit 1\n",
+    )
+    .unwrap();
+    let (_out, err) = run_both(&env, &ws, &["status"]);
+    let warnings: Vec<&str> = err.lines().filter(|l| l.contains("warning")).collect();
+    assert_eq!(
+        warnings,
+        ["warning: gh failed (HTTP 502: Bad Gateway); PR info may be stale"],
+        "{err}"
+    );
+    assert!(
+        !err.contains("more detail") && !err.contains("pr list"),
+        "{err}"
+    );
 }
