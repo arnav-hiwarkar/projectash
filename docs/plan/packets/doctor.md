@@ -28,7 +28,16 @@ re-check ok) · `doctor_json` · `doctor_warns_untrusted_hook` · `doctor_cron_h
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `doctor::{Check { status, name, detail, fix, fixable }, Check::{ok, warn, fail, fix, fixable}, Status, from_result(name, Result<T>, f) -> Check, parse_git_version, git_ok, render(&[Check], &Out) -> Vec<String>, next(&[Check]) -> Option<String>, failed(&[Check]) -> bool, crontab_line(exe: &Path, state_dir: &Path) -> String}`; `git::mirror_config(&Path) -> Result<()>`.
+- `hooks::trust_status` (not on main yet: promised by packet hooks); `workspace::refresh` (not on main yet: promised by packet context).
+
 ## Ship
 Branch `p-doctor`, worktree `../projectash-doctor`, target clone `/Users/ash/Projects/.projectash-target-doctor` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(doctor): doctor and safe repairs' --body-file
+   /tmp/projectash-pr-doctor.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

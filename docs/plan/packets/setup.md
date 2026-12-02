@@ -31,7 +31,18 @@ keys, space, mirror, work/main) · `setup_is_idempotent` · `setup_from_existing
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `setup::{openers(on_path: &[&str], t3_app: bool) -> Vec<String>, skills_dirs(claude: bool, codex: bool) -> Vec<String>, shell_kind(Option<&str>) -> &'static str, rc_line(kind: &str) -> String, claude_rules_line(brain: &str), codex_rules_line(brain: &str), gh_login(stdout) -> Option<String>}`; `doctor::crontab_line(exe, state_dir)`.
+- Handlers: `brain::init(app, &InitArgs { path: Option<String>, name: Option<Name> })`, `brain::instance_add(app, &InstanceAddArgs { name, path: String })`, `space::create(app, inst, &name, &root, owner, blueprint) -> Result<Space>`, `space::repo_add(app, &RepoAddArgs { srcs, deps, partial })`, `setup::repo_import(app, &RepoImportArgs { dir: String, no_memory })`, `sync::sync(app, &SyncArgs { all })`, `workspace::overview(app)`.
+- **Stale App:** `App` loads the user config and caches the located context (`OnceCell`) once. After `init`/`instance add`/`space::create` change config, build a fresh `App::new(globals)` with `instance`/`space` set explicitly before calling the next handler; never reuse the first one.
+- `setup::repo_import` (not on main yet: promised by packet import, PR #87); `workspace::overview` (not on main yet: promised by packet main).
+
 ## Ship
 Branch `p-setup`, worktree `../projectash-setup`, target clone `/Users/ash/Projects/.projectash-target-setup` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(setup): setup' --body-file
+   /tmp/projectash-pr-setup.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

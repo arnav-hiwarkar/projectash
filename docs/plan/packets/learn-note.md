@@ -1,5 +1,5 @@
 # learn-note: learn and note
-Tier: M (Opus, high) · Depends on: worktree, memtext, md, inbox · Est: 20 min · PR: `feat(memory): learn and note`
+Tier: M (Opus, high) · Depends on: memtext, md, inbox · Est: 20 min · PR: `feat(memory): learn and note`
 
 ## Goal
 Agents write knowledge back: `learn` files a one-line finding into the right layer (or the inbox), `note` appends to the
@@ -37,7 +37,18 @@ written) · `learn_refuses_long_and_multiline` · `learn_outside_project_needs_t
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `memory::{check_learning(&str) -> Result<()>, check_secret(&str) -> Result<()>, known_in(doc, text) -> bool}`.
+- `md::append_to_section(doc, "Learnings", bullet)`: the heading is plain text, without `## `.
+- `NoteArgs.section: Section` is not optional (default `NextSteps`). `Scope` implements `Display`, so use `scope.to_string()` for `to=`.
+- **Can start before worktree merges:** tests hand-write the space, project and workspace as context.md's tests do (no `new`). Nothing here calls worktree's API.
+
 ## Ship
 Branch `p-learn-note`, worktree `../projectash-learn-note`, target clone `/Users/ash/Projects/.projectash-target-learn-note` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(memory): learn and note' --body-file
+   /tmp/projectash-pr-learn-note.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

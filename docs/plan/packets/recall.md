@@ -1,5 +1,5 @@
 # recall: the recall command
-Tier: S (Opus, medium) · Depends on: worktree, recall-match · Est: 15 min · PR: `feat(memory): recall`
+Tier: S (Opus, medium) · Depends on: recall-match · Est: 15 min · PR: `feat(memory): recall`
 
 ## Goal
 `projectash recall QUERY… [--scope S] [--archive] [-n N]` gathers the brain's memory files and prints ranked hits.
@@ -27,7 +27,16 @@ is found only with `--archive`; write the `_archive` folder by hand if `done` is
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `memory::{Source { label, path, text, description_only }, Hit { layer, path, line, text }, search(&[Source], &[String], Option<&Scope>, n) -> Vec<Hit>, render_hits(&[Hit]) -> Vec<String>, rank}`. `RecallArgs { query, scope, archive, n }`.
+- **Can start before worktree merges:** tests hand-write brain files; the located-project ranking test hand-writes a workspace.toml. Nothing here calls worktree's API.
+
 ## Ship
 Branch `p-recall`, worktree `../projectash-recall`, target clone `/Users/ash/Projects/.projectash-target-recall` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(memory): recall' --body-file
+   /tmp/projectash-pr-recall.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

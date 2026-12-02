@@ -1,5 +1,5 @@
 # triage-log: triage and log
-Tier: S (Opus, medium) · Depends on: worktree, log-parse, inbox · Est: 20 min · PR: `feat(memory): triage and log`
+Tier: S (Opus, medium) · Depends on: log-parse, inbox · Est: 20 min · PR: `feat(memory): triage and log`
 
 ## Goal
 `projectash triage` prints a ready-to-paste prompt for the weekly brain clean-up; `projectash log` shows what changed in the brain.
@@ -30,7 +30,17 @@ SPEC §10.7, §11.5; M3.md §5 and the "deferred" list; docs/plan/packets/log-pa
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `memory::log::{Entry { date: String, kind, scope, summary }, parse(&str) -> Option<Entry>, filter(Vec<Entry>, project: Option<&str>, layer: Option<&str>, n) -> Vec<Entry>, layer_text(&Scope) -> String, render(&[Entry]) -> Vec<String>, next(&[Entry]) -> Option<String>}`. Turn `--layer` into text with `layer_text`.
+- `brain::over_budget(inst) -> Result<Vec<(PathBuf, u64, u32)>>`; `blueprint::substitute(text, &[(&str, &str)])`. The fields to delete are `TriageArgs.edit` and `LogArgs.patch`.
+- **Can start before worktree merges:** triage and log need only an instance; no workspace is involved. Nothing here calls worktree's API.
+
 ## Ship
 Branch `p-triage-log`, worktree `../projectash-triage-log`, target clone `/Users/ash/Projects/.projectash-target-triage-log` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(memory): triage and log' --body-file
+   /tmp/projectash-pr-triage-log.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

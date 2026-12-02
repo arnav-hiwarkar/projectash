@@ -77,14 +77,14 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | [done](packets/done.md) | `done`: safe finish and archive | L | state, worktree | workspace.rs `done`; tests/cli/done.rs | tests/cli.rs line | 25 | queued |
 | [main](packets/main.md) | `main` overview, `open main`, sync refresh | M | state, context, worktree | workspace.rs `overview` + open-main branch; sync.rs `// M2:`; tests/cli/main.rs | tests/cli.rs line | 25 | queued |
 | [ls](packets/ls.md) | `ls` | S | state, worktree | views.rs `ls`; tests/cli/ls.rs | tests/cli.rs line | 15 | queued |
-| [learn-note](packets/learn-note.md) | `learn`, `note` | M | worktree, memtext, md, inbox | memory.rs learn/note; tests/cli/memory.rs | — | 20 | queued |
-| [run](packets/run.md) | `run` | M | worktree, topo, run-fmt | multi.rs run; tests/cli/multi.rs | — | 20 | queued |
+| [learn-note](packets/learn-note.md) | `learn`, `note` | M | memtext, md, inbox | memory.rs learn/note; tests/cli/memory.rs | — | 20 | queued |
+| [run](packets/run.md) | `run` | M | m1, topo, run-fmt | multi.rs run; tests/cli/multi.rs | — | 20 | queued |
 | [hooks](packets/hooks.md) | hooks + trust | M | worktree, trust | hooks.rs; tests/cli/maint.rs | Cargo.toml (+sha2) | 20 | queued |
-| [bp-lookup](packets/bp-lookup.md) | lookup order, space blueprints, `blueprint ls/save`, `basic` | M | worktree, bp-merge, bp-project | blueprint.rs; tests/cli/blueprint.rs | space.rs `space::create`, builtin.rs M4 | 30 | queued |
-| [recall](packets/recall.md) | `recall` | S | worktree, recall-match | memory.rs recall; tests/cli/recall.rs | tests/cli.rs line | 15 | queued |
+| [bp-lookup](packets/bp-lookup.md) | lookup order, space blueprints, `blueprint ls/save`, `basic` | M | bp-merge, bp-project | blueprint.rs; tests/cli/blueprint.rs | space.rs `space::create`, builtin.rs M4 | 30 | queued |
+| [recall](packets/recall.md) | `recall` | S | recall-match | memory.rs recall; tests/cli/recall.rs | tests/cli.rs line | 15 | queued |
 | [resume](packets/resume.md) | `resume` | S | state, worktree, resume-render, md, inbox | memory.rs resume; tests/cli/resume.rs | tests/cli.rs line | 15 | queued |
-| [triage-log](packets/triage-log.md) | `triage`, `log` | S | worktree, log-parse, inbox | memory.rs triage/log, src/builtin/memory/triage.md; tests/cli/triage.rs | cli.rs `TriageArgs`/`LogArgs`, builtin.rs M3 | 20 | queued |
-| [starter](packets/starter.md) | starter workflows in every brain; `init` adds missing files | S | p-m0fix, worktree | brain.rs `init`, src/builtin/brain/AGENTS.md; tests/cli/starter.rs | builtin.rs M3 | 15 | queued |
+| [triage-log](packets/triage-log.md) | `triage`, `log` | S | log-parse, inbox | memory.rs triage/log, src/builtin/memory/triage.md; tests/cli/triage.rs | cli.rs `TriageArgs`/`LogArgs`, builtin.rs M3 | 20 | queued |
+| [starter](packets/starter.md) | starter workflows in every brain; `init` adds missing files | S | p-m0fix | brain.rs `init`, src/builtin/brain/AGENTS.md; tests/cli/starter.rs | builtin.rs M3 | 15 | queued |
 | [drop](packets/drop.md) | `drop` + remove `rename` | M | state, worktree | workspace.rs drop; tests/cli/drop.rs | cli.rs, main.rs (rename removal) | 20 | queued |
 | [board](packets/board.md) | board gather + handler, no-arg summary | M | state, worktree, board-render, inbox | model.rs M6 section, views.rs board/summary; tests/cli/board.rs | tests/cli.rs line | 25 | queued |
 | [json-m2](packets/json-m2.md) | docs/json.md conventions + M0–M2 | S | ls | docs/json.md | — | 10 | queued |
@@ -108,5 +108,9 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 - **Then:** worktree (L) and state (L) side by side; when both are in, update (L), done (L), main, ls and the M3–M7 wiring.
 - **Critical path** (≈ 2 h 50 of agent time from now): context-render (25) → context (25) → worktree (L, 45) → update (L, 50)
   → pr (25). state (40) runs beside worktree, off the path.
+- **Can start before worktree merges** (drift check, origin/main 3438305): learn-note, recall, triage-log, run, bp-lookup
+  and starter consume none of worktree's API; their tests hand-write workspaces as context.md's do (each brief says how).
+  Risk: a hand-written workspace can differ from what `new` writes. The types are shared (`ProjectConfig`, `WorkspaceToml`), so
+  the risk is small; any test that needs `new` itself (bp-lookup's save-then-new half) is added after worktree merges.
 - **Shortenings in this revision:** context no longer waits for m1 (its tests hand-write the space); state no longer waits for
   worktree (its tests build workspaces by hand with tests/common/ws.rs); done is split out of state; bp-merge no longer waits for m1.

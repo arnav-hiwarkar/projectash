@@ -41,7 +41,17 @@ plus `push_sets_upstream_and_skips_base` · `update_flag_without_pause_exits_2` 
 ## Done when
 The queue.md done rule holds and the tests above pass. State the final `push_repos` signature in the PR (packet pr uses it).
 
+## Drift check (origin/main 3438305)
+- `multi::topo(space, &[Name]) -> Result<Vec<Name>>`; `git::{run, ok, raw, rev, count}`; `git::par_map(&items, |item: &T| …)` takes a slice.
+- `lock::workspace(&space.name, &p.name)`; `error::{paused, safety, usage}`; `paths::state_dir()`; `Out::step`.
+- `RepoState` on main has `tip`, `local_only`, `unpushed: Option<u32>`, `diverged`, `op: Option<GitOp>`. `model::{project, repo_state}` (not on main yet: promised by packet state).
+
 ## Ship
 Branch `p-update`, worktree `../projectash-update`, target clone `/Users/ash/Projects/.projectash-target-update` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(sync): update and push with leases' --body-file
+   /tmp/projectash-pr-update.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

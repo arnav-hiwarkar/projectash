@@ -1,5 +1,5 @@
 # bp-lookup: user blueprints, space blueprints, blueprint ls/save
-Tier: M (Opus, high) · Depends on: worktree, bp-merge, bp-project · Est: 30 min · PR: `feat(blueprint): user blueprints, ls and save`
+Tier: M (Opus, high) · Depends on: bp-merge, bp-project · Est: 30 min · PR: `feat(blueprint): user blueprints, ls and save`
 
 ## Goal
 Blueprints resolve space → global → built-in (or a path), space blueprints shape `space new`, and recurring project shapes can
@@ -36,7 +36,18 @@ and space.rs (`space::create`) as M1 left them.
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `blueprint::{merge_toml(&mut DocumentMut, &DocumentMut), Listed { name, kind, origin: Origin, description }, Origin::{Space, Global, Builtin, Path}, mark_shadowed(Vec<Listed>) -> Vec<(Listed, bool)>, render_ls(&[(Listed, bool)]) -> Vec<String>}`.
+- `find(inst, space: Option<&Space>, name)` (params are `_inst`/`_space` today). `space::create` calls `find(inst, None, b)` because the space doesn't exist yet, so `space new --blueprint` resolves from global/, built-in or a path only.
+- `builtin::dir("blueprints/basic")` yields paths relative to the prefix; the `// M4 repo blueprints` section already exists in builtin.rs.
+- **Can start before worktree merges:** `blueprint_save` reads a hand-written project; `blueprint_save_then_new_from_it` lands with only the save half, and the `new` half is added after worktree merges. Nothing here calls worktree's API.
+
 ## Ship
 Branch `p-bp-lookup`, worktree `../projectash-bp-lookup`, target clone `/Users/ash/Projects/.projectash-target-bp-lookup` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(blueprint): user blueprints, ls and save' --body-file
+   /tmp/projectash-pr-bp-lookup.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

@@ -26,7 +26,16 @@ mirror, and `big_children` â‰¥ 100 MB inside repo worktrees. Print `render`, `â†
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- From gc-report (PR #88, not merged at the time of this check; re-check on main): `gc::report::{GcReport { merged: Vec<String>, stale: Vec<String>, branches: Vec<BranchItem { mirror, branch, reason }>, disk: Vec<DiskItem { path, bytes, big: Vec<(String, u64)> }> }, human(u64) -> String, dir_size(&Path) -> u64, big_children(&Path, min: u64) -> Vec<(PathBuf, u64)>, branch_safe(ancestor_of_default: bool, outside_origin: u32) -> bool, render(&GcReport) -> Vec<String>, next(&GcReport) -> Option<String>}`.
+- `model::projects` (not on main yet: promised by packet state).
+
 ## Ship
 Branch `p-gc`, worktree `../projectash-gc`, target clone `/Users/ash/Projects/.projectash-target-gc` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(gc): gc report and safe cleanup' --body-file
+   /tmp/projectash-pr-gc.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.
