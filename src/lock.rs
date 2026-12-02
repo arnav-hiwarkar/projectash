@@ -102,7 +102,10 @@ mod tests {
         let other = File::open(&held.path).unwrap();
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(held);
-        assert!(other.try_lock().is_ok());
+        // Blocking, not `try_lock`: flock belongs to the open file description, and a child that
+        // another test thread forks keeps a copy of `held`'s fd until it execs, so the release can
+        // land a moment after the drop.
+        other.lock().unwrap();
 
         let ws = take(&dir.path().join("locks/s-p.lock")).unwrap();
         let other = File::open(dir.path().join("locks/s-p.lock")).unwrap();
