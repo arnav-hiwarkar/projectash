@@ -143,7 +143,7 @@ fn edit_user<R>(
     app: &App,
     f: impl FnOnce(&UserConfig, &mut toml_edit::DocumentMut) -> Result<R>,
 ) -> Result<R> {
-    let _lock = lock::config()?;
+    let _lock = lock::config(&app.user_path)?;
     let user: UserConfig = if app.user_path.exists() {
         config::read(&app.user_path)?
     } else {
@@ -195,11 +195,39 @@ fn absolute(app: &App, raw: &str) -> Result<PathBuf> {
     Ok(if p.is_relative() { app.cwd.join(p) } else { p })
 }
 
-/// A brain is a git repo (its own `.git`) with projectash.toml and at least one commit.
+/// The canonical top level of the git repo holding `dir`; None when `dir` isn't in one (or doesn't exist).
+fn toplevel(dir: &Path) -> Result<Option<PathBuf>> {
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let out = git::raw(dir, ["rev-parse", "--show-toplevel"])?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    let top = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n'));
+    Ok(Some(top.canonicalize().unwrap_or(top)))
+}
+
+/// A brain folder must be its own repo, not a folder inside another one.
+fn refuse_nested(root: &Path, top: Option<&Path>) -> Result<()> {
+    match top {
+        Some(top) if top != root => bail!(
+            "{} is inside the git repo {}; a brain must be the top of its own repo → pick a folder outside it",
+            paths::contract(root),
+            paths::contract(top)
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// A brain is the top level of its own git repo, with a projectash.toml that parses and at least one commit.
 fn is_complete_brain(root: &Path) -> Result<bool> {
-    Ok(root.join("projectash.toml").is_file()
-        && root.join(".git").exists()
-        && git::ok(root, ["rev-parse", "--verify", "-q", "HEAD"])?)
+    let Ok(root) = root.canonicalize() else {
+        return Ok(false);
+    };
+    Ok(toplevel(&root)?.as_deref() == Some(root.as_path())
+        && config::read::<InstanceConfig>(&root.join("projectash.toml")).is_ok()
+        && git::ok(&root, ["rev-parse", "--verify", "-q", "HEAD"])?)
 }
 
 pub fn init(app: &App, a: &InitArgs) -> Result<()> {
@@ -207,15 +235,21 @@ pub fn init(app: &App, a: &InitArgs) -> Result<()> {
     let shown = paths::contract(&path);
     let toml = path.join("projectash.toml");
     let has_toml = toml.is_file();
+    let top = toplevel(&path)?;
+    let own_repo = top.is_some() && top == path.canonicalize().ok();
     if !has_toml && path.exists() {
+        // Empty, or only the .git an earlier init made before it stopped.
+        let fresh_git = own_repo && !git::ok(&path, ["rev-parse", "--verify", "-q", "HEAD"])?;
         let empty = path.is_dir()
             && std::fs::read_dir(&path)
                 .with_context(|| format!("cannot list {shown}"))?
-                .next()
-                .is_none();
+                .all(|e| fresh_git && e.is_ok_and(|e| e.file_name() == ".git"));
         if !empty {
             bail!("{shown} exists and is not a projectash brain; pick an empty folder");
         }
+    }
+    if has_toml {
+        refuse_nested(&path.canonicalize()?, top.as_deref())?;
     }
     let name: Name = match (&a.name, has_toml) {
         (Some(n), _) => n.clone(),
@@ -237,14 +271,17 @@ pub fn init(app: &App, a: &InitArgs) -> Result<()> {
     if !complete {
         // Fresh, or an earlier init stopped part-way: finish the missing steps, keeping existing files.
         std::fs::create_dir_all(&path).with_context(|| format!("cannot create {shown}"))?;
-        if !path.join(".git").exists() {
+        if !own_repo {
             git::run(&path, ["init", "-q", "-b", "main"])?;
         }
         let root = path
             .canonicalize()
             .with_context(|| format!("cannot resolve {shown}"))?;
         let lock = lock::brain(&root)?;
-        for (rel, text) in builtin::dir("brain") {
+        // projectash.toml first: a folder holding it is what a re-run recognises as a brain to finish.
+        let mut files: Vec<_> = builtin::dir("brain").collect();
+        files.sort_by_key(|(rel, _)| *rel != "projectash.toml");
+        for (rel, text) in files {
             let dest = root.join(if rel == "gitattributes" {
                 ".gitattributes"
             } else {
@@ -260,7 +297,9 @@ pub fn init(app: &App, a: &InitArgs) -> Result<()> {
             std::os::unix::fs::symlink("AGENTS.md", &claude)
                 .with_context(|| format!("cannot create {}", claude.display()))?;
         }
-        let inst = Instance::load(name.clone(), root)?;
+        let mut inst = Instance::load(name.clone(), root)?;
+        // The first commit is always made, whatever git.autocommit says.
+        inst.cfg.git.autocommit = true;
         commit(&lock, &inst, &format!("init({name}): create brain"))?;
     }
 
@@ -371,6 +410,13 @@ pub fn instance_use(app: &App, a: &InstanceUseArgs) -> Result<()> {
 
 pub fn instance_add(app: &App, a: &InstanceAddArgs) -> Result<()> {
     let path = absolute(app, &a.path)?;
+    if let Ok(root) = path.canonicalize() {
+        refuse_nested(&root, toplevel(&root)?.as_deref())?;
+        let toml = root.join("projectash.toml");
+        if toml.is_file() {
+            config::read::<InstanceConfig>(&toml)?;
+        }
+    }
     if !is_complete_brain(&path)? {
         bail!(
             "{} is not a brain → projectash init {}",

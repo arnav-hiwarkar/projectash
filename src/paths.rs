@@ -23,7 +23,7 @@ pub fn expand(s: &str) -> Result<PathBuf> {
 fn expand_with(s: &str, home: &Path) -> PathBuf {
     match s.strip_prefix("~") {
         Some("") => home.to_path_buf(),
-        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
         _ => PathBuf::from(s),
     }
 }
@@ -50,10 +50,10 @@ fn contract_with(p: &Path, home: &Path) -> Option<String> {
     }
 }
 
-/// `$XDG_<kind>/projectash`, else `~/<fallback>/projectash`.
+/// `$XDG_<kind>/projectash`, else `~/<fallback>/projectash`. A relative XDG value is ignored (XDG spec).
 fn xdg(var: &str, fallback: &str) -> Result<PathBuf> {
-    match std::env::var_os(var) {
-        Some(v) if !v.is_empty() => Ok(PathBuf::from(v).join("projectash")),
+    match std::env::var_os(var).map(PathBuf::from) {
+        Some(v) if v.is_absolute() => Ok(v.join("projectash")),
         _ => Ok(home()?.join(fallback).join("projectash")),
     }
 }
@@ -63,6 +63,20 @@ pub fn config_file() -> Result<PathBuf> {
     match std::env::var_os("PROJECTASH_CONFIG") {
         Some(v) if !v.is_empty() => Ok(PathBuf::from(v)),
         _ => Ok(xdg("XDG_CONFIG_HOME", ".config")?.join("config.toml")),
+    }
+}
+
+/// `p` with symlinks resolved, so a symlinked file is edited in place. A file that doesn't exist yet
+/// gets its parent resolved; a missing parent leaves `p` as-is.
+pub fn resolve_file(p: &Path) -> PathBuf {
+    if let Ok(c) = p.canonicalize() {
+        return c;
+    }
+    match (p.parent(), p.file_name()) {
+        (Some(dir), Some(name)) => dir
+            .canonicalize()
+            .map_or_else(|_| p.into(), |d| d.join(name)),
+        _ => p.into(),
     }
 }
 
@@ -83,6 +97,7 @@ mod tests {
             expand_with("~/projectash", h),
             PathBuf::from("/home/me/projectash")
         );
+        assert_eq!(expand_with("~//x", h), PathBuf::from("/home/me/x"));
         assert_eq!(expand_with("~other/x", h), PathBuf::from("~other/x"));
         assert_eq!(expand_with("/abs/x", h), PathBuf::from("/abs/x"));
         assert_eq!(expand_with("rel/x", h), PathBuf::from("rel/x"));

@@ -64,21 +64,27 @@ pub fn brain(root: &Path) -> Result<BrainLock> {
     })
 }
 
-/// `<state_dir>/locks/<space>-<project>.lock`
+/// `<state_dir>/locks/<space>/<project>.lock`
 pub fn workspace(space: &Name, project: &Name) -> Result<WorkspaceLock> {
-    let path = paths::state_dir()?
-        .join("locks")
-        .join(format!("{space}-{project}.lock"));
+    let path = workspace_path(&paths::state_dir()?, space, project);
     Ok(WorkspaceLock {
         _file: take(&path)?,
         path,
     })
 }
 
-/// `config.lock` next to the user config file, held around every user-config write.
-/// Re-read the config after taking it.
-pub fn config() -> Result<ConfigLock> {
-    let path = paths::config_file()?.with_file_name("config.lock");
+/// Separate components, so space `a-b` + project `c` and space `a` + project `b-c` never share a lock.
+fn workspace_path(state: &Path, space: &Name, project: &Name) -> PathBuf {
+    state
+        .join("locks")
+        .join(&**space)
+        .join(format!("{project}.lock"))
+}
+
+/// `config.lock` next to the user config file (`App::user_path`, already resolved), held around every
+/// user-config write. Re-read the config after taking it.
+pub fn config(user_path: &Path) -> Result<ConfigLock> {
+    let path = user_path.with_file_name("config.lock");
     Ok(ConfigLock {
         _file: take(&path)?,
         path,
@@ -102,5 +108,19 @@ mod tests {
         let other = File::open(dir.path().join("locks/s-p.lock")).unwrap();
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(ws);
+    }
+
+    #[test]
+    fn workspace_locks_keep_space_and_project_apart() {
+        let n = |s: &str| s.parse::<Name>().unwrap();
+        let state = Path::new("/state");
+        assert_eq!(
+            workspace_path(state, &n("art"), &n("blur")),
+            Path::new("/state/locks/art/blur.lock")
+        );
+        assert_ne!(
+            workspace_path(state, &n("a-b"), &n("c")),
+            workspace_path(state, &n("a"), &n("b-c"))
+        );
     }
 }

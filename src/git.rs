@@ -26,8 +26,8 @@ fn show(args: &[OsString]) -> String {
 }
 
 /// Repo-local variables a git hook exports. Cleared so a call made from inside a hook can't act on the
-/// caller's repo; credentials and user config stay.
-const REPO_ENV: [&str; 8] = [
+/// caller's repo; credentials and user config (GIT_CONFIG_GLOBAL) stay.
+const REPO_ENV: [&str; 10] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -36,6 +36,8 @@ const REPO_ENV: [&str; 8] = [
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
     "GIT_PREFIX",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
 ];
 
 fn exec(cwd: &Path, args: &[OsString], input: Option<&str>) -> Result<Output> {
@@ -43,6 +45,22 @@ fn exec(cwd: &Path, args: &[OsString], input: Option<&str>) -> Result<Output> {
     for v in REPO_ENV {
         cmd.env_remove(v);
     }
+    // `git -c` / GIT_CONFIG_COUNT pairs a caller (or a hook) passed down.
+    for (k, _) in std::env::vars_os() {
+        if k.to_str()
+            .is_some_and(|k| k.starts_with("GIT_CONFIG_KEY_") || k.starts_with("GIT_CONFIG_VALUE_"))
+        {
+            cmd.env_remove(k);
+        }
+    }
+    // Unit tests never read the developer's git config.
+    #[cfg(test)]
+    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com");
     cmd.args(args)
         .current_dir(cwd)
         .stdin(if input.is_some() {
@@ -350,6 +368,16 @@ mod tests {
         assert_eq!(first_line(&e), "fatal: Needed a single revision");
         assert_eq!(first_line(&anyhow::anyhow!("a\nb")), "a");
         assert_eq!(rev(dir.path(), "HEAD").unwrap(), None);
+    }
+
+    #[test]
+    fn unit_tests_ignore_the_users_git_config() {
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), ["init", "-q", "-b", "main"]).unwrap();
+        let scopes = run(dir.path(), ["config", "--list", "--show-scope"]).unwrap();
+        assert!(scopes.lines().all(|l| l.starts_with("local")), "{scopes}");
+        let ident = run(dir.path(), ["var", "GIT_AUTHOR_IDENT"]).unwrap();
+        assert!(ident.starts_with("Test <test@example.com> "), "{ident}");
     }
 
     #[test]

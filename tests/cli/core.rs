@@ -383,3 +383,127 @@ fn harness_remotes_and_gh_stub() {
     assert!(!gh.exists());
     assert_eq!(env.redact(&format!("{}/x", env.root.display())), "<ROOT>/x");
 }
+
+#[test]
+fn a_brain_must_be_its_own_repo() {
+    let env = Env::new();
+    let outer = env.home.join("outer");
+    fs::create_dir_all(outer.join("brain")).unwrap();
+    fs::write(outer.join("brain/projectash.toml"), "name = \"main\"\n").unwrap();
+    env.git(&outer, &["init", "-q", "-b", "main"]);
+    env.git(&outer, &["add", "-A"]);
+    env.git(&outer, &["commit", "-q", "-m", "x"]);
+    for args in [
+        &["init", "~/outer/brain"][..],
+        &["instance", "add", "x", "~/outer/brain"],
+    ] {
+        let err = env.fail(args, 1);
+        assert!(
+            err.contains("~/outer/brain is inside the git repo ~/outer; a brain must be the top of its own repo"),
+            "{err}"
+        );
+    }
+    assert!(!outer.join("brain/.git").exists());
+    assert_eq!(config(&env), "");
+}
+
+#[test]
+fn instance_add_rejects_an_unparsable_brain() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let b = env.home.join("projectash");
+    fs::write(b.join("projectash.toml"), "not toml [").unwrap();
+    env.git(&b, &["commit", "-q", "-am", "break"]);
+    let err = env.fail(&["instance", "add", "x", "~/projectash"], 1);
+    assert!(
+        err.contains("invalid ") && err.contains("fix the file by hand"),
+        "{err}"
+    );
+}
+
+#[test]
+fn init_resumes_after_git_init() {
+    let env = Env::new();
+    let b = env.home.join("fresh");
+    fs::create_dir_all(&b).unwrap();
+    env.git(&b, &["init", "-q", "-b", "main"]);
+    let out = env.run(&["init", "~/fresh"]);
+    assert!(
+        out.starts_with("created brain ~/fresh (instance main)\n"),
+        "{out}"
+    );
+    assert_eq!(env.git(&b, &["rev-list", "--count", "HEAD"]), "1");
+}
+
+#[test]
+fn init_makes_the_first_commit_even_without_autocommit() {
+    let env = Env::new();
+    let b = env.home.join("quiet");
+    fs::create_dir_all(&b).unwrap();
+    fs::write(
+        b.join("projectash.toml"),
+        "name = \"quiet\"\n[git]\nautocommit = false\n",
+    )
+    .unwrap();
+    env.run(&["init", "~/quiet"]);
+    assert_eq!(env.git(&b, &["rev-list", "--count", "HEAD"]), "1");
+    assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
+    // A re-run sees a complete brain.
+    assert_eq!(
+        env.run(&["init", "~/quiet"]),
+        "brain ~/quiet already registered as quiet\n"
+    );
+}
+
+#[test]
+fn a_symlinked_config_is_edited_in_place() {
+    let env = Env::new();
+    let real = env.home.join("dotfiles/projectash.toml");
+    fs::create_dir_all(real.parent().unwrap()).unwrap();
+    fs::write(&real, "# mine\n").unwrap();
+    let link = env.home.join(".config/projectash/config.toml");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    env.run(&["init"]);
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    let text = fs::read_to_string(&real).unwrap();
+    assert!(
+        text.contains("# mine") && text.contains("main = \"~/projectash\""),
+        "{text}"
+    );
+    assert!(env.home.join("dotfiles/config.lock").is_file());
+}
+
+#[test]
+fn git_config_from_the_environment_is_ignored() {
+    let env = Env::new();
+    env.cmd()
+        .env(
+            "GIT_CONFIG_PARAMETERS",
+            "'user.email'='injected@example.com'",
+        )
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "user.name")
+        .env("GIT_CONFIG_VALUE_0", "Injected")
+        .arg("init")
+        .assert()
+        .success();
+    let b = env.home.join("projectash");
+    assert_eq!(
+        env.git(&b, &["log", "-1", "--format=%an <%ae>"]),
+        "Test <test@example.com>"
+    );
+}
+
+#[test]
+fn relative_xdg_dirs_are_ignored() {
+    let env = Env::new();
+    env.cmd()
+        .env_remove("PROJECTASH_CONFIG")
+        .env("XDG_CONFIG_HOME", "rel")
+        .arg("init")
+        .assert()
+        .success();
+    assert!(config(&env).contains("main = \"~/projectash\""));
+    assert!(!env.home.join("rel").exists());
+}

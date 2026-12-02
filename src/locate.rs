@@ -23,7 +23,8 @@ pub struct App {
 
 impl App {
     pub fn new(g: Globals) -> Result<App> {
-        let user_path = paths::config_file()?;
+        // Resolved once: the config lock and every edit use this same path.
+        let user_path = paths::resolve_file(&paths::config_file()?);
         let user = if user_path.exists() {
             config::read(&user_path)?
         } else {
@@ -236,7 +237,7 @@ fn load_named(user: &UserConfig, name: &Name) -> Result<Instance> {
     Instance::load(name.clone(), paths::expand(path)?)
 }
 
-/// Resolve (instance, space, project) per SPEC §5. Explicit -i/-s are resolved first and win; with -i, a
+/// Resolve (instance, space, project) per SPEC §5. Explicit -i/-s are loaded first and win; with either, a
 /// broken inferred context (say, a stale workspace.toml) is ignored instead of failing the command.
 pub fn resolve(
     g: &Globals,
@@ -249,33 +250,58 @@ pub fn resolve(
         Some(i) => Some(load_named(user, i)?),
         None => None,
     };
+    let explicit_space = match (&explicit, &g.space) {
+        (Some(inst), Some(s)) => Some(inst.space(s)?),
+        _ => None,
+    };
+    let detected = match detect(&cwd, user) {
+        Ok(l) => l,
+        Err(_) if g.instance.is_some() || g.space.is_some() => Located::default(),
+        Err(e) => return Err(e),
+    };
     let mut loc = match explicit {
-        None => detect(&cwd, user, env_instance)?,
-        Some(inst) => {
-            let detected = detect(&cwd, user, env_instance).unwrap_or_default();
-            // A different -i drops the detected space and project.
+        // A different -i drops the detected space and project.
+        Some(inst)
             if detected
                 .instance
                 .as_ref()
-                .is_some_and(|d| d.name == inst.name)
-            {
-                detected
-            } else {
-                Located {
-                    instance: Some(inst),
-                    ..Located::default()
-                }
+                .is_none_or(|d| d.name != inst.name) =>
+        {
+            Located {
+                instance: Some(inst),
+                ..Located::default()
             }
         }
+        _ => detected,
     };
+    // (d) PROJECTASH_INSTANCE, else the default
+    if loc.instance.is_none() {
+        let name = match env_instance.filter(|s| !s.is_empty()) {
+            Some(s) => Some(
+                s.parse::<Name>()
+                    .map_err(|e| anyhow!("PROJECTASH_INSTANCE: {e}"))?,
+            ),
+            None => user.default.clone(),
+        };
+        if let Some(n) = name {
+            loc.instance = Some(load_named(user, &n)?);
+        }
+    }
     // A different -s drops the detected project.
     if let Some(s) = &g.space
         && loc.space.as_ref().is_none_or(|sp| &sp.name != s)
     {
-        let inst = loc.instance.as_ref().ok_or_else(|| {
-            anyhow!("no projectash brain yet → projectash setup (or projectash init)")
-        })?;
-        loc.space = Some(inst.space(s)?);
+        let space = match explicit_space {
+            Some(sp) => sp,
+            None => loc
+                .instance
+                .as_ref()
+                .ok_or_else(|| {
+                    anyhow!("no projectash brain yet → projectash setup (or projectash init)")
+                })?
+                .space(s)?,
+        };
+        loc.space = Some(space);
         loc.project = None;
         loc.workspace = None;
     }
@@ -288,8 +314,8 @@ pub fn resolve(
     Ok(loc)
 }
 
-/// Detection steps (a)-(d) of SPEC §5. Registered roots that don't exist (an offline volume) are skipped.
-fn detect(cwd: &Path, user: &UserConfig, env_instance: Option<&str>) -> Result<Located> {
+/// Detection steps (a)-(c) of SPEC §5. Registered roots that don't exist (an offline volume) are skipped.
+fn detect(cwd: &Path, user: &UserConfig) -> Result<Located> {
     let mut loc = Located::default();
     if let Some(ws) = find_workspace(cwd) {
         // (a) inside a workspace
@@ -308,70 +334,69 @@ fn detect(cwd: &Path, user: &UserConfig, env_instance: Option<&str>) -> Result<L
         loc.instance = Some(inst);
         loc.project = Some(wt.project);
         loc.workspace = Some(ws);
-    } else {
-        // (b) inside an instance root
-        for (name, path) in &user.instances {
-            let Ok(root) = paths::expand(path) else {
-                continue;
-            };
-            let root = canon(&root);
-            let Some(parts) = below(cwd, &root) else {
-                continue;
-            };
-            let inst = Instance::load(name.clone(), root)?;
-            if let [spaces, s, rest @ ..] = parts.as_slice()
-                && spaces == "spaces"
-                && let Some(space) = s.parse().ok().and_then(|s| inst.space(&s).ok())
+        return Ok(loc);
+    }
+    // (b) inside an instance root: that instance must load.
+    for (name, path) in &user.instances {
+        let Ok(root) = paths::expand(path) else {
+            continue;
+        };
+        let root = canon(&root);
+        let Some(parts) = below(cwd, &root) else {
+            continue;
+        };
+        let inst = Instance::load(name.clone(), root)?;
+        if let [spaces, s, rest @ ..] = parts.as_slice()
+            && spaces == "spaces"
+            && let Some(space) = s.parse().ok().and_then(|s| inst.space(&s).ok())
+        {
+            if let [projects, p, ..] = rest
+                && projects == "projects"
             {
-                if let [projects, p, ..] = rest
-                    && projects == "projects"
-                {
-                    loc.project = p.parse().ok();
-                }
-                loc.space = Some(space);
+                loc.project = p.parse().ok();
             }
-            loc.instance = Some(inst);
-            break;
+            loc.space = Some(space);
         }
-        // (c) inside a space root of any instance
-        if loc.instance.is_none() {
-            'outer: for (name, path) in &user.instances {
-                let root = paths::expand(path)?;
-                if !root.exists() {
-                    continue;
-                }
-                let inst = Instance::load(name.clone(), root)?;
-                for s in inst.space_names().unwrap_or_default() {
-                    let Ok(space) = inst.space(&s) else { continue };
-                    let Some(parts) = below(cwd, &space.root) else {
-                        continue;
-                    };
-                    if let [work, p, ..] = parts.as_slice()
-                        && work == "work"
-                    {
-                        loc.project = p.parse().ok();
-                    }
-                    loc.space = Some(space);
-                    loc.instance = Some(inst);
-                    break 'outer;
-                }
+        loc.instance = Some(inst);
+        return Ok(loc);
+    }
+    // (c) inside a space root of any instance: the innermost root wins. An instance that fails to load
+    // is skipped with a warning, so one broken brain doesn't break every command.
+    let mut best: Option<(usize, Instance, Space, Vec<String>)> = None;
+    for (name, path) in &user.instances {
+        let Ok(root) = paths::expand(path) else {
+            continue;
+        };
+        if !root.exists() {
+            continue;
+        }
+        let inst = match Instance::load(name.clone(), root) {
+            Ok(i) => i,
+            Err(e) => {
+                eprintln!("warning: skipping instance '{name}': {e:#}");
+                continue;
             }
-        }
-        // (d) PROJECTASH_INSTANCE, else the default
-        if loc.instance.is_none() {
-            let name = match env_instance.filter(|s| !s.is_empty()) {
-                Some(s) => Some(
-                    s.parse::<Name>()
-                        .map_err(|e| anyhow!("PROJECTASH_INSTANCE: {e}"))?,
-                ),
-                None => user.default.clone(),
+        };
+        for s in inst.space_names().unwrap_or_default() {
+            let Ok(space) = inst.space(&s) else { continue };
+            let Some(parts) = below(cwd, &space.root) else {
+                continue;
             };
-            if let Some(n) = name {
-                loc.instance = Some(load_named(user, &n)?);
+            let depth = space.root.components().count();
+            if best.as_ref().is_none_or(|b| depth > b.0) {
+                best = Some((depth, inst.clone(), space, parts));
             }
         }
     }
-
+    if let Some((_, inst, space, parts)) = best {
+        if let [work, p, ..] = parts.as_slice()
+            && work == "work"
+        {
+            loc.project = p.parse().ok();
+        }
+        loc.space = Some(space);
+        loc.instance = Some(inst);
+    }
     Ok(loc)
 }
 
@@ -565,6 +590,60 @@ mod tests {
             e.contains("known: art, web") && e.contains("projectash space ls"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn c_the_innermost_space_root_wins() {
+        let f = fx();
+        write(
+            &f.root.join("team/spaces/inner/space.toml"),
+            &format!("root = \"{}\"\n", f.root.join("code/art/inner").display()),
+        );
+        let cwd = f.root.join("code/art/inner/work/x");
+        fs::create_dir_all(&cwd).unwrap();
+        let l = resolve(&g(None, None), &cwd, &f.user, None).unwrap();
+        assert_eq!(names(&l), t("team", "inner", "x"));
+        let l = resolve(
+            &g(None, None),
+            &f.root.join("code/art/work/blur"),
+            &f.user,
+            None,
+        )
+        .unwrap();
+        assert_eq!(names(&l), t("main", "art", "blur"));
+    }
+
+    #[test]
+    fn c_skips_an_instance_that_fails_to_load_unless_selected() {
+        let mut f = fx();
+        let bad = f.root.join("bad");
+        write(&bad.join("projectash.toml"), "not toml [");
+        f.user
+            .instances
+            .insert("bad".parse().unwrap(), bad.display().to_string());
+        let l = resolve(
+            &g(None, None),
+            &f.root.join("code/ops/work/deploy"),
+            &f.user,
+            None,
+        )
+        .unwrap();
+        assert_eq!(names(&l), t("team", "ops", "deploy"));
+        // Directly matched or explicitly selected: the error stands.
+        assert!(resolve(&g(None, None), &bad, &f.user, None).is_err());
+        assert!(resolve(&g(Some("bad"), None), &f.root, &f.user, None).is_err());
+        assert!(resolve(&g(None, None), &f.root, &f.user, Some("bad")).is_err());
+    }
+
+    #[test]
+    fn explicit_space_ignores_a_broken_inferred_context() {
+        let f = fx();
+        let ws = f.root.join("code/web/work/blur");
+        write(&ws.join(".projectash/workspace.toml"), "not toml [");
+        let l = resolve(&g(None, Some("web")), &ws, &f.user, None).unwrap();
+        assert_eq!(names(&l), t("main", "web", ""));
+        let l = resolve(&g(Some("team"), Some("ops")), &ws, &f.user, None).unwrap();
+        assert_eq!(names(&l), t("team", "ops", ""));
     }
 
     #[test]

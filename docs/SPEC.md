@@ -76,7 +76,7 @@ notes.md (project only): status, decisions, open questions, next steps, project 
 4. On-disk layout
 4.1 User config: ~/.config/projectash/config.toml
 
-Use $XDG_CONFIG_HOME/projectash if set, else ~/.config/projectash, on both macOS and Linux. PROJECTASH_CONFIG overrides the path (tests use this). State (logs, caches) goes in $XDG_STATE_HOME/projectash, else ~/.local/state/projectash.
+Use $XDG_CONFIG_HOME/projectash if set, else ~/.config/projectash, on both macOS and Linux. PROJECTASH_CONFIG overrides the path (tests use this). State (logs, caches) goes in $XDG_STATE_HOME/projectash, else ~/.local/state/projectash. A relative XDG_* value is ignored (XDG spec). A symlinked config file is resolved once and edited in place, with config.lock beside the real file.
 
 toml
 default = "main"
@@ -221,8 +221,10 @@ Every command resolves (instance, space, project) in this order; the first hit w
 Explicit flags: -i, -s, positional names.
 Walk up from cwd looking for .projectash/workspace.toml.
 cwd is inside an instance root (space taken from the path if under spaces/<s>, project if under spaces/<s>/projects/<p>).
-cwd is inside a space root (across all registered instances; project taken from the path if under work/<p>).
+cwd is inside a space root (across all registered instances; project taken from the path if under work/<p>). When several space roots contain cwd, the innermost wins. An instance whose config fails to load is skipped here with a warning.
 PROJECTASH_INSTANCE / config default, plus that instance's default_space.
+
+Explicit flags are loaded first; with -i or -s, a broken inferred context (a stale workspace.toml, a broken brain under cwd) is ignored instead of failing the command.
 
 A command that needs a project and can't find one prints the ls output and says how to pick one.
 
@@ -636,7 +638,7 @@ Destructive commands (done, drop, gc --apply) check for unmerged/dirty work firs
 Publishing commands (push, pr, repo create) are explicit and never run implicitly by another command.
 Hook trust: a hook runs only if its absolute path and the sha256 of its content are in the user config's [trust]. The first time (or after any change), interactive runs show the script and ask; non-interactive runs skip it with a warning naming projectash doctor --fix / the trust prompt. This matters because brains can be cloned from teammates.
 Secret guard in learn, note and the triage prompt (§10.4).
-Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes, mirror membership changes and worktree creation; on $XDG_STATE_HOME/projectash/locks/<space>-<project>.lock for workspace operations; and on <config dir>/config.lock for user-config writes. Lock order is always brain → workspace. Read commands never lock.
+Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes, mirror membership changes and worktree creation; on $XDG_STATE_HOME/projectash/locks/<space>/<project>.lock for workspace operations; and on <config dir>/config.lock for user-config writes. Lock order is always brain → workspace. Read commands never lock.
 Reflog: mirrors keep core.logAllRefUpdates, so git reflog can recover anything projectash rewrote.
 15. Maintenance
 15.1 doctor [--fix]
@@ -843,3 +845,4 @@ Should the pa shortcut be configurable per shell or global only? (Current answer
 Is a 300-char limit on learn right? Revisit after a month of dogfooding.
 TUI actions: should the TUI call core functions directly? (Answer: no. It reads via the shared gather functions and runs its own binary with the CLI argv it displays; §11.6.)
 Who may hold locks together? (Answer: brain → workspace, never the reverse; mirror membership and worktree creation take the brain lock and re-read space.toml.)
+What makes a folder a brain? (Answer: it is the top of its own git repo (git rev-parse --show-toplevel is the folder), its projectash.toml parses, and it has a commit. init and instance add refuse a folder inside another repo. init finishes any partial state (empty folder, a fresh .git, projectash.toml without a repo) and always makes the first commit, whatever git.autocommit says, before registering.)
