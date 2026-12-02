@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 
 use crate::cli::{RepoAddArgs, RepoLsArgs, RepoRmArgs, SpaceNewArgs};
-use crate::config::{self, Name, ProjectConfig, RepoConfig};
+use crate::config::{self, Name, ProjectConfig, RepoConfig, UserConfig};
 use crate::locate::{App, Instance, Space};
 use crate::lock::{self, BrainLock};
 use crate::out::{self, Out};
@@ -188,10 +188,10 @@ fn names(v: &[Name]) -> String {
 
 // ---- Library API (setup in M4 calls these) ----
 
-/// The brain roots of every registered instance plus `inst`, and the code root of each of their spaces.
-fn taken_roots(app: &App, inst: &Instance) -> Result<Vec<(String, PathBuf)>> {
+/// The brain roots of every instance in `user` plus `inst`, and the code root of each of their spaces.
+fn taken_roots(user: &UserConfig, inst: &Instance) -> Result<Vec<(String, PathBuf)>> {
     let mut insts = vec![inst.clone()];
-    for (n, p) in &app.user.instances {
+    for (n, p) in &user.instances {
         if n == &inst.name {
             continue;
         }
@@ -247,19 +247,25 @@ pub fn create(
             bp.kind
         )));
     }
+    let shown = paths::contract(root);
+    // The config lock serializes root claims across instances; re-read the registry under it.
+    let _cfg = lock::config(&app.user_path)?;
+    let user: UserConfig = if app.user_path.exists() {
+        config::read(&app.user_path)?
+    } else {
+        UserConfig::default()
+    };
     let canon = canon_lenient(root);
-    for (what, other) in taken_roots(app, inst)? {
+    for (what, other) in taken_roots(&user, inst)? {
         if overlaps(&canon, &other) {
             bail!(
-                "{} overlaps {what} ({}); pick a --root outside it",
-                paths::contract(root),
+                "{shown} overlaps {what} ({}); pick a --root outside it",
                 paths::contract(&other)
             );
         }
     }
     let l = lock::brain(&inst.root)?;
     exists()?;
-    let shown = paths::contract(root);
     blueprint::apply_space(
         &l,
         &bp,

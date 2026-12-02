@@ -97,6 +97,68 @@ fn space_new_rejects_overlapping_root() {
 }
 
 #[test]
+fn space_new_checks_overlap_against_the_registry_under_the_config_lock() {
+    let env = Env::new();
+    env.run(&["init"]);
+    env.run(&["init", "~/team", "--name", "team"]);
+    env.run(&["-i", "team", "space", "new", "t", "--root", "~/code/x"]);
+    let cfg = env.home.join(".config/projectash/config.toml");
+    let full = fs::read_to_string(&cfg).unwrap();
+    let without = full.replace("team = \"~/team\"\n", "");
+    assert_ne!(without, full, "{full}");
+    fs::write(&cfg, &without).unwrap();
+
+    // Hold the config lock while `space new` starts with a registry that lacks team, then register team.
+    let held = fs::File::create(cfg.with_file_name("config.lock")).unwrap();
+    held.lock().unwrap();
+    let c = env.cmd();
+    let mut std_cmd = std::process::Command::new(c.get_program());
+    std_cmd.env_clear().args(c.get_args());
+    for (k, v) in c.get_envs() {
+        if let Some(v) = v {
+            std_cmd.env(k, v);
+        }
+    }
+    let mut child = std_cmd
+        .current_dir(c.get_current_dir().unwrap())
+        .args(["space", "new", "m", "--root", "~/code/x"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = std::io::BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut stderr, &mut line).unwrap();
+    assert!(line.contains("waiting for another projectash"), "{line}");
+    fs::write(&cfg, &full).unwrap();
+    drop(held);
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut stderr, &mut rest).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1), "{rest}");
+    assert!(
+        rest.contains("overlaps the root of space 't' (instance 'team')"),
+        "{rest}"
+    );
+    assert!(!brain(&env).join("spaces/m").exists());
+}
+
+#[test]
+fn space_new_root_with_a_quote() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let root = env.home.join("co\"de");
+    env.run(&["space", "new", "demo", "--root", &root_str(&root)]);
+    assert!(root.join("repos").is_dir());
+    let toml = space_toml(&env, "demo");
+    assert!(toml.contains(r#"root = '~/co"de'"#), "{toml}");
+    assert!(
+        toml.contains("owner = \"\"            # default GitHub owner"),
+        "{toml}"
+    );
+    assert!(env.run(&["space", "ls"]).contains("demo"));
+}
+
+#[test]
 fn space_new_unknown_blueprint() {
     let env = Env::new();
     env.run(&["init"]);
@@ -459,6 +521,31 @@ fn sync_prunes_deleted_remote_branch() {
 }
 
 #[test]
+fn sync_keeps_local_branches_whatever_the_mirror_refspec() {
+    let env = Env::new();
+    let code = env.space("demo", &[("libs", &[])]);
+    let mirror = code.join("repos/libs.git");
+    env.git(
+        &mirror,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/heads/*",
+        ],
+    );
+    env.git(
+        &mirror,
+        &["branch", "local-only", "refs/remotes/origin/main"],
+    );
+    env.commit_to("libs", "main", "a.txt", "a");
+    let o = env.run(&["sync"]);
+    assert!(o.contains("  libs  +1 on main"), "{o}");
+    let r = refs(&env, &mirror);
+    assert!(r.contains("refs/heads/local-only"), "{r}");
+    assert!(!r.contains("refs/heads/main"), "{r}");
+}
+
+#[test]
 fn sync_warns_when_default_branch_changes() {
     let env = Env::new();
     env.space("demo", &[("libs", &[])]);
@@ -549,6 +636,61 @@ fn save_first_publish_rebases_onto_existing() {
         "save: projectash save\ninit(main): create brain\nupdate README.md"
     );
     assert!(brain(&env).join("README.md").is_file());
+}
+
+#[test]
+fn save_pushes_to_origin_whatever_push_default_says() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let url = env.bare("brain");
+    let other = env.bare("other");
+    publishable(&env, &url);
+    let b = brain(&env);
+    env.git(&b, &["remote", "add", "other", &other]);
+    env.git(&b, &["config", "remote.pushDefault", "other"]);
+    env.run(&["save"]);
+    assert_eq!(env.git(&b, &["config", "branch.main.remote"]), "origin");
+    fs::write(b.join("global/rules.md"), "# Rules\n- x\n").unwrap();
+    assert_eq!(
+        env.run(&["save", "-m", "rules"]),
+        "saved brain (committed)\npushed to origin\n"
+    );
+    let remote = env.root.join("remotes/brain.git");
+    assert_eq!(
+        env.git(&remote, &["log", "-1", "--format=%s", "main"]),
+        "save: rules"
+    );
+    let other = env.root.join("remotes/other.git");
+    assert_eq!(env.git(&other, &["for-each-ref"]), "");
+}
+
+#[test]
+fn save_ignores_a_tag_named_like_the_remote_branch() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let url = env.remote("brain");
+    publishable(&env, &url);
+    env.git(&brain(&env), &["tag", "origin/main"]);
+    assert_eq!(
+        env.run(&["save"]),
+        "saved brain (committed)\npushed to origin\n"
+    );
+    assert!(brain(&env).join("README.md").is_file());
+}
+
+#[test]
+fn save_refuses_a_detached_head_before_staging() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let b = brain(&env);
+    env.git(&b, &["checkout", "-q", "--detach"]);
+    fs::write(b.join("inbox.md"), "# Inbox\n- x\n").unwrap();
+    let e = env.fail(&["save"], 1);
+    assert!(
+        e.contains("the brain is on a detached HEAD; check out its branch in ~/projectash"),
+        "{e}"
+    );
+    assert_eq!(env.git(&b, &["diff", "--cached", "--name-only"]), "");
 }
 
 #[test]

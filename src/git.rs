@@ -293,9 +293,23 @@ fn parse_symref(out: &str) -> Option<String> {
     })
 }
 
-/// `git fetch origin --prune` in a mirror.
-pub fn fetch(mirror: &Path) -> Result<()> {
-    run(mirror, ["fetch", "-q", "origin", "--prune"]).map(|_| ())
+/// Fetch origin's branches into `refs/remotes/origin/*`, pruning there only. The refspec is on the command
+/// line and `--refmap=` drops the configured one, so a mirror whose `remote.origin.fetch` was changed can
+/// never prune or overwrite its local branches.
+pub fn fetch(repo: &Path) -> Result<()> {
+    run(
+        repo,
+        [
+            "fetch",
+            "-q",
+            "--prune",
+            "--no-tags",
+            "--refmap=",
+            "origin",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ],
+    )
+    .map(|_| ())
 }
 
 /// The commit `rev` names, or `None` when it doesn't exist.

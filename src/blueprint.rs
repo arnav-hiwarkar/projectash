@@ -8,9 +8,10 @@ use std::str::FromStr;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 use toml_edit::DocumentMut;
+use toml_edit::visit_mut::VisitMut;
 
 use crate::cli::BlueprintSaveArgs;
-use crate::config::Name;
+use crate::config::{Name, SpaceConfig};
 use crate::locate::{App, Instance, Space};
 use crate::lock::{self, BrainLock};
 use crate::workspace::Project;
@@ -253,6 +254,27 @@ pub fn substitute(text: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
+/// Parse a TOML template and substitute `vars` inside its string values, so a value (a `--root` with a
+/// quote, say) stays one TOML string. `name` is a slug, safe anywhere, so it is substituted in the text
+/// first (comments included).
+fn substitute_toml(text: &str, vars: &[(&str, &str)]) -> Result<DocumentMut, toml_edit::TomlError> {
+    struct Values<'a>(&'a [(&'a str, &'a str)]);
+    impl VisitMut for Values<'_> {
+        fn visit_string_mut(&mut self, s: &mut toml_edit::Formatted<String>) {
+            let new = substitute(s.value(), self.0);
+            if new != *s.value() {
+                let decor = s.decor().clone();
+                *s = toml_edit::Formatted::new(new);
+                *s.decor_mut() = decor;
+            }
+        }
+    }
+    let names: Vec<(&str, &str)> = vars.iter().copied().filter(|(k, _)| *k == "name").collect();
+    let mut doc: DocumentMut = substitute(text, &names).parse()?;
+    Values(vars).visit_document_mut(&mut doc);
+    Ok(doc)
+}
+
 /// Write every file of `bp` except blueprint.toml under `dest`, substituted with `vars`.
 pub fn apply(l: &BrainLock, bp: &Blueprint, dest: &Path, vars: &[(&str, &str)]) -> Result<()> {
     for (rel, text) in &bp.files {
@@ -281,33 +303,45 @@ pub fn apply_space(
     dest: &Path,
     vars: &[(&str, &str)],
 ) -> Result<()> {
-    let base = builtin_bp("default").ok_or_else(|| {
+    let mut base = builtin_bp("default").ok_or_else(|| {
         anyhow!("built-in blueprint 'default' is missing; reinstall projectash")
     })??;
+    let custom = bp.files != base.files;
+    let space_toml = |b: &Blueprint| {
+        b.files
+            .iter()
+            .find(|(p, _)| p == Path::new("space.toml"))
+            .map(|(_, t)| substitute_toml(t, vars))
+    };
+    let mut doc = space_toml(&base)
+        .unwrap_or_else(|| Ok(DocumentMut::new()))
+        .context("invalid built-in space.toml; reinstall projectash")?;
+    if custom && let Some(overlay) = space_toml(bp) {
+        let overlay = overlay.with_context(|| {
+            format!(
+                "invalid space.toml in blueprint '{}'; fix its TOML",
+                bp.name
+            )
+        })?;
+        merge_toml(&mut doc, &overlay);
+    }
+    let text = doc.to_string();
+    toml::from_str::<SpaceConfig>(&text).with_context(|| {
+        format!(
+            "blueprint '{}' makes an invalid space.toml; fix its TOML",
+            bp.name
+        )
+    })?;
+    base.files.retain(|(p, _)| p != Path::new("space.toml"));
     apply(l, &base, dest, vars)?;
-    if bp.files == base.files {
+    brain::write(l, &dest.join("space.toml"), &text)?;
+    if !custom {
         return Ok(());
     }
     for (rel, text) in &bp.files {
         let top = rel.components().next().and_then(|c| c.as_os_str().to_str());
         let nested = rel.components().count() > 1;
         let body = match top {
-            Some("space.toml") => {
-                let file = dest.join("space.toml");
-                let current = std::fs::read_to_string(&file)
-                    .with_context(|| format!("cannot read {}", file.display()))?;
-                let mut doc: DocumentMut = current
-                    .parse()
-                    .with_context(|| format!("invalid TOML in {}", file.display()))?;
-                let overlay: DocumentMut = substitute(text, vars).parse().with_context(|| {
-                    format!(
-                        "invalid space.toml in blueprint '{}'; fix its TOML",
-                        bp.name
-                    )
-                })?;
-                merge_toml(&mut doc, &overlay);
-                doc.to_string()
-            }
             Some("rules.md" | "learnings.md") => substitute(text, vars),
             Some("workflows" | "hooks" | "blueprints") if nested => text.clone(),
             _ => continue,
