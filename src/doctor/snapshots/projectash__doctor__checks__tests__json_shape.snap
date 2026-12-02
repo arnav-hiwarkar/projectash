@@ -1,0 +1,24 @@
+---
+source: src/doctor/checks.rs
+expression: "serde_json::to_string_pretty(&sample()).unwrap()"
+---
+[
+  {
+    "status": "ok",
+    "name": "git",
+    "detail": "2.43.0",
+    "fix": null
+  },
+  {
+    "status": "warn",
+    "name": "mirror config",
+    "detail": "libs: fetch refspec missing",
+    "fix": null
+  },
+  {
+    "status": "fail",
+    "name": "mirrors",
+    "detail": "app: missing",
+    "fix": "projectash sync"
+  }
+]
