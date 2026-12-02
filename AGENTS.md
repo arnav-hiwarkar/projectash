@@ -75,5 +75,6 @@ what it depends on, and its done predicate. Rules that keep packets independent:
 - After opening a PR, enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`. GitHub merges it
   once lint, test and build-minimal pass (required checks on main).
 - The merge captain agent owns main: it rebases open PRs, resolves mechanical conflicts (Cargo.lock: take main's and
-  re-run `cargo check`; builtin.rs/dispatch: keep both sides), merges green PRs in dependency order (squash), and
+  re-run `cargo check`; builtin.rs/dispatch: keep both sides; `scripts/resolve_mod_conflicts.py` auto-resolves
+  hunks where both sides only add `mod`/`use`/`#[allow]` lines), merges green PRs in dependency order (squash), and
   if main goes red it fixes or reverts first, before anything else merges.
