@@ -1,0 +1,339 @@
+//! The brain: init, instances, and the locked write/commit primitives every brain change goes through.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Serialize;
+
+use crate::cli::{InitArgs, InstanceAddArgs, InstanceUseArgs, SaveArgs};
+use crate::config::{self, InstanceConfig, Name, UserConfig};
+use crate::error;
+use crate::locate::{App, Instance};
+use crate::lock::{self, BrainLock};
+use crate::{builtin, git, paths};
+
+/// Create the parent dirs, then write atomically. Holding the lock is the caller's proof.
+pub fn write(_lock: &BrainLock, path: &Path, text: &str) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    craft_atomic::atomic_write(path, text.as_bytes())
+        .with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// `git add -A`, then commit if anything is staged. No-op when git.autocommit = false.
+/// Refuses while the brain has a rebase or merge in progress.
+pub fn commit(_lock: &BrainLock, inst: &Instance, msg: &str) -> Result<bool> {
+    if !inst.cfg.git.autocommit {
+        return Ok(false);
+    }
+    let git_dir = inst.root.join(".git");
+    for (marker, op) in [
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("MERGE_HEAD", "merge"),
+    ] {
+        if git_dir.join(marker).exists() {
+            bail!(
+                "the brain {} has a {op} in progress; finish it (git -C {} {op} --continue) or abort it, then retry",
+                paths::contract(&inst.root),
+                inst.root.display()
+            );
+        }
+    }
+    git::run(&inst.root, ["add", "-A"])?;
+    if git::ok(&inst.root, ["diff", "--cached", "--quiet"])? {
+        return Ok(false);
+    }
+    git::run(&inst.root, ["commit", "-q", "-m", msg])?;
+    Ok(true)
+}
+
+/// Read-modify-write of the user config under its lock, against a fresh read.
+fn edit_user<R>(
+    app: &App,
+    f: impl FnOnce(&UserConfig, &mut toml_edit::DocumentMut) -> Result<R>,
+) -> Result<R> {
+    let _lock = lock::config()?;
+    let user: UserConfig = if app.user_path.exists() {
+        config::read(&app.user_path)?
+    } else {
+        UserConfig::default()
+    };
+    let mut out = None;
+    config::edit(&app.user_path, |doc| {
+        out = Some(f(&user, doc)?);
+        Ok(())
+    })?;
+    out.ok_or_else(|| anyhow!("config edit of {} did not run", app.user_path.display()))
+}
+
+fn register(
+    user: &UserConfig,
+    doc: &mut toml_edit::DocumentMut,
+    name: &Name,
+    root: &Path,
+) -> Result<()> {
+    if let Some(p) = user.instances.get(name) {
+        return Err(error::usage(format!(
+            "instance name '{name}' is already used by {p}; pass --name"
+        )));
+    }
+    let table = doc
+        .entry("instances")
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .ok_or_else(|| {
+            anyhow!("instances in the user config is not a table; fix the file by hand")
+        })?;
+    table.insert(name, toml_edit::value(paths::contract(root)));
+    if user.default.is_none() {
+        doc["default"] = toml_edit::value(name.to_string());
+    }
+    Ok(())
+}
+
+/// The registered instance whose path is `root`, if any.
+fn registered_at(user: &UserConfig, root: &Path) -> Option<Name> {
+    user.instances.iter().find_map(|(n, p)| {
+        let p = paths::expand(p).ok()?.canonicalize().ok()?;
+        (p == root).then(|| n.clone())
+    })
+}
+
+fn absolute(app: &App, raw: &str) -> Result<PathBuf> {
+    let p = paths::expand(raw)?;
+    Ok(if p.is_relative() { app.cwd.join(p) } else { p })
+}
+
+/// A brain is a git repo (its own `.git`) with projectash.toml and at least one commit.
+fn is_complete_brain(root: &Path) -> Result<bool> {
+    Ok(root.join("projectash.toml").is_file()
+        && root.join(".git").exists()
+        && git::ok(root, ["rev-parse", "--verify", "-q", "HEAD"])?)
+}
+
+pub fn init(app: &App, a: &InitArgs) -> Result<()> {
+    let path = absolute(app, a.path.as_deref().unwrap_or("~/projectash"))?;
+    let shown = paths::contract(&path);
+    let toml = path.join("projectash.toml");
+    let has_toml = toml.is_file();
+    if !has_toml && path.exists() {
+        let empty = path.is_dir()
+            && std::fs::read_dir(&path)
+                .with_context(|| format!("cannot list {shown}"))?
+                .next()
+                .is_none();
+        if !empty {
+            bail!("{shown} exists and is not a projectash brain; pick an empty folder");
+        }
+    }
+    let name: Name = match (&a.name, has_toml) {
+        (Some(n), _) => n.clone(),
+        (None, true) => config::read::<InstanceConfig>(&toml)?.name,
+        (None, false) => "main".parse().map_err(|e: String| anyhow!(e))?,
+    };
+    let complete = has_toml && is_complete_brain(&path)?;
+    if complete && let Some(n) = registered_at(&app.user, &path.canonicalize()?) {
+        app.out
+            .say(&format!("brain {shown} already registered as {n}"));
+        return Ok(());
+    }
+    if let Some(p) = app.user.instances.get(&name) {
+        return Err(error::usage(format!(
+            "instance name '{name}' is already used by {p}; pass --name"
+        )));
+    }
+
+    if !complete {
+        // Fresh, or an earlier init stopped part-way: finish the missing steps, keeping existing files.
+        std::fs::create_dir_all(&path).with_context(|| format!("cannot create {shown}"))?;
+        if !path.join(".git").exists() {
+            git::run(&path, ["init", "-q", "-b", "main"])?;
+        }
+        let root = path
+            .canonicalize()
+            .with_context(|| format!("cannot resolve {shown}"))?;
+        let lock = lock::brain(&root)?;
+        for (rel, text) in builtin::dir("brain") {
+            let dest = root.join(if rel == "gitattributes" {
+                ".gitattributes"
+            } else {
+                rel
+            });
+            if !dest.exists() {
+                write(&lock, &dest, &text.replace("{{name}}", &name))?;
+            }
+        }
+        let claude = root.join("CLAUDE.md");
+        if claude.symlink_metadata().is_err() {
+            // Relative, so the brain works on any machine (SPEC §16.3).
+            std::os::unix::fs::symlink("AGENTS.md", &claude)
+                .with_context(|| format!("cannot create {}", claude.display()))?;
+        }
+        let inst = Instance::load(name.clone(), root)?;
+        commit(&lock, &inst, &format!("init({name}): create brain"))?;
+    }
+
+    let root = path
+        .canonicalize()
+        .with_context(|| format!("cannot resolve {shown}"))?;
+    let shown = paths::contract(&root);
+    let already = edit_user(app, |user, doc| match registered_at(user, &root) {
+        Some(n) => Ok(Some(n)),
+        None => register(user, doc, &name, &root).map(|()| None),
+    })?;
+    match (complete, already) {
+        (true, Some(n)) => app
+            .out
+            .say(&format!("brain {shown} already registered as {n}")),
+        (true, None) => app
+            .out
+            .say(&format!("registered brain {shown} (instance {name})")),
+        (false, _) => app
+            .out
+            .say(&format!("created brain {shown} (instance {name})")),
+    }
+    app.out.next("projectash space new NAME --root DIR");
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct InstanceRow {
+    name: Name,
+    path: String,
+    default: bool,
+    exists: bool,
+}
+
+#[derive(Serialize)]
+struct InstanceList {
+    instances: Vec<InstanceRow>,
+    next: String,
+}
+
+pub fn instance_ls(app: &App) -> Result<()> {
+    let instances: Vec<InstanceRow> = app
+        .user
+        .instances
+        .iter()
+        .map(|(n, p)| InstanceRow {
+            name: n.clone(),
+            path: p.clone(),
+            default: app.user.default.as_ref() == Some(n),
+            exists: paths::expand(p).is_ok_and(|p| p.exists()),
+        })
+        .collect();
+    let next = if instances.is_empty() {
+        "projectash setup"
+    } else {
+        "projectash instance use NAME"
+    };
+    if app.out.json {
+        return app.out.json(&InstanceList {
+            instances,
+            next: next.into(),
+        });
+    }
+    if instances.is_empty() {
+        app.out.say("no instances yet");
+    }
+    let rows: Vec<Vec<String>> = instances
+        .iter()
+        .map(|r| {
+            vec![
+                format!("{} {}", if r.default { "*" } else { " " }, r.name),
+                r.path.clone(),
+                if r.exists {
+                    String::new()
+                } else {
+                    "missing".into()
+                },
+            ]
+        })
+        .collect();
+    for line in crate::out::table(&rows) {
+        app.out.say(&line);
+    }
+    app.out.next(next);
+    Ok(())
+}
+
+pub fn instance_use(app: &App, a: &InstanceUseArgs) -> Result<()> {
+    edit_user(app, |user, doc| {
+        if !user.instances.contains_key(&a.name) {
+            let known: Vec<&str> = user.instances.keys().map(|n| &**n).collect();
+            bail!(
+                "unknown instance '{}' (known: {}) → projectash instance ls",
+                a.name,
+                if known.is_empty() {
+                    "none".into()
+                } else {
+                    known.join(", ")
+                }
+            );
+        }
+        doc["default"] = toml_edit::value(a.name.to_string());
+        Ok(())
+    })?;
+    app.out.say(&format!("default instance: {}", a.name));
+    Ok(())
+}
+
+pub fn instance_add(app: &App, a: &InstanceAddArgs) -> Result<()> {
+    let path = absolute(app, &a.path)?;
+    if !is_complete_brain(&path)? {
+        bail!(
+            "{} is not a brain → projectash init {}",
+            paths::contract(&path),
+            a.path
+        );
+    }
+    let root = path
+        .canonicalize()
+        .with_context(|| format!("cannot resolve {}", path.display()))?;
+    edit_user(app, |user, doc| {
+        if user.instances.contains_key(&a.name) {
+            return Err(error::usage(format!(
+                "instance '{}' already exists → projectash instance ls",
+                a.name
+            )));
+        }
+        register(user, doc, &a.name, &root)
+    })?;
+    app.out.say(&format!(
+        "added instance {}  {}",
+        a.name,
+        paths::contract(&root)
+    ));
+    Ok(())
+}
+
+pub fn save(_app: &App, _a: &SaveArgs) -> Result<()> {
+    error::todo("save")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commit_stages_everything_and_refuses_mid_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git::run(&root, ["init", "-q", "-b", "main"]).unwrap();
+        git::run(&root, ["config", "user.name", "t"]).unwrap();
+        git::run(&root, ["config", "user.email", "t@t"]).unwrap();
+        std::fs::write(root.join("projectash.toml"), "name = \"main\"\n").unwrap();
+        let inst = Instance::load("main".parse().unwrap(), root.clone()).unwrap();
+        let lock = lock::brain(&root).unwrap();
+        write(&lock, &root.join("global/rules.md"), "# Rules\n").unwrap();
+        assert!(commit(&lock, &inst, "init(main): create brain").unwrap());
+        assert!(!commit(&lock, &inst, "nothing").unwrap());
+
+        std::fs::write(root.join(".git/MERGE_HEAD"), "x\n").unwrap();
+        std::fs::write(root.join("inbox.md"), "# Inbox\n").unwrap();
+        let e = commit(&lock, &inst, "note").unwrap_err().to_string();
+        assert!(e.contains("has a merge in progress"), "{e}");
+    }
+}

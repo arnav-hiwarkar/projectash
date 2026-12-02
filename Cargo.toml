@@ -16,8 +16,18 @@ tui = []
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "58cc5b81edbfaaea017e72936f219cb3be603657" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+toml_edit = "0.23"
+chrono = { version = "0.4", features = ["serde"] }
+anstyle = "1"
 
 [dev-dependencies]
+tempfile = "3"
+assert_cmd = "2"
+predicates = "3"
+insta = "1"
 
 [profile.release]
 lto = "thin"

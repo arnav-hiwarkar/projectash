@@ -207,7 +207,6 @@ work/hardware-encoding/
 │   ├── notes.md -> <brain>/…/projects/hardware-encoding/notes.md
 │   ├── brain -> <brain root>
 │   ├── update.toml            # only while an update is paused on a conflict
-│   └── lock                   # workspace lock file
 ├── .claude/skills/<wf> -> <brain>/…/workflows/<wf>
 ├── .cargo/config.toml         # only if a hook wrote it
 ├── craft-libs/                # worktree
