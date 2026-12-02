@@ -473,6 +473,7 @@ pub mod tests {
             dirty,
             blockers: Vec::new(),
             diverged: false,
+            rewritten: false,
             merged: false,
             op: None,
             pr,

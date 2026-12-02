@@ -40,8 +40,8 @@ branch back with plain git: `cd app && git merge fix-x-2`.
   project branch: update refuses to continue or abort a rebase/merge it didn't start. `--merge` merges
   instead of rebasing; `--autostash` stashes dirty changes around it.
 - A branch that `update` rebased after it was pushed shows `⇅`; the next `push` uses `--force-with-lease`
-  with the lease `update` recorded. Any other divergence from `origin/<branch>`: `push` refuses it;
-  reconcile by hand.
+  with the lease `update` recorded, and `status`/`resume` say "rewritten by update → projectash push".
+  Any other divergence from `origin/<branch>`: `push` refuses it; reconcile by hand.
 
 ## Safety
 - `done` and `drop` refuse with exit 3 unless the worktree is clean and every

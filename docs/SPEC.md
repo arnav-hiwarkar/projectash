@@ -233,6 +233,7 @@ A command that needs a project and can't find one prints the ls output and says 
 6. Command reference
 
 Global flags: -i/--instance, -s/--space, -q/--quiet, -y/--yes, --json (every read command), --no-fetch (skip auto-fetch), -C DIR (run as if started in DIR).
+-q prints less: it drops progress lines, confirmations and → hints, never a read command's results (status, ls, board, resume and the other views still print their rows; --json is unchanged).
 
 projectash with no arguments shows a context-aware summary: inside a workspace it's status; inside a space root it's board for that space; anywhere else it's board for all spaces. If nothing is set up yet, it suggests projectash setup.
 
@@ -285,7 +286,7 @@ shell-init zsh|bash|fish	Print the pa function, pa cd, completions	12
 completions SHELL	Static completion script	12
 prompt	Fast prompt segment space/project	12
 guide [TOPIC]	Built-in docs: concepts, worktrees, memory, blueprints, agents, views	12
-doctor [--fix]	Health checks; --fix applies safe repairs	15.1
+doctor [--fix [--trust-hooks]]	Health checks; --fix applies safe repairs; --trust-hooks also trusts new or changed hooks	15.1
 gc [--apply]	Find stale/merged projects, prune, report disk use	15.2
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 safety refusal, 4 paused (e.g. update conflict waiting for --continue).
@@ -319,6 +320,7 @@ Drop (drop REPO): refuse if that worktree is unsafe to remove (§7.6, without th
 Every repo in the space, checked out detached at origin/<default>.
 main and sync move each one to the new origin/<default> only if clean; if dirty or holding commits not on origin/<default>, they warn and leave it alone. Repos added to the space later are added to work/main by both.
 Meant for reading, searching across the suite (pa run -- rg foo) and quick questions. Real changes belong in a project; main's generated AGENTS.md says so.
+status and resume inside work/main fetch stale mirrors and show the overview instead of a project: each repo, the origin/<default> it sits at, how far it is behind and whether it is dirty; → pa main when one is behind or missing, else → pa board.
 7.4 sync
 sync covers the current space; --all covers every space of every registered instance.
 In parallel (std threads, max 8): clone missing mirrors; fetch each mirror with the refspec on the command line (git fetch --prune --no-tags --refmap= origin +refs/heads/*:refs/remotes/origin/*), so a changed remote.origin.fetch can never prune or move local branches. Each fetch prints one line, and failures are collected rather than aborting.
@@ -345,7 +347,7 @@ effectcraft: conflict in src/render/blur.rs
 --continue, --skip and --abort first check the paused repo against [step]: it must be on that branch, and any rebase/merge in progress must be that operation (same branch, same onto). Otherwise they refuse with exit 3 and change nothing.
 --continue then, in the paused repo: pauses again while files are unmerged; runs git rebase --continue (or commits the merge) when the operation is in progress; runs the operation again when the branch is still at start; counts it as updated when it already finished (say, before a crash); refuses when the branch moved anywhere else. Then it continues with the rest (after the preflight above for them).
 --skip aborts that repo's operation and moves on. --abort aborts the current repo without checking the repos not reached yet; repos already done stay updated, and it says so. Either keeps an operation that had already finished (it counts as updated).
-Leases: before a rebase that drops commits that were pushed, read origin/<branch> once; if it is in the start tip (or an earlier rewrite's lease still covers it and the start builds on that rewrite), record it as pending in $XDG_STATE_HOME/projectash/leases.toml. When the rebase finishes, the lease is promoted with the rewritten tip; --skip and --abort discard the pending lease. The next push uses --force-with-lease=refs/heads/<b>:<that commit>, only while the local tip is the rewritten tip or builds on it, and clears the lease on success; status shows ⇅ needs push. A diverged branch with no usable lease was rewritten remotely or by hand, so push refuses it (§7.8). Every read-modify-write of leases.toml holds leases.lock next to it.
+Leases: before a rebase that drops commits that were pushed, read origin/<branch> once; if it is in the start tip (or an earlier rewrite's lease still covers it and the start builds on that rewrite), record it as pending in $XDG_STATE_HOME/projectash/leases.toml. When the rebase finishes, the lease is promoted with the rewritten tip; --skip and --abort discard the pending lease. The next push uses --force-with-lease=refs/heads/<b>:<that commit>, only while the local tip is the rewritten tip or builds on it, and clears the lease on success; status shows ⇅ and its next line (and resume's warning) says the repo was rewritten by update → pa push. Only a diverged branch without a usable lease says to reconcile it first. A diverged branch with no usable lease was rewritten remotely or by hand, so push refuses it (§7.8). Every read-modify-write of leases.toml holds leases.lock next to it.
 Summary per repo: updated / already current / skipped / conflict.
 7.6 Finishing: done
 
@@ -432,7 +434,7 @@ Shell integration: print the shell-init line for the detected shell. setup never
 Background sync: print the crontab line from §15.3.
 Summary: what was created, then three commands to try.
 
-Re-running setup skips finished steps and offers to add another space.
+Re-running setup skips finished steps and offers to add another space. A non-interactive run needs -s, except a re-run on a brain that has a default_space, which it uses.
 
 9.2 repo import DIR
 Each direct subdirectory that is a git repo with an origin: register it (name = folder) and create the mirror with git clone --bare --reference-if-able <subdir> --dissociate <url>, which is fast and keeps no link to the old clone. The old folder is never modified or moved.
@@ -504,7 +506,7 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 - Code belongs in another repo? `projectash add <repo>`, then put it there.
   Repos in this space: craft-libs, effectcraft, filmcraft, vectorcraft.
 - Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.
-- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`.
+- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`, `doctor --fix --trust-hooks`.
 
 ## Rules
 ### Global …   ### Space: artcraft …   ### Repo: effectcraft …   ### Project …
@@ -540,12 +542,13 @@ A case-insensitive search over rules, learnings, notes and workflow descriptions
 
 resume prints a markdown brief, meant to be the first thing an agent (or you) reads:
 
-project, blueprint, age; notes' Status and Next steps;
+project, blueprint, age in whole days (created today, created 3d ago: created is a date); notes' Status and Next steps;
 per repo: branch, ahead of base, behind base, dirty files, diverged, merged;
 commits on each branch since its base (subject lines, max 10 per repo);
 PRs and check state (via gh), and linked issues;
-inbox entries from this project; warnings (behind base, update paused, notes not touched in N days);
-the single suggested next command.
+inbox entries from this project; warnings (behind base, update paused, diverged or rewritten by update, notes not touched in N days);
+the single suggested next command: status's, but never resume itself (with nothing pending, → pa status).
+Like status, it fetches stale mirrors first (--no-fetch skips).
 
 note [--section Status|Decisions|Open questions|Next steps|Learnings] TEXT appends a dated bullet to that section of notes.md. Agents and humans use it to keep notes current without opening the file.
 
@@ -573,7 +576,7 @@ Every view ends with a → line giving one next command.
 Results (views, path, --json) go to stdout. Progress lines, warnings and errors go to stderr.
 --json gives the same data, machine-readable, with a stable schema documented in docs/json.md.
 11.2 status
-hardware-encoding · artcraft · feature · 6d · notes updated 1d ago
+hardware-encoding · artcraft · feature · created 6d ago · notes updated 1d ago
 
  repo         branch              ↑   ↓main  local   PR
  craft-libs   hardware-encoding   3   0      clean   #88  open   ✓ checks
@@ -582,13 +585,14 @@ hardware-encoding · artcraft · feature · 6d · notes updated 1d ago
 
  inbox: 2 from this project · issues: storytold/effectcraft#301 open
 → effectcraft is 12 behind main: pa update
+status fetches mirrors older than fetch_ttl_minutes first (--no-fetch skips) and asks gh for PR state. Inside work/main it shows the overview (§7.3).
 11.3 ls
  project                  blueprint  repos  ↑   local  PRs          touched
  hardware-encoding        feature    3      8   ● 1    1 open 1 dr  1d
  blur-edge                fix        1      1   clean  ✓ merged     2d   → done
  review-effectcraft-412   review     1      0   clean  no changes   21d  stale
 
---names prints names only (used by shell completion). --stale shows only stale or merged projects. ls and board never touch the network: PR state comes from a cache in $XDG_STATE_HOME/projectash/prs.json that status, sync and done refresh.
+--names prints names only (used by shell completion). --stale shows only stale or merged projects. ls never touches the network. ls and board read PR state from a cache in $XDG_STATE_HOME/projectash/prs.json that status, sync and done refresh; board does fetch stale mirrors first, like status (--no-fetch skips).
 
 11.4 board
 artcraft   ~/Projects/artCraft   synced 12m ago   8 repos
@@ -647,16 +651,16 @@ Parallel agents: one worktree per agent. Use fork for sibling attempts; locks pr
 Never modified: existing repos' tracked files, the user's existing global agent files, imported folders, and default/base branches (never pushed to, never reset).
 Destructive commands (done, drop, gc --apply) check for unmerged/dirty work first, list exactly what will happen, and need --force or confirmation to override.
 Publishing commands (push, pr, repo create) are explicit and never run implicitly by another command.
-Hook trust: a hook runs only if its absolute path and the sha256 of its content are in the user config's [trust]. The first time (or after any change), interactive runs show the script and ask; non-interactive runs skip it with a warning naming projectash doctor --fix / the trust prompt. This matters because brains can be cloned from teammates.
+Hook trust: a hook runs only if its absolute path and the sha256 of its content are in the user config's [trust]. The first time (or after any change), interactive runs show the script and ask; non-interactive runs skip it with a warning naming projectash doctor --fix --trust-hooks, which prints each untrusted or changed hook's path, sha256 and first lines and then trusts it. Nothing is trusted without that flag or a yes at the prompt; agents ask the user before passing it. This matters because brains can be cloned from teammates.
 Secret guard in learn, note and the triage prompt (§10.4).
 Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes, mirror membership changes and worktree creation; on $XDG_STATE_HOME/projectash/locks/<space>/<project>.lock for workspace operations; and on <config dir>/config.lock for user-config writes. Lock order is always brain → workspace. Read commands never lock.
 Reflog: mirrors keep core.logAllRefUpdates, so git reflog can recover anything projectash rewrote. Before a worktree is removed, its HEAD and any commits only its reflog reaches are kept under refs/projectash/archive/ (§7.6).
 15. Maintenance
-15.1 doctor [--fix]
+15.1 doctor [--fix [--trust-hooks]]
 
 Checks: git ≥ 2.38; gh present and logged in (optional features listed if not); config validity; missing mirrors; mirror fetch refspec set; stale worktrees (git worktree prune --dry-run); dangling symlinks; untrusted or changed hooks; files over budget; inbox age; untriaged imports; unpushed brain commits; no fetch in 24 h (prints the crontab line from §15.3). Moved-path repair, LFS and shell-integration checks are in §20.
 
---fix applies only safe repairs: prune, git worktree repair, recreate symlinks and contexts, fix refspecs, re-detect default branches. It prints everything else as instructions.
+--fix applies only safe repairs: prune, git worktree repair, recreate symlinks and contexts, fix refspecs, re-detect default branches. It prints everything else as instructions. Untrusted or changed hooks are asked about one by one on a TTY; with --trust-hooks (TTY or not) each is printed (path, sha256, first lines) and trusted. The hooks row's → line is projectash doctor --fix --trust-hooks.
 
 15.2 gc [--apply]
 
@@ -859,3 +863,6 @@ Who may hold locks together? (Answer: brain → workspace, never the reverse; mi
 What makes a folder a brain? (Answer: it is the top of its own git repo (git rev-parse --show-toplevel is the folder), its projectash.toml parses, and it has a commit. init and instance add refuse a folder inside another repo. init finishes any partial state (empty folder, a fresh .git, projectash.toml without a repo) and always makes the first commit, whatever git.autocommit says, before registering.)
 Does every view end with a → next line, even when it has nothing urgent to suggest (recall with hits)? (Answer: yes, the AGENTS.md rule wins over M3 §3. --json next carries the same command, null only where the text view prints none. learn and note stay terse confirmations, not views.)
 What may authorize deleting a branch or removing a worktree? (Answer: only facts that cannot be wrong about unpublished work. A review of the first state packet found ten ways the old evidence passed while work existed nowhere else: git cherry matches patches whitespace-blind; a reflog longer than one entry is not work that landed; gh can report a PR for the same branch name into another base or from a fork, and a cache keyed by branch alone replays it; any refs/projectash/pr/* (another project's, or stale) counted as published; git status obeys config that hides files (status.showUntrackedFiles, submodule ignore, assume-unchanged, skip-worktree) and never looks inside submodules; commits reachable only from a detached HEAD or the HEAD reflog die with the worktree; a commit made between the check and the removal was never seen; and concurrent cache writes dropped entries. So heuristics no longer authorize anything: merged is display only; a branch is deleted only when its tip is an ancestor of freshly fetched origin/<base>; the dirty check uses explicit flags and recurses into submodules; the check runs on one snapshot and is re-read right before removal; and preserve archives every commit the worktree alone reaches under refs/projectash/archive/, so even --force loses no commit. §7.6–7.7.)
+What does -q silence? (Answer: progress lines, confirmations and → hints. Never a read command's results: -q status, ls, board and the other views still print their rows, and --json is unchanged. sync --all --quiet in cron stays quiet because sync's report is a confirmation. §6.)
+How can a hook be trusted without a TTY? (Answer: projectash doctor --fix --trust-hooks, which prints each untrusted or changed hook's path, sha256 and first lines and then trusts that exact content. Nothing else trusts a hook non-interactively; the generated AGENTS.md lists it under ask the user first. §14, §15.1.)
+How old is a project? (Answer: created is a date, so its age is in whole local days: created today, created 1d ago. Counting from midnight showed a new project as 13h. §10.6, §11.2.)

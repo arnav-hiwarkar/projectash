@@ -4,7 +4,7 @@ expression: redact_ages(&env.redact(&out))
 ---
 # fix-x · demo
 
-fix · <AGE> old · notes updated <AGE> ago
+fix · created today · notes updated <AGE> ago
 
 ## Status
 

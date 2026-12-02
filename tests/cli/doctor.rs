@@ -209,10 +209,46 @@ fn doctor_warns_untrusted_hook() {
         row(&out, "hooks"),
         "warn  hooks          demo after_workspace (untrusted)"
     );
-    // --fix without a terminal never trusts anything.
+    assert!(
+        out.ends_with("→ projectash doctor --fix --trust-hooks\n"),
+        "{out}"
+    );
+    // --fix without a terminal never trusts anything, and points at the flag instead of at itself.
     let (exit, out, _) = doctor(&env, &["--fix"]);
     assert_eq!(exit, 0, "{out}");
     assert!(row(&out, "hooks").starts_with("warn "), "{out}");
+    assert!(
+        out.ends_with("→ projectash doctor --fix --trust-hooks\n"),
+        "{out}"
+    );
+    env.fail(&["doctor", "--trust-hooks"], 2);
+
+    // The flag shows what it trusts (path, sha256, first lines), then the hook is trusted.
+    let (exit, out, _) = doctor(&env, &["--fix", "--trust-hooks"]);
+    assert_eq!(exit, 0, "{out}");
+    let sha = "sha256 ".to_string() + &sha256_hex(&fs::read(&hook).unwrap());
+    assert!(
+        out.contains(&format!(
+            "trusted hook {} (after_workspace in demo)\n  {sha}\n  | #!/bin/sh\n  | echo hi\n",
+            hook.display()
+        )),
+        "{out}"
+    );
+    assert!(row(&out, "hooks").starts_with("ok "), "{out}");
+    assert!(row(&out, "hooks").contains("1 trusted"), "{out}");
+
+    // A changed hook is untrusted again until the flag is passed again.
+    fs::write(&hook, "#!/bin/sh\necho changed\n").unwrap();
+    let (_, out, _) = doctor(&env, &[]);
+    assert!(row(&out, "hooks").contains("(changed)"), "{out}");
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 #[test]

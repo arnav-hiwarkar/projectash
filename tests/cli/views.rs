@@ -407,3 +407,51 @@ fn perf_status_ls() {
     let ls = median_ms(&env, &env.home, &["-s", "demo", "ls"]);
     eprintln!("status (5 repos, --no-fetch): {status} ms; ls (50 projects): {ls} ms");
 }
+
+/// Where the mirror of `repo` has `origin/main`.
+fn mirror_main(env: &Env, code: &Path, repo: &str) -> String {
+    env.git(
+        &code.join(format!("repos/{repo}.git")),
+        &["rev-parse", "refs/remotes/origin/main"],
+    )
+}
+
+#[test]
+fn status_and_board_fetch_stale_mirrors_ls_does_not() {
+    let (env, code, ws) = setup(&["app"]);
+    let before = mirror_main(&env, &code, "app");
+    let upstream = env.commit_to("app", "main", "other.txt", "x");
+    let stale = || fs::remove_file(env.home.join(".local/state/projectash/fetch.toml")).ok();
+
+    stale();
+    env.run(&["-s", "demo", "ls"]);
+    status(&env, &ws, &["--no-fetch"]);
+    env.run(&["--no-fetch", "board"]);
+    assert_eq!(mirror_main(&env, &code, "app"), before, "fetched anyway");
+
+    let out = status(&env, &ws, &[]);
+    assert_eq!(mirror_main(&env, &code, "app"), upstream);
+    assert_eq!(row(&out, "app")[3], "1", "{out}");
+
+    let next = env.commit_to("app", "main", "more.txt", "y");
+    stale();
+    env.run(&["board"]);
+    assert_eq!(mirror_main(&env, &code, "app"), next);
+}
+
+#[test]
+fn quiet_keeps_view_rows() {
+    let (env, _code, ws) = setup(&["app"]);
+    let out = status(&env, &ws, &["-q", "--no-fetch"]);
+    assert_eq!(row(&out, "app")[..2], ["app", "fix-x"], "{out}");
+    assert!(!out.contains('→'), "{out}");
+    let out = env.run(&["-q", "-s", "demo", "ls"]);
+    assert_eq!(row(&out, "fix-x")[0], "fix-x", "{out}");
+    assert!(!out.contains('→'), "{out}");
+    let out = env.run(&["-q", "--no-fetch", "board"]);
+    assert!(out.contains("fix-x"), "{out}");
+    assert!(!out.contains('→'), "{out}");
+    let v = json_of(&env, &ws, &["-q", "--no-fetch"]);
+    assert_eq!(v["project"]["name"], "fix-x");
+    assert!(v["next"].is_string());
+}

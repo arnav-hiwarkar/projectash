@@ -196,6 +196,24 @@ fn instance_add_rejects_non_brain() {
 }
 
 #[test]
+fn rename_is_not_a_command() {
+    // Deferred past v1 (SPEC §20): not in --help, not in completions, a usage error.
+    let env = Env::new();
+    env.fail(&["rename", "x"], 2);
+    let help = env.run(&["--help"]);
+    assert!(!help.contains("rename"), "{help}");
+    for shell in ["bash", "zsh", "fish"] {
+        let out = env.run(&["completions", shell]);
+        assert!(!out.contains("rename"), "{shell}: {out}");
+    }
+    let rules = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/builtin/brain/global/rules.md"),
+    )
+    .unwrap();
+    assert!(!rules.contains("rename"), "{rules}");
+}
+
+#[test]
 fn ui_without_a_terminal_exits_1() {
     let env = Env::new();
     let err = env.fail(&["ui"], 1);

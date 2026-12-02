@@ -15,7 +15,7 @@ questions in SPEC §22. The current milestone plan lives in `docs/plan/`.
 - Mirrors are bare (`repos/<name>.git`) with fetch refspec `+refs/heads/*:refs/remotes/origin/*`. All worktrees come from them.
 - Never write inside an existing repo's tracked files (except `repo create`'s initial commit). Never modify the
   user's existing files outside projectash's folders; print the exact line instead.
-- Safety: done/drop/gc --apply/rename --remote refuse dirty/unmerged work with exit 3 unless forced. push/pr/repo
+- Safety: done/drop/gc --apply refuse dirty/unmerged work with exit 3 unless forced. push/pr/repo
   create never run implicitly. Never push or reset a base/default branch. sync never changes project branches.
 - Hooks run only when trusted (path + sha256 in user config).
 - Every prompt has a flag. With `--yes` or non-TTY stdin, never prompt.

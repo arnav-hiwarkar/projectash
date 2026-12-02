@@ -31,10 +31,10 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
         return app.out.json(&Hits { hits, next });
     }
     for line in render_hits(&hits) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     if hits.is_empty() {
-        app.out.say("no hits");
+        app.out.row("no hits");
     }
     if let Some(n) = &next {
         app.out.next(n);

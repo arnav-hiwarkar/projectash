@@ -385,7 +385,7 @@ pub fn ensure_mirrors(
 pub fn space_new(app: &App, a: &SpaceNewArgs) -> Result<()> {
     let inst = app.instance()?;
     let root = abs_path(&app.cwd, &a.root)?;
-    create(
+    let space = create(
         app,
         inst,
         &a.name,
@@ -398,7 +398,15 @@ pub fn space_new(app: &App, a: &SpaceNewArgs) -> Result<()> {
         a.name,
         paths::contract(&root)
     ));
-    app.out.next("projectash repo add URL|NAME");
+    // A blueprint's repos are registered without mirrors: sync clones them. `-s` unless the new space
+    // became the default (create sets it when none was set).
+    let is_default = inst.cfg.default_space.as_ref().is_none_or(|d| *d == a.name);
+    app.out
+        .next(&match (space.cfg.repos.is_empty(), is_default) {
+            (true, _) => "projectash repo add URL|NAME".to_string(),
+            (false, true) => "projectash sync".to_string(),
+            (false, false) => format!("projectash -s {} sync", a.name),
+        });
     Ok(())
 }
 
@@ -442,7 +450,7 @@ pub fn space_ls(app: &App) -> Result<()> {
         });
     }
     if spaces.is_empty() {
-        app.out.say("no spaces yet");
+        app.out.row("no spaces yet");
     }
     let rows: Vec<Vec<String>> = spaces
         .iter()
@@ -456,7 +464,7 @@ pub fn space_ls(app: &App) -> Result<()> {
         })
         .collect();
     for line in out::table(&rows) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     app.out.next(next);
     Ok(())
@@ -674,7 +682,7 @@ pub fn repo_ls(app: &App, a: &RepoLsArgs) -> Result<()> {
                 .json(&serde_json::json!({ "repos": names, "next": null }));
         }
         for r in &repos {
-            app.out.say(&r.name);
+            app.out.row(&r.name);
         }
         return Ok(());
     }
@@ -682,7 +690,7 @@ pub fn repo_ls(app: &App, a: &RepoLsArgs) -> Result<()> {
         return app.out.json(&RepoList { repos, next });
     }
     if repos.is_empty() {
-        app.out.say(&format!("no repos in {} yet", space.name));
+        app.out.row(&format!("no repos in {} yet", space.name));
     }
     let rows: Vec<Vec<String>> = repos
         .iter()
@@ -708,7 +716,7 @@ pub fn repo_ls(app: &App, a: &RepoLsArgs) -> Result<()> {
         })
         .collect();
     for line in out::table(&rows) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     app.out.next(&next);
     Ok(())

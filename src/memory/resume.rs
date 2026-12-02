@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::model::{Checks, GitOp, PrState, ProjectSummary, RepoState};
 use crate::out::{Out, Sym};
-use crate::views::fmt::age;
+use crate::views::fmt::{age, created_age, local_date};
 
 /// Notes older than this raise a warning.
 const NOTES_STALE_DAYS: i64 = 7;
@@ -43,10 +43,16 @@ pub fn warnings(s: &ProjectSummary, now: DateTime<Utc>) -> Vec<String> {
                 r.repo, r.behind, r.base
             ));
         }
-        if r.diverged {
+        if r.rewritten {
             w.push(format!(
-                "{} has diverged from its remote branch → projectash update",
+                "{} was rewritten by update → projectash push",
                 r.repo
+            ));
+        } else if r.diverged {
+            w.push(format!(
+                "{} has diverged from origin/{} → reconcile it, then projectash push",
+                r.repo,
+                r.branch.as_deref().unwrap_or_default()
             ));
         }
     }
@@ -86,7 +92,9 @@ pub fn repo_bullet(r: &RepoState, o: &Out) -> String {
     if let Some(op) = r.op {
         parts.push(format!("{} in progress", op_name(op)));
     }
-    if r.diverged {
+    if r.rewritten {
+        parts.push("rewritten by update".into());
+    } else if r.diverged {
         parts.push("diverged".into());
     }
     if r.merged {
@@ -107,17 +115,16 @@ pub fn repo_bullet(r: &RepoState, o: &Out) -> String {
 pub fn render_resume(r: &Resume, now: DateTime<Utc>, next: &str, o: &Out) -> String {
     let p = &r.project;
     let dot = o.sym(Sym::Dot);
-    let created = p.created.and_hms_opt(0, 0, 0).map_or(now, |d| d.and_utc());
     let notes = match p.notes_updated {
         Some(t) => format!("notes updated {} ago", age(t, now)),
         None => "no notes yet".into(),
     };
     let mut out = format!(
-        "# {} {dot} {}\n\n{} {dot} {} old {dot} {notes}\n",
+        "# {} {dot} {}\n\n{} {dot} {} {dot} {notes}\n",
         p.name,
         p.space,
         p.blueprint,
-        age(created, now)
+        created_age(p.created, local_date(now))
     );
 
     let mut section = |title: &str, body: Vec<String>| {
@@ -248,6 +255,7 @@ mod tests {
             dirty: 0,
             blockers: Vec::new(),
             diverged: false,
+            rewritten: false,
             merged: false,
             op: None,
             pr: None,
@@ -352,7 +360,7 @@ mod tests {
         let s = render_resume(&r, now(), "projectash add web", &Out::default());
         assert_eq!(
             s,
-            "# fix-login · artcraft\n\nfix · 3d old · notes updated 3h ago\n\n→ projectash add web\n"
+            "# fix-login · artcraft\n\nfix · created 3d ago · notes updated 3h ago\n\n→ projectash add web\n"
         );
         let mut p = summary(vec![]);
         p.notes_updated = None;
@@ -368,13 +376,16 @@ mod tests {
         behind.behind = 3;
         let mut diverged = repo("api");
         diverged.diverged = true;
+        let mut rewritten = repo("lib");
+        rewritten.diverged = true;
+        rewritten.rewritten = true;
         let mut merged_behind = repo("old");
         merged_behind.behind = 5;
         merged_behind.merged = true;
         let mut missing = repo("gone");
         missing.present = false;
         missing.behind = 9;
-        let mut s = summary(vec![behind, diverged, merged_behind, missing]);
+        let mut s = summary(vec![behind, diverged, rewritten, merged_behind, missing]);
         s.update_paused = Some(n("app"));
         s.notes_updated = Some(now() - Duration::days(9));
         assert_eq!(
@@ -382,7 +393,8 @@ mod tests {
             vec![
                 "update paused in app → projectash update --continue",
                 "app is 3 behind main → projectash update",
-                "api has diverged from its remote branch → projectash update",
+                "api has diverged from origin/ash/fix-login → reconcile it, then projectash push",
+                "lib was rewritten by update → projectash push",
                 "notes not updated in 9d → projectash note \"…\"",
             ]
         );

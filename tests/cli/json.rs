@@ -184,6 +184,7 @@ fn json_documented_project_keys() {
         "pr",
         "present",
         "repo",
+        "rewritten",
         "tip",
         "unpushed",
     ];

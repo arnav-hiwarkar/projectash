@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{lock, paths};
+use crate::{git, lock, paths};
 
 /// One branch's lease.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +120,23 @@ pub fn lease_take(mirror: &Path, branch: &str) -> Result<Option<Lease>> {
 /// Forget the lease after a successful push.
 pub fn lease_clear(mirror: &Path, branch: &str) -> Result<()> {
     lease_clear_in(&file()?, mirror, branch)
+}
+
+/// The lease's expected remote commit, when `update` finished the rewrite it records and `tip` (HEAD of
+/// the worktree at `dir`) is that rewrite or builds on it. A pending lease, or one from a branch rewritten
+/// since, is no lease. push uses it; status and resume use it to say "rewritten by update".
+pub fn usable_lease(dir: &Path, mirror: &Path, branch: &str, tip: &str) -> Result<Option<String>> {
+    let Some(l) = lease_take(mirror, branch)? else {
+        return Ok(None);
+    };
+    let Some((expect, leased_tip)) = l.promoted() else {
+        return Ok(None);
+    };
+    if tip.is_empty() {
+        return Ok(None);
+    }
+    let descends = git::ok(dir, ["merge-base", "--is-ancestor", leased_tip, tip])?;
+    Ok(descends.then(|| expect.to_string()))
 }
 
 pub fn lease_begin_in(file: &Path, mirror: &Path, branch: &str, expect: &str) -> Result<()> {

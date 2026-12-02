@@ -4,7 +4,7 @@ expression: "render_resume(&r, now(), \"projectash update --continue\", &Out::de
 ---
 # fix-login · artcraft
 
-fix · 3d old · notes updated 3h ago
+fix · created 3d ago · notes updated 3h ago
 
 ## Status
 
@@ -46,6 +46,6 @@ fix · 3d old · notes updated 3h ago
 
 - update paused in api → projectash update --continue
 - api is 3 behind main → projectash update
-- api has diverged from its remote branch → projectash update
+- api has diverged from origin/ash/fix-login → reconcile it, then projectash push
 
 → projectash update --continue

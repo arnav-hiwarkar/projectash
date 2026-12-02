@@ -36,6 +36,8 @@ fn artcraft_space_blueprint() {
         &example.display().to_string(),
     ]);
     assert!(out.contains("created space artcraft"), "{out}");
+    // The blueprint registered repos without mirrors: sync clones them, not repo add.
+    assert!(out.ends_with("→ projectash sync\n"), "{out}");
 
     let dir = env.home.join("projectash/spaces/artcraft");
     let toml_path = dir.join("space.toml");

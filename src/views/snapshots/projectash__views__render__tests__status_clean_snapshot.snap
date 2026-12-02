@@ -2,7 +2,7 @@
 source: src/views/render.rs
 expression: "text(render_status(&s, now(), &Out::default()))"
 ---
-fix-x · demo · fix · 6d · notes updated 1d ago
+fix-x · demo · fix · created 6d ago · notes updated 1d ago
 
  repo  branch     ↑  ↓main  local  PR
  web   ash/fix-x  0  0      clean  —

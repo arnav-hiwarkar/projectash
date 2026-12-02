@@ -26,6 +26,7 @@ expression: "serde_json::to_string_pretty(&full()).unwrap()"
         "dirty": 1,
         "blockers": [],
         "diverged": false,
+        "rewritten": false,
         "merged": false,
         "op": null,
         "pr": {
@@ -51,6 +52,7 @@ expression: "serde_json::to_string_pretty(&full()).unwrap()"
         "dirty": 0,
         "blockers": [],
         "diverged": true,
+        "rewritten": false,
         "merged": false,
         "op": "rebase",
         "pr": {
@@ -76,6 +78,7 @@ expression: "serde_json::to_string_pretty(&full()).unwrap()"
         "dirty": 0,
         "blockers": [],
         "diverged": false,
+        "rewritten": false,
         "merged": false,
         "op": null,
         "pr": null
@@ -112,6 +115,6 @@ expression: "serde_json::to_string_pretty(&full()).unwrap()"
   "warnings": [
     "update paused in api → projectash update --continue",
     "api is 3 behind main → projectash update",
-    "api has diverged from its remote branch → projectash update"
+    "api has diverged from origin/ash/fix-login → reconcile it, then projectash push"
   ]
 }

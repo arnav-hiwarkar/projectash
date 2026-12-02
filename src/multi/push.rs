@@ -8,7 +8,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-use super::lease::{lease_clear, lease_take};
+use super::lease::lease_clear;
 use super::topo;
 use crate::cli::PushArgs;
 use crate::config::Name;
@@ -191,20 +191,10 @@ fn push_one(app: &App, space: &Space, p: &Project, r: &Name) -> Result<PushResul
 /// The lease's expected remote commit, when `update` finished the rewrite it records and the local tip
 /// is that rewrite or builds on it. A pending lease, or one from a branch rewritten since, is no lease.
 fn usable_lease(s: &RepoState, mirror: &Path, b: &str) -> Result<Option<String>> {
-    let Some(l) = lease_take(mirror, b)? else {
-        return Ok(None);
-    };
-    let Some((expect, tip)) = l.promoted() else {
-        return Ok(None);
-    };
-    if !s.present || s.tip.is_empty() {
+    if !s.present {
         return Ok(None);
     }
-    let descends = git::ok(
-        &s.path,
-        ["merge-base", "--is-ancestor", tip, s.tip.as_str()],
-    )?;
-    Ok(descends.then(|| expect.to_string()))
+    super::lease::usable_lease(&s.path, mirror, b, &s.tip)
 }
 
 /// Why the worktree at `dir` isn't one of `mirror` (its git common dir is elsewhere), if it isn't.
@@ -292,6 +282,7 @@ mod tests {
             dirty: 0,
             blockers: Vec::new(),
             diverged: false,
+            rewritten: false,
             merged: false,
             op: None,
             pr: None,

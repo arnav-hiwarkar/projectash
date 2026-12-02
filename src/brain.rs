@@ -440,7 +440,7 @@ pub fn instance_ls(app: &App) -> Result<()> {
         });
     }
     if instances.is_empty() {
-        app.out.say("no instances yet");
+        app.out.row("no instances yet");
     }
     let rows: Vec<Vec<String>> = instances
         .iter()
@@ -457,7 +457,7 @@ pub fn instance_ls(app: &App) -> Result<()> {
         })
         .collect();
     for line in crate::out::table(&rows) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     app.out.next(next);
     Ok(())

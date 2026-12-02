@@ -380,10 +380,10 @@ fn explain(app: &App, inst: &Instance, r: &Rendered) -> Result<()> {
         })
         .collect();
     if rows.is_empty() {
-        app.out.say("no rules or learnings files yet");
+        app.out.row("no rules or learnings files yet");
     }
     for line in out::table(&rows) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     rows = r
         .workflows
@@ -398,9 +398,9 @@ fn explain(app: &App, inst: &Instance, r: &Rendered) -> Result<()> {
         })
         .collect();
     for line in out::table(&rows) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
-    app.out.say(&format!(
+    app.out.row(&format!(
         "total {} of {} KB",
         kb(r.text.len() as u64),
         inst.cfg.budget.context_kb

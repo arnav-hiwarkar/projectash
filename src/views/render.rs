@@ -3,9 +3,9 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::model::{Checks, GitOp, PrState, ProjectSummary, RepoState};
+use crate::model::{Checks, GitOp, Overview, PrState, ProjectSummary, RepoState};
 use crate::out::{Out, Sym, Tone, table};
-use crate::views::fmt::age;
+use crate::views::fmt::{age, created_age, local_date};
 
 fn op_name(op: GitOp) -> &'static str {
     match op {
@@ -18,11 +18,12 @@ fn op_name(op: GitOp) -> &'static str {
 /// Lines for `status`: header, blank, repo table, then the inbox/issues footer when there is one.
 pub fn render_status(s: &ProjectSummary, now: DateTime<Utc>, o: &Out) -> Vec<String> {
     let dot = format!(" {} ", o.sym(Sym::Dot));
-    let created = s.created.and_hms_opt(0, 0, 0).map(|d| d.and_utc());
-    let mut head = vec![s.name.to_string(), s.space.to_string(), s.blueprint.clone()];
-    if let Some(c) = created {
-        head.push(age(c, now));
-    }
+    let mut head = vec![
+        s.name.to_string(),
+        s.space.to_string(),
+        s.blueprint.clone(),
+        created_age(s.created, local_date(now)),
+    ];
     if let Some(n) = s.notes_updated {
         head.push(o.paint(Tone::Dim, &format!("notes updated {} ago", age(n, now))));
     }
@@ -152,6 +153,10 @@ pub fn next_for(s: &ProjectSummary) -> String {
             r.repo, r.behind, r.base
         );
     }
+    // update rewrote it and recorded the lease: push force-pushes it with that lease.
+    if let Some(r) = s.repos.iter().find(|r| r.rewritten) {
+        return format!("{} was rewritten by update: projectash push", r.repo);
+    }
     // A diverged or detached repo needs a person first: a plain push would refuse or push nothing.
     if let Some(r) = s.repos.iter().find(|r| r.diverged) {
         return format!(
@@ -186,6 +191,61 @@ pub fn next_for(s: &ProjectSummary) -> String {
         return "projectash pr".into();
     }
     "projectash resume".into()
+}
+
+/// Lines for `status`/`resume` inside `work/main`: it is the read-only overview, not a project.
+pub fn render_overview(ov: &Overview, o: &Out) -> Vec<String> {
+    let dot = format!(" {} ", o.sym(Sym::Dot));
+    let mut lines = vec![
+        ["main", &*ov.space, "overview (read-only, not a project)"].join(&dot),
+        String::new(),
+    ];
+    let mut rows = vec![vec![
+        "repo".to_string(),
+        "at".into(),
+        o.sym(Sym::Behind).into(),
+        "local".into(),
+    ]];
+    for r in &ov.repos {
+        let local = if !r.present {
+            o.paint(Tone::Bad, "missing")
+        } else if r.dirty > 0 {
+            o.paint(Tone::Warn, &format!("{} {}", o.sym(Sym::Dirty), r.dirty))
+        } else {
+            "clean".into()
+        };
+        let behind = r.behind.to_string();
+        rows.push(vec![
+            r.repo.to_string(),
+            format!("origin/{}", r.base),
+            if r.behind > 0 {
+                o.paint(Tone::Warn, &behind)
+            } else {
+                behind
+            },
+            local,
+        ]);
+    }
+    lines.extend(table(&rows).into_iter().map(|l| format!(" {l}")));
+    lines
+}
+
+/// The overview's next command: refresh it when a repo is behind or missing, else the space's board.
+pub fn next_for_overview(ov: &Overview) -> String {
+    if ov.repos.iter().any(|r| r.behind > 0 || !r.present) {
+        "projectash main".into()
+    } else {
+        "projectash board".into()
+    }
+}
+
+/// `resume`'s next command: `status`'s, except that it never points back at `resume`; with nothing
+/// pending it is `projectash status`.
+pub fn next_for_resume(s: &ProjectSummary) -> String {
+    match next_for(s) {
+        n if n == "projectash resume" => "projectash status".into(),
+        n => n,
+    }
 }
 
 /// Lines for `ls`: a header and one row per project, in the order given. Empty when there are none.
@@ -309,6 +369,7 @@ mod tests {
             dirty: 0,
             blockers: Vec::new(),
             diverged: false,
+            rewritten: false,
             merged: false,
             op: None,
             pr: None,
@@ -489,6 +550,9 @@ mod tests {
             next_for(&s),
             "web has diverged from origin/ash/fix-x: reconcile it, then projectash push"
         );
+        // Unless update rewrote it and recorded the lease push uses.
+        s.repos[0].rewritten = true;
+        assert_eq!(next_for(&s), "web was rewritten by update: projectash push");
         let mut s = project("fix-x", vec![repo("web")]);
         s.repos[0].branch = None;
         s.repos[0].ahead = 1;
@@ -499,6 +563,13 @@ mod tests {
         );
         s.repos[0].local_only = 0;
         assert_eq!(next_for(&s), "projectash resume");
+        // resume never points at itself.
+        assert_eq!(next_for_resume(&s), "projectash status");
+        s.repos[0].local_only = 1;
+        assert_eq!(
+            next_for_resume(&s),
+            "web has commits on a detached HEAD: switch it to a branch, then projectash status"
+        );
     }
 
     #[test]

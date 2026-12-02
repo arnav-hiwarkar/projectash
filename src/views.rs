@@ -9,9 +9,10 @@ use chrono::Utc;
 use serde_json::json;
 
 use crate::cli::{BoardArgs, LsArgs};
-use crate::locate::{App, Instance};
+use crate::config::Name;
+use crate::locate::{App, Instance, Space};
 use crate::workspace::Project;
-use crate::{model, paths};
+use crate::{model, paths, sync};
 
 /// `projectash` with no subcommand, once an instance exists (SPEC §6): in a project's workspace its
 /// status; in a space root (or `work/main`, or with `-s`) that space's board; else the instance's
@@ -34,6 +35,7 @@ pub fn summary(app: &App) -> Result<()> {
             || cwd.starts_with(&space.root)
             || cwd.starts_with(&space.dir)
         {
+            fetch_spaces(app, inst, std::slice::from_ref(space));
             let b = model::board(app, inst, std::slice::from_ref(space))?;
             return show(app, vec![b], false);
         }
@@ -42,17 +44,44 @@ pub fn summary(app: &App) -> Result<()> {
 }
 
 /// `status` (SPEC §11.2): the current project's repos, PRs (gh unless `--no-fetch`) and one next step.
+/// Stale mirrors are fetched first (§7.2).
 pub fn status(app: &App) -> Result<()> {
     let space = app.space()?;
     let name = app.project_name(None)?;
+    if is_overview(space, &name) {
+        return overview(app, space);
+    }
     let p = Project::load(space, &name)?;
+    let repos: Vec<Name> = p.cfg.repos.keys().cloned().collect();
+    sync::fetch_if_stale(app, space, &repos)?;
     let s = model::project(app, space, &p, !app.g.no_fetch)?;
     let next = render::next_for(&s);
     if app.g.json {
         return app.out.json(&json!({ "project": s, "next": next }));
     }
     for line in render::render_status(&s, Utc::now(), &app.out) {
-        app.out.say(&line);
+        app.out.row(&line);
+    }
+    app.out.next(&next);
+    Ok(())
+}
+
+/// `main` names the overview workspace (`work/main`), which has no project folder: `main` is reserved.
+pub fn is_overview(space: &Space, name: &Name) -> bool {
+    &**name == "main" && !space.project_dir(name).is_dir()
+}
+
+/// `status` and `resume` inside `work/main`: its repos and how far each is behind, after fetching.
+pub fn overview(app: &App, space: &Space) -> Result<()> {
+    let repos: Vec<Name> = space.cfg.repos.keys().cloned().collect();
+    sync::fetch_if_stale(app, space, &repos)?;
+    let ov = model::overview(space)?;
+    let next = render::next_for_overview(&ov);
+    if app.g.json {
+        return app.out.json(&json!({ "overview": ov, "next": next }));
+    }
+    for line in render::render_overview(&ov, &app.out) {
+        app.out.row(&line);
     }
     app.out.next(&next);
     Ok(())
@@ -67,7 +96,7 @@ pub fn ls(app: &App, a: &LsArgs) -> Result<()> {
             return app.out.json(&json!({ "projects": names, "next": null }));
         }
         for n in names {
-            app.out.say(&n);
+            app.out.row(&n);
         }
         return Ok(());
     }
@@ -92,10 +121,10 @@ pub fn ls(app: &App, a: &LsArgs) -> Result<()> {
         }
         if names.is_empty() {
             app.out
-                .say(&format!("no archived projects in {}", space.name));
+                .row(&format!("no archived projects in {}", space.name));
         }
         for n in &names {
-            app.out.say(n);
+            app.out.row(n);
         }
         app.out.next(next);
         return Ok(());
@@ -118,10 +147,10 @@ pub fn ls(app: &App, a: &LsArgs) -> Result<()> {
         } else {
             "no projects"
         };
-        app.out.say(&format!("{what} in {}", space.name));
+        app.out.row(&format!("{what} in {}", space.name));
     }
     for line in render::render_ls(&ps, Utc::now(), &app.out) {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     app.out.next(&next);
     Ok(())
@@ -144,7 +173,19 @@ fn instance_board(app: &App, inst: &Instance) -> Result<model::Board> {
             Err(e) => app.out.warn(&format!("skipping space {n}: {e:#}")),
         }
     }
+    fetch_spaces(app, inst, &spaces);
     model::board(app, inst, &spaces)
+}
+
+/// Fetch the stale mirrors of every space on a board (SPEC §7.2; `--no-fetch` skips). A failure is a
+/// warning: the board still shows the last fetched state.
+fn fetch_spaces(app: &App, inst: &Instance, spaces: &[Space]) {
+    for space in spaces {
+        let repos: Vec<Name> = space.cfg.repos.keys().cloned().collect();
+        if let Err(e) = sync::fetch_stale(app, inst.cfg.sync.fetch_ttl_minutes, space, &repos) {
+            app.out.warn(&format!("{e:#}"));
+        }
+    }
 }
 
 /// One board per registered instance; one that can't be read is skipped with a warning.
@@ -178,7 +219,7 @@ fn show(app: &App, bs: Vec<model::Board>, many: bool) -> Result<()> {
         None => board::render_boards(&bs, now, &app.out),
     };
     for line in lines {
-        app.out.say(&line);
+        app.out.row(&line);
     }
     app.out.next(&next);
     Ok(())

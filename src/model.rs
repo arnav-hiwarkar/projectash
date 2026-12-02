@@ -77,6 +77,8 @@ pub struct RepoState {
     /// skip-worktree, and initialized submodules that are dirty or hold commits not on their remote.
     pub blockers: Vec<String>,
     pub diverged: bool,
+    /// Diverged because `update` rewrote it, with the lease push needs recorded (SPEC §7.5): push, don't reconcile.
+    pub rewritten: bool,
     /// Display and UX only (SPEC §7.7): never authorizes deleting a ref.
     pub merged: bool,
     pub op: Option<GitOp>,
@@ -116,6 +118,25 @@ pub struct BrainHealth {
     pub import_batches: u32,
     pub over_budget: Vec<PathBuf>,
     pub unpushed: u32,
+}
+
+/// `status`/`resume` inside `work/main` (SPEC §7.3): the overview's repos and how far each is behind.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Overview {
+    pub space: Name,
+    pub path: PathBuf,
+    pub repos: Vec<OverviewRepo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OverviewRepo {
+    pub repo: Name,
+    /// The default branch it sits on, detached at `origin/<base>`.
+    pub base: String,
+    pub present: bool,
+    /// Commits on `origin/<base>` that HEAD doesn't have: `projectash main` moves it.
+    pub behind: u32,
+    pub dirty: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -160,6 +181,7 @@ mod tests {
                 dirty: 1,
                 blockers: Vec::new(),
                 diverged: false,
+                rewritten: false,
                 merged: false,
                 op: Some(GitOp::CherryPick),
                 pr: Some(Pr {
@@ -267,6 +289,7 @@ fn gather_repo(space: &Space, p: &Project, repo: &Name, pr: Option<Pr>) -> Resul
         dirty: 0,
         blockers: Vec::new(),
         diverged: false,
+        rewritten: false,
         merged: false,
         op: None,
         pr,
@@ -309,6 +332,8 @@ fn gather_repo(space: &Space, p: &Project, repo: &Name, pr: Option<Pr>) -> Resul
     {
         s.unpushed = Some(ours);
         s.diverged = theirs > 0 && ours > 0;
+        s.rewritten = s.diverged
+            && crate::multi::usable_lease(&path, &space.mirror(repo), b, &s.tip)?.is_some();
     }
     // Spawn only when it can change the answer: a tip with commits ahead isn't in its base.
     let merged_in = ahead == 0 && !on_first_parent_line(&path, &s.tip, &base_ref)?;
@@ -448,6 +473,38 @@ fn update_paused(p: &Project) -> Option<Name> {
 
 /// One project's summary. `net`: ask gh for each repo's PR (in parallel) and refresh the cache;
 /// otherwise use the cached PRs and never touch the network.
+/// The overview workspace of `space`, read from `work/main` (missing repos are `present = false`).
+pub fn overview(space: &Space) -> Result<Overview> {
+    let path = space.workspace(&crate::workspace::main_name()?);
+    let repos = space
+        .cfg
+        .repos
+        .iter()
+        .map(|(r, cfg)| {
+            let dir = path.join(&**r);
+            let mut o = OverviewRepo {
+                repo: r.clone(),
+                base: cfg.default.clone(),
+                present: dir.is_dir(),
+                behind: 0,
+                dirty: 0,
+            };
+            if o.present {
+                o.behind = git::count(&dir, &format!("HEAD..refs/remotes/origin/{}", cfg.default))
+                    .with_context(|| format!("cannot read work/main/{r}"))?;
+                let st = git::run(&dir, ["status", "--porcelain"])?;
+                o.dirty = count(st.lines().count());
+            }
+            Ok(o)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Overview {
+        space: space.name.clone(),
+        path,
+        repos,
+    })
+}
+
 pub fn project(app: &App, space: &Space, p: &Project, net: bool) -> Result<ProjectSummary> {
     gather(app, space, std::slice::from_ref(p), net)?
         .pop()
@@ -540,12 +597,12 @@ fn gather(
             let states = states.into_iter().collect::<Result<Vec<_>>>()?;
             let notes = mtime(&p.dir.join("notes.md"));
             let newest = states.iter().filter_map(|(_, t)| *t).max();
-            let created = p.cfg.created.and_hms_opt(0, 0, 0).map(|d| d.and_utc());
+            // No notes and no repo activity: when project.toml was written, not midnight of `created`.
             let touched = notes
                 .into_iter()
                 .chain(newest)
                 .max()
-                .or(created)
+                .or_else(|| mtime(&p.dir.join("project.toml")))
                 .unwrap_or(now);
             let repos: Vec<RepoState> = states.into_iter().map(|(s, _)| s).collect();
             let merged = !repos.is_empty() && repos.iter().all(|r| r.merged);

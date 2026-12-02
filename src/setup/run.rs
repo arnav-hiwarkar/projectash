@@ -8,20 +8,23 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use super::plan;
 use crate::cli::{InitArgs, RepoAddArgs, RepoImportArgs, SetupArgs, SyncArgs};
-use crate::config::{self, Name, UserConfig};
+use crate::config::{self, InstanceConfig, Name, UserConfig};
 use crate::locate::{App, Instance};
 use crate::{brain, doctor, error, gh, git, lock, out, paths, space, sync, workspace};
 
 pub fn run(app: &App, a: &SetupArgs) -> Result<()> {
-    // Fail before touching anything when a non-interactive run can't finish.
-    if a.from.is_none() && app.g.space.is_none() && !app.ask.interactive {
+    // Fail before touching anything when a non-interactive run can't finish: it needs -s, or a brain
+    // that already has a default space (a re-run).
+    if a.from.is_none()
+        && app.g.space.is_none()
+        && !app.ask.interactive
+        && default_space(&app.cwd, a.brain.as_deref().unwrap_or(BRAIN)).is_none()
+    {
         return Err(error::usage("space name: pass -s NAME"));
     }
     let raw = match &a.brain {
         Some(b) => b.clone(),
-        None => app
-            .ask
-            .text("Brain location", Some("~/projectash"), "--brain")?,
+        None => app.ask.text("Brain location", Some(BRAIN), "--brain")?,
     };
     let brain = absolute(&app.cwd, &raw)?;
     if let Some(src) = &a.from {
@@ -83,6 +86,17 @@ fn quiet(app: &App) -> Result<App> {
     g.quiet = true;
     g.json = false;
     App::new(g)
+}
+
+/// The brain location setup offers.
+const BRAIN: &str = "~/projectash";
+
+/// `default_space` of the brain at `raw`, when there is one.
+fn default_space(cwd: &Path, raw: &str) -> Option<Name> {
+    let root = absolute(cwd, raw).ok()?;
+    config::read::<InstanceConfig>(&root.join("projectash.toml"))
+        .ok()?
+        .default_space
 }
 
 fn absolute(cwd: &Path, raw: &str) -> Result<PathBuf> {
