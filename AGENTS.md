@@ -62,3 +62,12 @@ what it depends on, and its done predicate. Rules that keep packets independent:
 - Edit only files your packet owns. A one-line `mod x;` or dispatch line in a shared file is fine; anything bigger
   in a shared file goes back to the orchestrator as a note in your PR.
 - Rebase on origin/main before opening the PR; the orchestrator merges in dependency order once CI is green.
+
+## Branches, PRs and merging
+- Every change goes through a branch and a PR, docs included. Branch names: `<packet-or-milestone>-<slug>`
+  (e.g. `m2a-workspaces`, `p-context-render`, `docs-plan-m3`). Never commit to main directly.
+- Small PRs, one change each. Open them ready for review. Rebase on origin/main before pushing; never force-push main.
+- No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, PR titles or bodies.
+- The merge captain agent owns main: it rebases open PRs, resolves mechanical conflicts (Cargo.lock: take main's and
+  re-run `cargo check`; builtin.rs/dispatch: keep both sides), merges green PRs in dependency order (squash), and
+  if main goes red it fixes or reverts first, before anything else merges.
