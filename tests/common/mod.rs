@@ -3,6 +3,8 @@
 //! (a git symlink and a gh stub), remotes are local bare repos. No network, no real home.
 #![allow(dead_code)]
 
+pub mod ws;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

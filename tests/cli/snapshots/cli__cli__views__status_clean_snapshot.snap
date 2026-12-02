@@ -1,0 +1,10 @@
+---
+source: tests/cli/views.rs
+expression: redact_ages(&env.redact(&out))
+---
+fix-x · demo · fix · <AGE> · notes updated <AGE> ago
+
+ repo  branch  ↑  ↓main  local  PR
+ app   fix-x   0  0      clean  —
+ lib   fix-x   0  0      clean  —
+→ projectash resume
