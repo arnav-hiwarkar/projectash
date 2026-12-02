@@ -1,0 +1,26 @@
+---
+source: src/ui/view.rs
+expression: frame(&app)
+---
+" projectash · main  Projects │ Inbox │ Knowledge                                                    "
+"┌ Inbox (2) ───────────────────────────────────────────────────────────────────────────────────────┐"
+"│▸ 2026-03-01  repo:effectcraft  from hardware-encoding  blur kernel assumes premultiplied alpha   │"
+"│  2026-03-01  global                                    prefer rg over grep in scripts            │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"│                                                                                                  │"
+"└──────────────────────────────────────────────────────────────────────────────────────────────────┘"
+"e edit in $EDITOR  t triage  l learn  tab switch  ? help  q quit                                    "
+"$ pa triage                                                                                         "

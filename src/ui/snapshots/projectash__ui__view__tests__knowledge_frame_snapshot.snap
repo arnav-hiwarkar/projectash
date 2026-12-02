@@ -1,0 +1,26 @@
+---
+source: src/ui/view.rs
+expression: frame(&app)
+---
+" projectash · main  Projects │ Inbox │ Knowledge                                                    "
+"┌ Layers ────────────────────────────┐┌ Global ────────────────────────────────────────────────────┐"
+"│▸ global            rules · 1 workfl││/brain/global/rules.md                                      │"
+"│  space:artcraft    learnings       ││# Rules                                                     │"
+"│  repo:effectcraft  rules           ││- Small PRs.                                                │"
+"│                                    ││                                                            │"
+"│                                    ││workflows                                                   │"
+"│                                    ││wrap-up  Update notes at session end                        │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"└────────────────────────────────────┘└────────────────────────────────────────────────────────────┘"
+"/ find  l learn  t triage  tab switch  ? help  q quit                                               "
+"$ pa triage                                                                                         "

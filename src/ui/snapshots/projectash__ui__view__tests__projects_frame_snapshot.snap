@@ -1,0 +1,26 @@
+---
+source: src/ui/view.rs
+expression: frame(&app)
+---
+" projectash · main  Projects │ Inbox │ Knowledge                                                    "
+"┌ Spaces / Projects ─────────────────┐┌ hardware-encoding · feature · 0m ──────────────────────────┐"
+"│  ▾ artcraft  (synced 12m)          ││craft-libs   ↑3 ↓0   clean  #88 open ✓                      │"
+"│    blur-edge  ✓ merged             ││effectcraft  ↑5 ↓12  ● 2    #412 draft ✓                    │"
+"│▸   hardware-encoding  paused       ││                                                            │"
+"│  ▾ personal  (never synced)        ││update paused in effectcraft: fix it, then pa update        │"
+"│    site                            ││--continue                                                  │"
+"│                                    ││2 inbox entries from this project                           │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"│                                    ││                                                            │"
+"└────────────────────────────────────┘│                                                            │"
+"┌ brain ─────────────────────────────┐│                                                            │"
+"│inbox 2 · over budget 1 · unpushed 1││                                                            │"
+"└────────────────────────────────────┘└────────────────────────────────────────────────────────────┘"
+"o open  n new  a add  u update  s sync  p push  r pr  f fork  d done  l learn  ? help  q quit       "
+"$ pa open hardware-encoding -s artcraft                                                             "
