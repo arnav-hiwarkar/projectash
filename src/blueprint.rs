@@ -12,6 +12,10 @@ use crate::locate::{App, Instance, Space};
 use crate::lock::BrainLock;
 use crate::{brain, builtin, error};
 
+mod merge;
+#[allow(unused_imports)] // until bp-lookup calls them
+pub use merge::{Listed, Origin, mark_shadowed, merge_toml, render_ls};
+
 /// A blueprint folder: `blueprint.toml` (kept whole in `toml`) plus its template files.
 #[derive(Debug, Clone)]
 pub struct Blueprint {
