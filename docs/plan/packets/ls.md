@@ -1,5 +1,5 @@
 # ls: the ls command
-Tier: S (Opus, medium) · Depends on: state · Est: 15 min · PR: `feat(views): ls`
+Tier: S (Opus, medium) · Depends on: state, worktree · Est: 15 min · PR: `feat(views): ls`
 
 ## Goal
 `projectash ls [--archived] [--stale] [--names]` lists projects from cached state, with no network.

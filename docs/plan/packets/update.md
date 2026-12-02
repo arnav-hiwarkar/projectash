@@ -1,5 +1,5 @@
 # update: update state machine, leases and push
-Tier: L (Opus, high; end-to-end, strict tests) · Depends on: state, topo · Est: 50 min · PR: `feat(sync): update and push with leases`
+Tier: L (Opus, high; end-to-end, strict tests) · Depends on: state, worktree, topo · Est: 50 min · PR: `feat(sync): update and push with leases`
 
 ## Goal
 `projectash update` rebases (or merges) every repo onto its base in dependency order, pausing on conflicts with

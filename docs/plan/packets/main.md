@@ -1,5 +1,5 @@
 # main: the overview workspace and sync refresh
-Tier: M (Opus, high) · Depends on: state, context · Est: 25 min · PR: `feat(workspace): main overview and sync refresh`
+Tier: M (Opus, high) · Depends on: state, context, worktree · Est: 25 min · PR: `feat(workspace): main overview and sync refresh`
 
 ## Goal
 `projectash main` keeps `work/main` as a detached, read-only overview of every repo, and `sync` keeps it and every workspace

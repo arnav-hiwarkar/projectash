@@ -19,7 +19,7 @@ SPEC §4.4, §7.2, §9.3 (project blueprints), §14; M2a.md "Files" (workspace.r
 - tests/cli/workspace.rs.
 
 ## Behaviour
-M2a.md §1 (new: blueprint via `blueprint::find` + `check_kind("project")`, repos, `multi::with_deps`, then `spawn`), §2 (create:
+M2a.md §1 (new: blueprint via `blueprint::find`, then `kind == "project"` else usage error `blueprint 'x' is a <kind> blueprint; this needs a project blueprint`, repos, `multi::with_deps`, then `spawn`), §2 (create:
 prune, branch collision policy, `--track` resume, start points, `branch.<b>.remote/merge`, submodules), §5 (open: rebuild every
 repo with the start chosen from project.toml, launch via `cmdline::split` + `with_path`; add: resolve branch now, same collision
 policy). Locks: BrainLock first (re-read space.toml after acquiring), then `lock::workspace(space, name)`; `create` and `refresh`
@@ -27,7 +27,7 @@ run under both; release, then `hooks::run(AfterWorkspace)`. Brain commits `new(<
 `open main` is not yours (packet main).
 
 ## Consumes
-`blueprint::{find, substitute, apply, Blueprint}` + accessors, `multi::with_deps`, `sync::fetch_if_stale`, `workspace::{Project,
+`blueprint::{find, substitute, apply, Blueprint}` + the `Blueprint::{repos, ask_repos, deps, branch, open}` accessors (bp-project), `multi::with_deps`, `sync::fetch_if_stale`, `workspace::{Project,
 refresh}`, `workspace::cmdline::{split, with_path}`, `hooks::{run, Event}`, `git::{run, ok, rev}`, `lock::{brain, workspace}`,
 `brain::commit`, `config::edit`, `Ask::{text, pick_many}`.
 

@@ -1,14 +1,14 @@
 # bp-merge: TOML merge and blueprint listing
-Tier: S (Opus, medium) · Depends on: m1 · Est: 20 min · PR: `feat(blueprint): toml merge and listing`
+Tier: S (Opus, medium) · Depends on: m0 · Est: 20 min · PR: `feat(blueprint): toml merge and listing`
 
 ## Goal
 The pure parts of M4 blueprints: merging a space blueprint's TOML into the default space.toml, and the `blueprint ls` rows.
 
 ## Read
-SPEC §9.3; M4.md §1 (space blueprint merge, `blueprint ls` rows and shadowing); src/blueprint.rs as M1 left it.
+SPEC §9.3; M4.md §1 (space blueprint merge, `blueprint ls` rows and shadowing). In blueprint.rs you only add the mod line.
 
 ## Owns
-src/blueprint/merge.rs (new). blueprint.rs gets `mod merge; pub use merge::{mark_shadowed, merge_toml, render_ls, Listed, Origin};`.
+src/blueprint/merge.rs (new). blueprint.rs gets (keep both sides on conflict) `mod merge; pub use merge::{mark_shadowed, merge_toml, render_ls, Listed, Origin};`.
 
 ## Provides
 - `pub fn merge_toml(base: &mut toml_edit::DocumentMut, overlay: &toml_edit::DocumentMut)`: key by key; tables (standard or
