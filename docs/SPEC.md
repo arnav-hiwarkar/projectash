@@ -444,7 +444,7 @@ Report what was registered, what was skipped and why, and how many files are wai
 
 A blueprint is a folder with a blueprint.toml and template files. Lookup order: spaces/<s>/blueprints/ → global/blueprints/ → built-in. The first match wins, so you override a built-in by creating a folder with the same name. --blueprint also accepts a path.
 
-Templating is plain substitution, with no logic: {{name}}, {{space}}, {{date}}, {{branch}}, {{repos}}, {{owner}}, {{pr}}, {{pr_title}}, {{pr_author}}, {{pr_url}} (review only). Unknown {{…}} is left as-is.
+Templating is plain substitution, with no logic: {{name}}, {{space}}, {{date}}, {{branch}}, {{repos}}, {{owner}}, {{pr}}, {{pr_title}}, {{pr_author}}, {{pr_url}}, {{pr_line}} (review only; without gh, pr_title is <repo>#<pr> and pr_line, "<repo>#<pr> by <author> · <url>", leaves out what is missing). Unknown {{…}} is left as-is.
 
 Project blueprint:
 
@@ -469,7 +469,7 @@ blueprint save NAME --from PROJECT: writes a project blueprint with the project'
 Resolve the owner and the blueprint (basic by default). Fail early if gh is missing or not logged in.
 Render files/ into a temp dir, git init -b main, commit "Initial commit from projectash blueprint <b>".
 gh repo create <owner>/<NAME> --private|--public --source <tmp> --push.
-Register it, create the mirror, and seed the repo layer.
+Register it as `git@github.com:<owner>/<NAME>.git` (the form repo add NAME uses), create the mirror, and seed the repo layer.
 Print the next step: pa new <something> <NAME> --open.
 10. Memory
 10.1 Layers and precedence

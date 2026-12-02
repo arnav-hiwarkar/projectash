@@ -2,13 +2,14 @@
 
 mod update;
 mod update_state;
+pub use update::update;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, SecondsFormat, Utc};
 
-use crate::cli::{SyncArgs, UpdateArgs};
+use crate::cli::SyncArgs;
 use crate::config::{Name, RepoConfig, WorkspaceToml};
 use crate::hooks::{self, Event};
 use crate::locate::{App, Instance, Space};
@@ -331,8 +332,4 @@ pub fn sync(app: &App, a: &SyncArgs) -> Result<()> {
     }
     app.out.next("projectash ls");
     Ok(())
-}
-
-pub fn update(app: &App, a: &UpdateArgs) -> Result<()> {
-    update::update(app, a)
 }

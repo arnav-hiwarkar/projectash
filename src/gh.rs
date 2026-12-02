@@ -425,11 +425,6 @@ pub fn load_cache() -> PrCache {
     cache_path().map(|p| load_at(&p)).unwrap_or_default()
 }
 
-/// The cached PR for `branch` of `mirror` into `base`.
-pub fn cached(mirror: &Path, branch: &str, base: &str) -> Option<Pr> {
-    load_cache().remove(&cache_key(mirror, branch, base))
-}
-
 /// Merge fresh lookups into the cache: `Some` replaces the entry, `None` (gh says no PR) removes it.
 pub fn store(entries: &[(String, Option<Pr>)]) -> Result<()> {
     if entries.is_empty() {

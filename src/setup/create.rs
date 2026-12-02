@@ -73,7 +73,7 @@ pub fn run(app: &App, a: &RepoCreateArgs) -> Result<()> {
     app.out
         .step(&format!("creating {visibility} GitHub repo {full}…"));
     let source = tmp.0.display().to_string();
-    let stdout = gh::run(
+    gh::run(
         &tmp.0,
         [
             "repo",
@@ -84,9 +84,9 @@ pub fn run(app: &App, a: &RepoCreateArgs) -> Result<()> {
             source.as_str(),
             "--push",
         ],
-    )?
-    .unwrap_or_default();
-    let url = gh::last_url_line(&stdout).unwrap_or_else(|| format!("git@github.com:{full}.git"));
+    )?;
+    // The same ssh form `repo add NAME` registers, whatever URL gh prints.
+    let url = space::url_for(&owner, name);
 
     // From here the GitHub repo exists: every error says how to finish by hand.
     let finish = || format!("{full} exists on GitHub; finish with: projectash repo add {url}");

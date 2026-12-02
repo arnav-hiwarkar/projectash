@@ -90,7 +90,8 @@ fn is_local(src: &str) -> bool {
     src.starts_with('/') || src.starts_with('.') || src.starts_with('~')
 }
 
-fn url_for(owner: &str, name: &str) -> String {
+/// The URL `repo add NAME` and `repo create NAME` register: ssh, `git@github.com:<owner>/<name>.git`.
+pub fn url_for(owner: &str, name: &str) -> String {
     format!("git@github.com:{owner}/{name}.git")
 }
 

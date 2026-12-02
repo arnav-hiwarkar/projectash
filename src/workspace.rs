@@ -7,17 +7,21 @@ mod overview;
 mod refresh;
 mod spawn;
 
+pub use done::done;
 pub use drop::drop;
 pub use overview::{main_name, refresh_overview, report as report_overview};
+pub use refresh::context;
+pub use refresh::path;
 pub use refresh::refresh;
-#[allow(unused_imports)] // fork and review (M5) call these
-pub use spawn::{Made, NewSpec, Start, create, launch, spawn};
+pub use spawn::add;
+pub use spawn::new;
+pub use spawn::open;
+pub use spawn::{NewSpec, Start, launch, spawn};
 
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::cli::{AddArgs, ContextArgs, DoneArgs, NewArgs, OpenArgs, PathArgs};
 use crate::config::{self, Name, ProjectConfig};
 use crate::locate::{App, Space};
 use crate::space::plural;
@@ -64,18 +68,6 @@ impl Project {
     }
 }
 
-pub fn new(app: &App, a: &NewArgs) -> Result<()> {
-    spawn::new(app, a)
-}
-
-pub fn open(app: &App, a: &OpenArgs) -> Result<()> {
-    spawn::open(app, a)
-}
-
-pub fn add(app: &App, a: &AddArgs) -> Result<()> {
-    spawn::add(app, a)
-}
-
 /// `main`: create or refresh the overview workspace (SPEC §7.3).
 pub fn overview(app: &App) -> Result<()> {
     build_overview(app)?;
@@ -109,18 +101,6 @@ fn build_overview(app: &App) -> Result<PathBuf> {
         bail!("{} failed", plural(failed, "repo"));
     }
     Ok(ws)
-}
-
-pub fn path(app: &App, a: &PathArgs) -> Result<()> {
-    refresh::path(app, a)
-}
-
-pub fn done(app: &App, a: &DoneArgs) -> Result<()> {
-    done::done(app, a)
-}
-
-pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
-    refresh::context(app, a)
 }
 
 #[cfg(test)]

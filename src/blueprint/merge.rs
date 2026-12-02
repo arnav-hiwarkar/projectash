@@ -89,14 +89,13 @@ fn max_position(t: &Table) -> isize {
         .fold(own, isize::max)
 }
 
-/// Where a blueprint was found, in lookup order: space → global → builtin (a path is only ever named explicitly).
+/// Where a blueprint was found, in lookup order: space → global → builtin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
     Space,
     Global,
     Builtin,
-    Path,
 }
 
 impl Origin {
@@ -105,7 +104,6 @@ impl Origin {
             Origin::Space => "space",
             Origin::Global => "global",
             Origin::Builtin => "builtin",
-            Origin::Path => "path",
         }
     }
 }

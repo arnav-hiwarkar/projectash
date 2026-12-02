@@ -1,5 +1,6 @@
-//! repo create NAME (SPEC §9.4). gh is stubbed: `auth status` exits 0 and `repo create` prints the file:// URL
-//! of a pre-made empty bare repo, so the mirror step runs offline.
+//! repo create NAME (SPEC §9.4). gh is stubbed: `auth status` exits 0 and `repo create` prints an https URL.
+//! A git `insteadOf` maps `git@github.com:<owner>/` to the local remotes dir, so the mirror step clones a
+//! pre-made empty bare repo offline.
 
 use std::fs;
 use std::path::PathBuf;
@@ -31,6 +32,20 @@ fn setup(env: &Env, owner: bool) {
     env.run(&args);
 }
 
+/// Point `git@github.com:<owner>/` at `<root>/remotes/` for git run in HOME.
+fn github(env: &Env, owner: &str) {
+    let remotes = format!("file://{}/", env.root.join("remotes").display());
+    env.git(
+        &env.home,
+        &[
+            "config",
+            "--global",
+            &format!("url.{remotes}.insteadOf"),
+            &format!("git@github.com:{owner}/"),
+        ],
+    );
+}
+
 /// A global repo blueprint `svc` with files/, rules.md and repo.toml.
 fn svc_blueprint(env: &Env) {
     let dir = brain(env).join("global/blueprints/svc");
@@ -50,9 +65,10 @@ fn repo_create_with_stub_gh() {
     let env = Env::new();
     setup(&env, true);
     svc_blueprint(&env);
-    let url = env.bare("svc");
+    env.bare("svc");
+    github(&env, "me");
     env.gh("auth status", "", 0);
-    env.gh("repo create", &format!("Created\n{url}\n"), 0);
+    env.gh("repo create", "Created\nhttps://github.com/me/svc\n", 0);
 
     let out = env.run(&["repo", "create", "svc", "--blueprint", "svc"]);
     assert!(
@@ -70,7 +86,11 @@ fn repo_create_with_stub_gh() {
 
     let toml = space_toml(&env);
     assert!(toml.contains("[repos.svc]"), "{toml}");
-    assert!(toml.contains(&format!("url = \"{url}\"")), "{toml}");
+    // The same ssh form `repo add NAME` registers, not the URL gh printed.
+    assert!(
+        toml.contains("url = \"git@github.com:me/svc.git\""),
+        "{toml}"
+    );
     assert!(toml.contains("submodules = false"), "{toml}");
     assert!(env.root.join("code/demo/repos/svc.git/HEAD").is_file());
     let rules = fs::read_to_string(brain(&env).join("spaces/demo/repos/svc/rules.md")).unwrap();
@@ -85,9 +105,10 @@ fn repo_create_with_stub_gh() {
 fn repo_create_defaults_to_basic_private() {
     let env = Env::new();
     setup(&env, true);
-    let url = env.bare("app");
+    env.bare("app");
+    github(&env, "org");
     env.gh("auth status", "", 0);
-    env.gh("repo create", &format!("{url}\n"), 0);
+    env.gh("repo create", "https://github.com/org/app\n", 0);
     env.run(&["repo", "create", "app", "--owner", "org"]);
     let create = env
         .gh_calls()
@@ -98,7 +119,12 @@ fn repo_create_defaults_to_basic_private() {
         create.starts_with("repo create org/app --private --source "),
         "{create}"
     );
-    assert!(space_toml(&env).contains("[repos.app]"));
+    let toml = space_toml(&env);
+    assert!(toml.contains("[repos.app]"), "{toml}");
+    assert!(
+        toml.contains("url = \"git@github.com:org/app.git\""),
+        "{toml}"
+    );
 }
 
 #[test]

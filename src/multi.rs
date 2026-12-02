@@ -8,38 +8,11 @@ mod prblock;
 mod push;
 mod run;
 mod topo;
-#[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
-pub use fmt::{RunResult, any_failed, fork_name, header, render_summary, review_name};
-#[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
-pub use prblock::{BEGIN, END, block, body, title, with_block};
-#[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
-pub use topo::{cycle_message, find_cycle, order, topo, with_deps};
+pub use fmt::{RunResult, any_failed, header, render_summary};
+pub use topo::{topo, with_deps};
 
+pub use fork::{fork, review};
 pub use lease::{lease_begin, lease_discard, lease_promote, lease_take, usable_lease};
-#[allow(unused_imports)] // packet pr calls these
-pub use push::{PushAction, PushResult, push_action, push_repos};
-
-use anyhow::Result;
-
-use crate::cli::{ForkArgs, PrArgs, PushArgs, ReviewArgs, RunArgs};
-use crate::locate::App;
-
-pub fn review(app: &App, a: &ReviewArgs) -> Result<()> {
-    fork::review(app, a)
-}
-
-pub fn fork(app: &App, a: &ForkArgs) -> Result<()> {
-    fork::fork(app, a)
-}
-
-pub fn run(app: &App, a: &RunArgs) -> Result<()> {
-    run::run(app, a)
-}
-
-pub fn push(app: &App, a: &PushArgs) -> Result<()> {
-    push::push(app, a)
-}
-
-pub fn pr(app: &App, a: &PrArgs) -> Result<()> {
-    pr::pr(app, a)
-}
+pub use pr::pr;
+pub use push::push;
+pub use run::run;

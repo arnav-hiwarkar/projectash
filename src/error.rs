@@ -2,8 +2,6 @@
 
 use std::fmt;
 
-use anyhow::{Result, anyhow};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
     Usage,
@@ -48,11 +46,6 @@ pub fn paused(msg: impl Into<String>) -> anyhow::Error {
     coded(Code::Paused, msg)
 }
 
-/// The stub every unimplemented handler returns (exit 1).
-pub fn todo(cmd: &str) -> Result<()> {
-    Err(anyhow!("`projectash {cmd}` is not yet implemented"))
-}
-
 pub fn exit_code(e: &anyhow::Error) -> u8 {
     for cause in e.chain() {
         if let Some(c) = cause.downcast_ref::<Coded>() {
@@ -69,7 +62,7 @@ pub fn exit_code(e: &anyhow::Error) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::Context;
+    use anyhow::{Context, Result, anyhow};
 
     fn wrapped(e: anyhow::Error) -> anyhow::Error {
         let r: Result<()> = Err(e);
@@ -86,15 +79,5 @@ mod tests {
         assert_eq!(exit_code(&wrapped(paused("p"))), 4);
         assert_eq!(exit_code(&wrapped(anyhow!("plain"))), 1);
         assert_eq!(exit_code(&usage("bare")), 2);
-    }
-
-    #[test]
-    fn todo_names_the_command() {
-        let e = todo("schedule on").unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "`projectash schedule on` is not yet implemented"
-        );
-        assert_eq!(exit_code(&e), 1);
     }
 }

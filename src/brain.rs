@@ -1,13 +1,10 @@
 //! The brain: init, instances, and the locked write/commit primitives every brain change goes through.
 
 pub mod layer;
-#[allow(unused_imports)] // used once the layers and context packets land
 pub use layer::{Doc, Layer, LayerId, Workflow};
 mod inbox;
-#[allow(unused_imports)] // until learn/done/triage/board/doctor call them
-pub use inbox::{InboxEntry, inbox, inbox_line, over_budget, parse_inbox, parse_line};
+pub use inbox::{InboxEntry, inbox, inbox_line, over_budget};
 mod layers;
-#[allow(unused_imports)] // used once the context packet lands
 pub use layers::layers;
 
 use std::path::{Path, PathBuf};

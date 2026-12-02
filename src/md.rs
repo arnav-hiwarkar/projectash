@@ -57,14 +57,6 @@ fn ends_section(line: &str) -> bool {
     h1_text(line).is_some() || h2_text(line).is_some()
 }
 
-/// The text of the first `# ` line.
-pub fn first_h1(doc: &str) -> Option<String> {
-    scan(doc)
-        .into_iter()
-        .filter(|(_, md)| *md)
-        .find_map(|(l, _)| h1_text(l).map(str::to_string))
-}
-
 /// Texts of `## ` lines, in order.
 pub fn h2_headings(doc: &str) -> Vec<String> {
     scan(doc)
@@ -197,14 +189,6 @@ fn unquote(v: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn first_h1_skips_fences() {
-        let doc = "```\n# not a title\n```\n~~~sh\n# comment\n~~~\n# Real\n# Second\n";
-        assert_eq!(first_h1(doc).as_deref(), Some("Real"));
-        assert_eq!(first_h1("no heading\n## h2\n"), None);
-        assert_eq!(first_h1("````\n```\n# inside\n````\n"), None);
-    }
 
     #[test]
     fn h2_headings_skips_fences() {

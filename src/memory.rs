@@ -5,25 +5,17 @@ mod resume;
 mod text;
 mod write;
 pub use log::{filter, layer_text, next, parse, render};
-#[allow(unused_imports)] // repo_bullet has no caller outside resume.rs yet
-pub use resume::{Resume, render_resume, repo_bullet, warnings};
-#[allow(unused_imports)] // looks_secret and normalize have no caller outside text.rs yet
-pub use text::{check_learning, check_secret, known_in, looks_secret, normalize};
+pub use resume::{Resume, render_resume, warnings};
 mod recall;
 mod recall_cmd;
+pub use recall_cmd::recall;
+pub use write::learn;
+pub use write::note;
 
 use anyhow::{Context, Result};
 
-use crate::cli::{LearnArgs, LogArgs, NoteArgs, RecallArgs, ResumeArgs, TriageArgs};
+use crate::cli::{LogArgs, ResumeArgs, TriageArgs};
 use crate::locate::App;
-
-pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
-    write::learn(app, a)
-}
-
-pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
-    recall_cmd::recall(app, a)
-}
 
 /// `resume [NAME]` (SPEC §10.6): the session brief. Fetches stale mirrors and asks gh for PRs unless `--no-fetch`.
 pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
@@ -98,10 +90,6 @@ pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
     app.out
         .row(render_resume(&r, now, &next, &app.out).trim_end());
     Ok(())
-}
-
-pub fn note(app: &App, a: &NoteArgs) -> Result<()> {
-    write::note(app, a)
 }
 
 pub fn triage(app: &App, _a: &TriageArgs) -> Result<()> {

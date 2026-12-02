@@ -233,10 +233,6 @@ impl UpdateToml {
         self.done
     }
 
-    pub fn finished(&self) -> bool {
-        self.current.is_none() && self.remaining.is_empty()
-    }
-
     /// Where `repo` stands in this run; `None` when it isn't part of it.
     pub fn outcome(&self, repo: &Name) -> Option<Outcome> {
         if self.done.contains(repo) {
@@ -423,7 +419,6 @@ mod tests {
     #[test]
     fn update_toml_transitions() {
         let mut st = UpdateToml::start(Strategy::Rebase, false, names(&["libs", "app", "web"]));
-        assert!(!st.finished());
         assert_eq!(st.next(), Some(n("libs")));
         // next is idempotent while a repo is open (a pause resumes in it).
         assert_eq!(st.next(), Some(n("libs")));
@@ -439,7 +434,7 @@ mod tests {
         assert_eq!(st.next(), Some(n("web")));
         st.ok(false);
         assert_eq!(st.next(), None);
-        assert!(st.finished());
+        assert!(st.current.is_none() && st.remaining.is_empty());
         assert_eq!(st.done, names(&["libs"]));
         assert_eq!(st.skipped, names(&["app"]));
         assert_eq!(st.unchanged, names(&["web"]));

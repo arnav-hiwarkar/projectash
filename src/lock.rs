@@ -14,21 +14,18 @@ use crate::paths;
 #[derive(Debug)]
 pub struct BrainLock {
     _file: File,
-    pub path: PathBuf,
 }
 
 /// Held for workspace operations on one project.
 #[derive(Debug)]
 pub struct WorkspaceLock {
     _file: File,
-    pub path: PathBuf,
 }
 
 /// Held around a read-modify-write of the user config.
 #[derive(Debug)]
 pub struct ConfigLock {
     _file: File,
-    pub path: PathBuf,
 }
 
 fn take(path: &Path) -> Result<File> {
@@ -60,7 +57,6 @@ pub fn brain(root: &Path) -> Result<BrainLock> {
     let path = root.join(".git/projectash.lock");
     Ok(BrainLock {
         _file: take(&path)?,
-        path,
     })
 }
 
@@ -69,7 +65,6 @@ pub fn workspace(space: &Name, project: &Name) -> Result<WorkspaceLock> {
     let path = workspace_path(&paths::state_dir()?, space, project);
     Ok(WorkspaceLock {
         _file: take(&path)?,
-        path,
     })
 }
 
@@ -85,7 +80,6 @@ fn workspace_path(state: &Path, space: &Name, project: &Name) -> PathBuf {
 #[derive(Debug)]
 pub struct LeaseLock {
     _file: File,
-    pub path: PathBuf,
 }
 
 /// `leases.lock` next to the leases file `leases`.
@@ -93,7 +87,6 @@ pub fn leases(leases: &Path) -> Result<LeaseLock> {
     let path = leases.with_file_name("leases.lock");
     Ok(LeaseLock {
         _file: take(&path)?,
-        path,
     })
 }
 
@@ -103,7 +96,6 @@ pub fn config(user_path: &Path) -> Result<ConfigLock> {
     let path = user_path.with_file_name("config.lock");
     Ok(ConfigLock {
         _file: take(&path)?,
-        path,
     })
 }
 
@@ -111,7 +103,6 @@ pub fn config(user_path: &Path) -> Result<ConfigLock> {
 #[derive(Debug)]
 pub struct PrCacheLock {
     _file: File,
-    pub path: PathBuf,
 }
 
 /// `prs.lock` next to the PR cache file `cache` (`<state>/prs.json`).
@@ -119,7 +110,6 @@ pub fn pr_cache(cache: &Path) -> Result<PrCacheLock> {
     let path = cache.with_file_name("prs.lock");
     Ok(PrCacheLock {
         _file: take(&path)?,
-        path,
     })
 }
 
@@ -131,7 +121,7 @@ mod tests {
     fn a_held_lock_is_exclusive() {
         let dir = tempfile::tempdir().unwrap();
         let held = brain(dir.path()).unwrap();
-        let other = File::open(&held.path).unwrap();
+        let other = File::open(dir.path().join(".git/projectash.lock")).unwrap();
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(held);
         // Blocking, not `try_lock`: flock belongs to the open file description, and a child that

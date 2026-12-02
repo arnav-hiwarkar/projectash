@@ -13,7 +13,6 @@ use crate::workspace::Project;
 use crate::{brain, gh, git};
 
 mod safety;
-#[allow(unused_imports)] // done, drop and gc call these (SPEC §7.6)
 pub use safety::{Cleanup, delete_merged_branch, is_safe_to_remove, preserve, recheck};
 
 /// A git operation left in progress in a worktree.

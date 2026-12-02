@@ -120,6 +120,30 @@ pub fn parse_pr_view(json: &str) -> Result<PrMeta> {
     })
 }
 
+/// The review blueprint's PR variables. Without gh's details the title falls back to `<repo>#<pr>` and
+/// `pr_line` leaves out the missing author and URL.
+pub fn pr_vars(repo: &Name, pr: u64, meta: PrMeta) -> Vec<(String, String)> {
+    let mut line = format!("{repo}#{pr}");
+    if !meta.author.is_empty() {
+        line.push_str(&format!(" by {}", meta.author));
+    }
+    if !meta.url.is_empty() {
+        line.push_str(&format!(" · {}", meta.url));
+    }
+    let title = if meta.title.is_empty() {
+        format!("{repo}#{pr}")
+    } else {
+        meta.title
+    };
+    vec![
+        ("pr".into(), pr.to_string()),
+        ("pr_title".into(), title),
+        ("pr_author".into(), meta.author),
+        ("pr_url".into(), meta.url),
+        ("pr_line".into(), line),
+    ]
+}
+
 /// `review REPO PR [--open]`: project `review-<repo>-<pr>` on the PR's head.
 pub fn review(app: &App, a: &ReviewArgs) -> Result<()> {
     let inst = app.instance()?;
@@ -166,12 +190,7 @@ pub fn review(app: &App, a: &ReviewArgs) -> Result<()> {
         bases: BTreeMap::new(),
         starts: BTreeMap::from([(a.repo.clone(), Start::Pr(a.pr))]),
         forked_from: None,
-        extra_vars: vec![
-            ("pr".into(), a.pr.to_string()),
-            ("pr_title".into(), meta.title),
-            ("pr_author".into(), meta.author),
-            ("pr_url".into(), meta.url),
-        ],
+        extra_vars: pr_vars(&a.repo, a.pr, meta),
         reuse_branch: false,
     };
     let p = spawn(app, inst, space, &spec)?;
@@ -202,5 +221,34 @@ mod tests {
         );
         assert_eq!(parse_pr_view("{}").unwrap(), PrMeta::default());
         assert!(parse_pr_view("nope").is_err());
+    }
+
+    #[test]
+    fn pr_vars_fall_back_without_details() {
+        let app: Name = "app".parse().unwrap();
+        let get = |vars: &[(String, String)], k: &str| {
+            vars.iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.clone())
+                .unwrap()
+        };
+        let full = pr_vars(
+            &app,
+            7,
+            PrMeta {
+                title: "Speed up".into(),
+                author: "alice".into(),
+                url: "https://github.com/o/app/pull/7".into(),
+            },
+        );
+        assert_eq!(get(&full, "pr_title"), "Speed up");
+        assert_eq!(
+            get(&full, "pr_line"),
+            "app#7 by alice · https://github.com/o/app/pull/7"
+        );
+        let bare = pr_vars(&app, 7, PrMeta::default());
+        assert_eq!(get(&bare, "pr_title"), "app#7");
+        assert_eq!(get(&bare, "pr_line"), "app#7");
+        assert_eq!(get(&bare, "pr_author"), "");
     }
 }
