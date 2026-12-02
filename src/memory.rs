@@ -154,7 +154,7 @@ fn bullets(items: &[String]) -> String {
 }
 
 /// Every `spaces/*/imported/*` folder, sorted.
-fn imported_dirs(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
+pub fn imported_dirs(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
     let mut out = Vec::new();
     for space in subdirs(&root.join("spaces"))? {
         out.extend(subdirs(&space.join("imported"))?);
