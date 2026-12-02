@@ -314,7 +314,7 @@ Drop (drop REPO): refuse if that worktree is dirty or has unmerged commits (§7.
 
 7.3 The overview workspace (work/main)
 Every repo in the space, checked out detached at origin/<default>.
-sync moves each one to the new origin/<default> only if clean; if dirty, it warns and leaves it alone.
+main and sync move each one to the new origin/<default> only if clean; if dirty or holding commits not on origin/<default>, they warn and leave it alone. Repos added to the space later are added to work/main by both.
 Meant for reading, searching across the suite (pa run -- rg foo) and quick questions. Real changes belong in a project; main's generated AGENTS.md says so.
 7.4 sync
 sync covers the current space; --all covers every space of every registered instance.

@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow};
 use super::Project;
 use crate::brain;
 use crate::cli::{ContextArgs, PathArgs};
-use crate::config::WorkspaceToml;
+use crate::config::{Name, WorkspaceToml};
 use crate::context::{self, ContextInput, Rendered, RepoRow};
 use crate::locate::{App, Instance, Space};
 use crate::lock;
@@ -20,22 +20,52 @@ use crate::paths;
 /// symlinks, AGENTS.md, `CLAUDE.md -> AGENTS.md` and the workflow skill links. The caller holds the
 /// workspace lock. Real files where a link belongs are warned about and left alone.
 pub fn refresh(app: &App, inst: &Instance, space: &Space, p: &Project) -> Result<()> {
-    let meta = p.ws.join(".projectash");
+    let notes = p.dir.join("notes.md");
+    let rendered = render(inst, space, p)?;
+    files(app, inst, space, &p.ws, &p.name, Some(&notes), &rendered)
+}
+
+/// The overview's generated files (SPEC §7.3): as `refresh`, for project `main`, without a notes link.
+/// The caller holds the workspace lock.
+pub fn refresh_main(app: &App, inst: &Instance, space: &Space, main: &Name) -> Result<()> {
+    let rendered = render_main(inst, space)?;
+    files(
+        app,
+        inst,
+        space,
+        &space.workspace(main),
+        main,
+        None,
+        &rendered,
+    )
+}
+
+fn files(
+    app: &App,
+    inst: &Instance,
+    space: &Space,
+    ws: &Path,
+    project: &Name,
+    notes: Option<&Path>,
+    rendered: &Rendered,
+) -> Result<()> {
+    let meta = ws.join(".projectash");
     std::fs::create_dir_all(&meta).with_context(|| format!("cannot create {}", meta.display()))?;
     let wt = WorkspaceToml {
         instance: inst.name.clone(),
         space: space.name.clone(),
-        project: p.name.clone(),
+        project: project.clone(),
     };
     let text = toml::to_string(&wt).context("cannot serialize workspace.toml")?;
     write(&meta.join("workspace.toml"), &text)?;
-    link(app, &p.dir.join("notes.md"), &meta.join("notes.md"))?;
+    if let Some(notes) = notes {
+        link(app, notes, &meta.join("notes.md"))?;
+    }
     link(app, &inst.root, &meta.join("brain"))?;
 
-    let rendered = render(inst, space, p)?;
-    let agents = p.ws.join("AGENTS.md");
+    let agents = ws.join("AGENTS.md");
     write(&agents, &rendered.text)?;
-    link(app, &agents, &p.ws.join("CLAUDE.md"))?;
+    link(app, &agents, &ws.join("CLAUDE.md"))?;
 
     let wanted: BTreeMap<&str, &Path> = rendered
         .workflows
@@ -43,8 +73,8 @@ pub fn refresh(app: &App, inst: &Instance, space: &Space, p: &Project) -> Result
         .map(|w| (w.wf.name.as_str(), w.wf.dir.as_path()))
         .collect();
     for dir in &inst.cfg.agents.skills_dirs {
-        let at = p.ws.join(dir);
-        if !plain_relative(dir) || !inside(&p.ws, &at) {
+        let at = ws.join(dir);
+        if !plain_relative(dir) || !inside(ws, &at) {
             app.out.warn(&format!(
                 "agents.skills_dirs entry '{dir}' is not a relative path inside the workspace; skipped \
                  (fix it in {})",
@@ -93,27 +123,64 @@ fn render(inst: &Instance, space: &Space, p: &Project) -> Result<Rendered> {
         .cfg
         .repos
         .iter()
-        .map(|(name, r)| RepoRow {
-            folder: name.to_string(),
-            slug: space
-                .cfg
-                .repos
-                .get(name)
-                .map_or_else(|| name.to_string(), |c| context::repo_slug(&c.url)),
-            branch: r.branch.clone(),
-            base: r.base.clone(),
-        })
+        .map(|(name, r)| row(space, name, &r.branch, &r.base))
         .collect();
+    Ok(compose(inst, space, &p.ws, &p.name, repos, layers, false))
+}
+
+/// The overview's AGENTS.md: every space repo at its default branch, every repo's layers, no project layer.
+fn render_main(inst: &Instance, space: &Space) -> Result<Rendered> {
+    let names: Vec<_> = space.cfg.repos.keys().cloned().collect();
+    let layers = brain::layers(inst, space, &names, None)?;
+    let repos = space
+        .cfg
+        .repos
+        .iter()
+        .map(|(name, c)| row(space, name, "", &c.default))
+        .collect();
+    Ok(compose(
+        inst,
+        space,
+        &space.workspace(&super::main_name()?),
+        "main",
+        repos,
+        layers,
+        true,
+    ))
+}
+
+fn row(space: &Space, name: &Name, branch: &str, base: &str) -> RepoRow {
+    RepoRow {
+        folder: name.to_string(),
+        slug: space
+            .cfg
+            .repos
+            .get(name)
+            .map_or_else(|| name.to_string(), |c| context::repo_slug(&c.url)),
+        branch: branch.to_string(),
+        base: base.to_string(),
+    }
+}
+
+fn compose(
+    inst: &Instance,
+    space: &Space,
+    ws: &Path,
+    project: &str,
+    repos: Vec<RepoRow>,
+    layers: Vec<brain::Layer>,
+    overview: bool,
+) -> Rendered {
     let skills_dir = inst
         .cfg
         .agents
         .skills_dirs
         .iter()
-        .find(|d| plain_relative(d) && inside(&p.ws, &p.ws.join(d)))
+        .find(|d| plain_relative(d) && inside(ws, &ws.join(d)))
         .cloned()
         .unwrap_or_else(|| ".claude/skills".into());
-    Ok(context::render(&ContextInput {
-        project: p.name.to_string(),
+    context::render(&ContextInput {
+        project: project.to_string(),
         space: space.name.to_string(),
         brain: paths::contract(&inst.root),
         repos,
@@ -121,8 +188,8 @@ fn render(inst: &Instance, space: &Space, p: &Project) -> Result<Rendered> {
         layers,
         skills_dir,
         budget_bytes: inst.cfg.budget.context_kb as usize * 1024,
-        overview: false,
-    }))
+        overview,
+    })
 }
 
 fn write(path: &Path, text: &str) -> Result<()> {
@@ -202,22 +269,32 @@ pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
     };
     let inst = app.instance()?;
     let space = app.space()?;
-    let p = Project::load(space, &name)?;
+    // work/main has no project folder: render the overview instead.
+    let p = if &*name == "main" {
+        None
+    } else {
+        Some(Project::load(space, &name)?)
+    };
+    let rendered = || match &p {
+        Some(p) => render(inst, space, p),
+        None => render_main(inst, space),
+    };
     if a.print {
-        print!("{}", render(inst, space, &p)?.text);
+        print!("{}", rendered()?.text);
         return Ok(());
     }
     if a.explain {
-        return explain(app, inst, &render(inst, space, &p)?);
+        return explain(app, inst, &rendered()?);
     }
-    let _lock = lock::workspace(&space.name, &p.name)?;
-    refresh(app, inst, space, &p)?;
-    let len = std::fs::metadata(p.ws.join("AGENTS.md")).map_or(0, |m| m.len());
-    app.out.say(&format!(
-        "wrote {} ({})",
-        paths::contract(&p.ws.join("AGENTS.md")),
-        kb(len)
-    ));
+    let _lock = lock::workspace(&space.name, &name)?;
+    match &p {
+        Some(p) => refresh(app, inst, space, p)?,
+        None => refresh_main(app, inst, space, &name)?,
+    }
+    let agents = space.workspace(&name).join("AGENTS.md");
+    let len = std::fs::metadata(&agents).map_or(0, |m| m.len());
+    app.out
+        .say(&format!("wrote {} ({})", paths::contract(&agents), kb(len)));
     Ok(())
 }
 

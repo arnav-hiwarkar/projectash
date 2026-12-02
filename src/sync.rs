@@ -6,11 +6,13 @@ use anyhow::{Result, bail};
 use chrono::{DateTime, SecondsFormat, Utc};
 
 use crate::cli::{SyncArgs, UpdateArgs};
-use crate::config::{Name, RepoConfig};
+use crate::config::{Name, RepoConfig, WorkspaceToml};
+use crate::hooks::{self, Event};
 use crate::locate::{App, Instance, Space};
 use crate::out::{self, Out};
 use crate::space::{self, MirrorReq, plural};
-use crate::{brain, config, error, git, paths};
+use crate::workspace::{self, Project};
+use crate::{brain, config, error, git, lock, model, paths};
 
 // ---- Fetch times: <state>/fetch.toml, `[fetched]` mirror path → RFC3339 UTC. A cache: no lock. ----
 
@@ -198,6 +200,82 @@ fn sync_space(app: &App, sp: &Space) -> Result<usize> {
     Ok(failed)
 }
 
+/// After one space's fetch (SPEC §7.4): move work/main if it exists, regenerate every workspace's context
+/// (warn and go on), report projects that fell behind or merged, run the after_sync hook. Returns the
+/// number of work/main repos that failed.
+fn after_fetch(app: &App, inst: &Instance, sp: &Space) -> Result<usize> {
+    let main = workspace::main_name()?;
+    let mut failed = 0;
+    match workspace::refresh_overview(app, inst, sp, false) {
+        Ok(Some(rows)) => {
+            app.out.say("  work/main");
+            failed += workspace::report_overview(app, sp, &rows);
+        }
+        Ok(None) => {}
+        Err(e) => app.out.warn(&format!("work/main not refreshed: {e:#}")),
+    }
+
+    for (ws, wt) in workspaces(&sp.root.join("work")) {
+        if wt.project == main || wt.space != sp.name || wt.instance != inst.name {
+            continue;
+        }
+        let res = Project::load(sp, &wt.project).and_then(|p| {
+            let _lock = lock::workspace(&sp.name, &p.name)?;
+            workspace::refresh(app, inst, sp, &p)
+        });
+        if let Err(e) = res {
+            app.out.warn(&format!(
+                "{}: context not regenerated: {e:#}",
+                paths::contract(&ws)
+            ));
+        }
+    }
+
+    let ps = model::projects(app, sp, true).unwrap_or_else(|e| {
+        app.out
+            .warn(&format!("projects of {} not checked: {e:#}", sp.name));
+        Vec::new()
+    });
+    for p in ps.iter().filter(|p| !p.merged) {
+        let behind: Vec<String> = p
+            .repos
+            .iter()
+            .filter(|r| r.behind > 0)
+            .map(|r| format!("{} {}", r.repo, r.behind))
+            .collect();
+        if !behind.is_empty() {
+            app.out
+                .say(&format!("  behind: {} ({})", p.name, behind.join(", ")));
+        }
+    }
+    for p in ps.iter().filter(|p| p.merged) {
+        app.out
+            .say(&format!("  merged: {0} → projectash done {0}", p.name));
+    }
+
+    let repos: Vec<Name> = sp.cfg.repos.keys().cloned().collect();
+    let ws = sp.workspace(&main);
+    let ws = if ws.is_dir() { ws } else { sp.root.clone() };
+    hooks::run(app, sp, Event::AfterSync, &ws, &main, &repos);
+    Ok(failed)
+}
+
+/// `(folder, workspace.toml)` of every `<work>/*` that has a readable `.projectash/workspace.toml`, sorted.
+fn workspaces(work: &Path) -> Vec<(PathBuf, WorkspaceToml)> {
+    let Ok(rd) = std::fs::read_dir(work) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(PathBuf, WorkspaceToml)> = rd
+        .filter_map(|e| {
+            let dir = e.ok()?.path();
+            let wt = config::read(&dir.join(".projectash/workspace.toml")).ok()?;
+            Some((dir, wt))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
 pub fn sync(app: &App, a: &SyncArgs) -> Result<()> {
     let mut targets: Vec<(Instance, Vec<Space>)> = Vec::new();
     if a.all {
@@ -223,8 +301,8 @@ pub fn sync(app: &App, a: &SyncArgs) -> Result<()> {
     for (inst, spaces) in &targets {
         for sp in spaces {
             failed += sync_space(app, sp)?;
+            failed += after_fetch(app, inst, sp)?;
         }
-        // M2: refresh work/main, regenerate workspace contexts, run the after_sync hook (SPEC §7.4).
         if let Err(e) = brain::save(app, inst, Some("sync")) {
             app.out
                 .warn(&format!("brain of instance {}: {e:#}", inst.name));
