@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve git conflict hunks where both sides only add module wiring lines.
+"""Resolve git conflict hunks where both sides only add module wiring or builtin table lines.
 
 Parallel packets each add `mod x;` / `pub use x::{..};` / `#[allow(..)]` lines at the same
 spot, which git reports as a conflict. Such hunks are resolved by keeping both sides
@@ -9,7 +9,7 @@ usage: scripts/resolve_mod_conflicts.py [FILE...]   (default: all conflicted fil
 """
 import re, subprocess, sys
 
-WIRING = re.compile(r"^\s*($|//|#\[allow\(|(pub(\(crate\))? )?(mod|use) )")
+WIRING = re.compile(r"^\s*($|//|#\[allow\(|(pub(\(crate\))? )?(mod|use) |\(\"[^\"]+\", include_str!\()")
 
 def files():
     out = subprocess.run(["git", "diff", "--name-only", "--diff-filter=U"],

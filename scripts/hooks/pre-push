@@ -1,0 +1,10 @@
+#!/bin/sh
+# Pre-push gate: the cheap, incremental checks CI would fail on. Enabled for every
+# worktree of this clone with: git config core.hooksPath scripts/hooks
+# Skip once with: git push --no-verify
+set -e
+if git diff --quiet origin/main -- '*.rs' Cargo.toml Cargo.lock 2>/dev/null; then
+  exit 0  # no Rust changes vs main
+fi
+cargo fmt --check
+cargo clippy --quiet --all-targets --all-features -- -D warnings
