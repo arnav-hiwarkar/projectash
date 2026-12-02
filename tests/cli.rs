@@ -18,6 +18,7 @@ mod cli {
     mod pr;
     mod recall;
     mod resume;
+    mod safety;
     mod setup;
     mod shell;
     mod space;

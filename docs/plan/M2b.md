@@ -35,17 +35,24 @@ Every project's live state (ahead, behind, dirty, PR, merged) is gathered once i
 ## 1. repo_state (run in the worktree; `present = false` and zeros if the folder is missing)
 - `b` and `base` come from project.toml. `branch`: `git symbolic-ref --short -q HEAD`; `tip`: `rev-parse HEAD`.
   `behind`/`ahead`: `git rev-list --left-right --count origin/<base>...HEAD`. `local_only`: `git rev-list --count HEAD --not
-  --remotes=origin --glob=refs/projectash/pr/*`.
-- `unpushed`: `rev-list --count origin/<b>..HEAD` if `origin/<b>` exists, else `None`. `diverged`: `origin/<b>` exists and
-  both `HEAD..origin/<b>` and `origin/<b>..HEAD` are non-zero.
-- `dirty`: line count of `git status --porcelain`. `op`: under `git rev-parse --git-dir`, `rebase-merge/` or `rebase-apply/` → Rebase,
-  `MERGE_HEAD` → Merge, `CHERRY_PICK_HEAD` → CherryPick.
-- `merged` (§7.7): (`pr.state == Merged` **and** `pr.head_oid == tip`), or `has_work && (ahead == 0 || git cherry origin/<base>
-  HEAD has no '+' line)`. `has_work = ahead > 0 || reflog of refs/heads/<b> has > 1 entry`, so a fresh branch isn't merged. A PR
-  merged at an older tip (commits added since) is not merged.
-- `is_safe_to_remove`: reasons `N dirty files`, `<op> in progress`, `N commits exist only here` (`local_only`, when not merged).
-  `Ok` only if there are none. done, drop (M5) and gc (M7) all use it.
-- `net = true`: call `gh::pr_for_branch` in parallel and `store` the results. `net = false`: use `gh::cached`. `status` uses
+  --remotes=origin` (no review refs). `in_review_ref`: review projects only (`pr = N` in project.toml), HEAD is an ancestor of
+  `refs/projectash/pr/<N>`.
+- `branch` is the branch checked out (`None` = detached). `unpushed`: `rev-list --count origin/<branch>..HEAD` if that exists,
+  else `None` (always `None` when detached). `diverged`: it exists and both sides are non-zero.
+- `dirty`: entries of `git status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none` (explicit flags beat user
+  config). `blockers`: `N files marked assume-unchanged` / `N files marked skip-worktree` (`git ls-files -v -s -z`: lowercase
+  tag / `S`), and per initialized submodule (recursively) `submodule <path>: N dirty files`, `…: N commits not on its remote`
+  (`rev-list --count HEAD --branches --not --remotes`), `…: <op> in progress`. `op`: under the git dir, `rebase-merge/` or
+  `rebase-apply/` → Rebase, `MERGE_HEAD` → Merge, `CHERRY_PICK_HEAD` → CherryPick. All of this is `model/safety.rs::scan`.
+- `merged` (§7.7, display and UX only, never authorizes a delete): `ahead == 0` and the tip is not on `origin/<base>`'s
+  first-parent line (it came in through a merge commit), or the PR (from `gh pr list --head <b> --base <base>`, same repo, not a
+  fork) is merged with `head_oid == tip`. No `git cherry`, no reflog heuristics; a fresh branch shows "no changes".
+- `is_safe_to_remove(&state, Cleanup::Done | Cleanup::Drop)`: reasons `N dirty files`, `<op> in progress`, every blocker, and
+  `N commits exist only here` (`local_only`, unless merged, or `Done` with `in_review_ref`). `Ok` only if there are none.
+  Removal order for done/drop (gc deletes branches only): check → hooks → `recheck(&state)` → `preserve(mirror, project, repo,
+  &state.path)` → `git worktree remove` → `delete_merged_branch(mirror, project, repo, branch, base)` after a fetch.
+- `net = true`: call `gh::pr_for_branch` in parallel and `store` the results (under `prs.lock`). `net = false`: use the cache
+  (keyed `<mirror>#<branch>:<base>`). `status` uses
   net unless `--no-fetch`. `ls` never touches the network (SPEC §11.3 updated: ls/board show cached PR state).
 - ProjectSummary: `touched` = max(notes.md mtime, newest worktree HEAD reflog mtime across repos, else `git log -1 --format=%ct`); `notes_updated` = notes mtime;
   `inbox` = inbox entries with `from == name`; `update_paused` = `repo` in `.projectash/update.toml` if that file exists;
@@ -69,11 +76,13 @@ Next: the first merged → `projectash done <p>`; no projects → `projectash ne
 
 ## 4. done [NAME] [--force] (§7.6)
 `project_name` → load → brain lock → workspace lock → `step("fetching…")` and `git fetch origin --prune` on the project's mirrors
-(no TTL) → gather with `net = true` → `is_safe_to_remove` per repo. If any repo is unsafe and there's no `--force`:
+(no TTL) → gather with `net = true` → `is_safe_to_remove(s, Cleanup::Done)` per repo. If any repo is unsafe and there's no `--force`:
 `error::safety` listing `repo: reason` per line, ending `→ push them, or projectash done <p> --force` (exit 3). With `--force`,
 print the list, and when interactive `confirm(…, false, "--force")`. Then `hooks::run(BeforeDone)`. For each repo:
-`git worktree remove --force <path>` (the safety check already ran; `--force` also handles submodules and untracked build dirs).
-Delete the local branch (`git branch -D`) only if `merged`. Remove the workspace folder. Under the BrainLock, move the project
+`model::recheck(s)?` (anything changed since the check → exit 3), `model::preserve(mirror, project, repo, &s.path)?`, then
+`git worktree remove --force <path>` (`--force` also handles submodules and untracked build dirs), then
+`model::delete_merged_branch(mirror, project, repo, branch, base)?` (ancestry of the fetched `origin/<base>` only; never
+`git branch -D` on `merged`). Remove the workspace folder. Under the BrainLock, move the project
 dir to `projects/_archive/<YYYY-MM-DD>-<name>/`, append `## Closed\n- <date>: merged|not merged; PRs #1, #2` to its notes.md,
 and commit `done(<name>): archived`. Print `archived fix-x`, then `inbox: N entries from fix-x`. Next:
 `projectash triage` if N > 0, else `projectash ls`.
@@ -92,7 +101,7 @@ and commit `done(<name>): archived`. Print `archived fix-x`, then `inbox: N entr
 ## 6. Tests
 views.rs: `status_clean_snapshot` (insta, `env.redact`) · `status_counts_ahead_behind_dirty` · `status_shows_pr_from_gh`
 (stub `pr list` JSON, checks ✓) · `status_json` · `status_rebase_in_progress` · `status_missing_worktree_next_open` ·
-`merged_by_merge` · `merged_by_rebase` (cherry-pick onto remote main) · `merged_by_gh_squash` · `fresh_branch_not_merged` ·
+`merged_by_merge` (a merge commit) · `merged_by_rebase_needs_the_pr` · `merged_by_gh_squash` · `fresh_branch_not_merged` ·
 `ls_columns_names_archived_stale` (`stale_days = 0`) · `ls_makes_no_gh_calls` (`gh_calls()` empty).
 workspace.rs: `done_archives_merged_project` (folder gone, local branch deleted, `_archive/<date>-fix-x/notes.md` has
 `## Closed`) · `done_refuses_unpushed_exit_3` · `done_refuses_dirty_then_force` · `done_safe_when_commits_on_origin` ·

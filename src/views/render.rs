@@ -55,7 +55,7 @@ pub fn render_status(s: &ProjectSummary, now: DateTime<Utc>, o: &Out) -> Vec<Str
         let mut row = vec![
             r.repo.to_string(),
             r.branch.clone().unwrap_or_else(|| "(detached)".into()),
-            r.ahead.to_string(),
+            ahead_cell(r, o),
             if r.behind > 0 {
                 o.paint(Tone::Warn, &behind)
             } else {
@@ -80,6 +80,15 @@ pub fn render_status(s: &ProjectSummary, now: DateTime<Utc>, o: &Out) -> Vec<Str
         lines.push(format!(" {}", foot.join(&dot)));
     }
     lines
+}
+
+/// `3`, or `3 ⇅` when the branch and its remote branch have both moved (needs reconciling).
+fn ahead_cell(r: &RepoState, o: &Out) -> String {
+    if r.diverged {
+        o.paint(Tone::Warn, &format!("{} {}", r.ahead, o.sym(Sym::Diverged)))
+    } else {
+        r.ahead.to_string()
+    }
 }
 
 fn local_cell(r: &RepoState, o: &Out) -> String {
@@ -143,13 +152,37 @@ pub fn next_for(s: &ProjectSummary) -> String {
             r.repo, r.behind, r.base
         );
     }
+    // A diverged or detached repo needs a person first: a plain push would refuse or push nothing.
+    if let Some(r) = s.repos.iter().find(|r| r.diverged) {
+        return format!(
+            "{} has diverged from origin/{}: reconcile it, then projectash push",
+            r.repo,
+            r.branch.as_deref().unwrap_or_default()
+        );
+    }
+    let on_branch = |r: &&RepoState| r.present && r.branch.is_some();
+    if let Some(r) = s
+        .repos
+        .iter()
+        .find(|r| r.present && r.branch.is_none() && r.local_only > 0)
+    {
+        return format!(
+            "{} has commits on a detached HEAD: switch it to a branch, then projectash status",
+            r.repo
+        );
+    }
     if s.repos
         .iter()
+        .filter(on_branch)
         .any(|r| r.unpushed.map_or(r.ahead > 0, |n| n > 0))
     {
         return "projectash push".into();
     }
-    if s.repos.iter().any(|r| r.ahead > 0 && r.pr.is_none()) {
+    if s.repos
+        .iter()
+        .filter(on_branch)
+        .any(|r| r.ahead > 0 && r.pr.is_none())
+    {
         return "projectash pr".into();
     }
     "projectash resume".into()
@@ -198,9 +231,15 @@ pub fn render_ls(ps: &[ProjectSummary], now: DateTime<Utc>, o: &Out) -> Vec<Stri
     table(&rows).into_iter().map(|l| format!(" {l}")).collect()
 }
 
+/// `1 open 1 dr`, `✓ merged`, `no changes` (no PR and no commits beyond base: SPEC §7.7 never calls
+/// that merged), or `—`.
 fn prs_cell(p: &ProjectSummary, o: &Out) -> String {
     if p.merged {
         return o.paint(Tone::Ok, &format!("{} merged", o.sym(Sym::Ok)));
+    }
+    let nothing = |r: &RepoState| r.pr.is_none() && r.ahead == 0 && !r.tip.is_empty();
+    if !p.repos.is_empty() && p.repos.iter().filter(|r| r.present).all(nothing) {
+        return o.paint(Tone::Dim, "no changes");
     }
     let count = |st: PrState| {
         p.repos
@@ -266,7 +305,9 @@ mod tests {
             behind: 0,
             unpushed: Some(0),
             local_only: 0,
+            in_review_ref: false,
             dirty: 0,
+            blockers: Vec::new(),
             diverged: false,
             merged: false,
             op: None,
@@ -380,6 +421,23 @@ mod tests {
     }
 
     #[test]
+    fn status_shows_diverged() {
+        let mut a = repo("web");
+        a.ahead = 2;
+        a.unpushed = Some(1);
+        a.diverged = true;
+        let s = project("fix-x", vec![a]);
+        let out = render_status(&s, now(), &Out::default());
+        assert!(out[3].contains(" 2 ⇅ "), "{}", out[3]);
+        let ascii = Out {
+            ascii: true,
+            ..Default::default()
+        };
+        let out = render_status(&s, now(), &ascii);
+        assert!(out[3].contains(" 2 ! "), "{}", out[3]);
+    }
+
+    #[test]
     fn status_ascii_snapshot() {
         let mut a = repo("web");
         a.ahead = 1;
@@ -424,6 +482,23 @@ mod tests {
         assert_eq!(next_for(&s), "projectash resume");
         s.repos[0].unpushed = Some(1);
         assert_eq!(next_for(&s), "projectash push");
+
+        // Never a plain push for a diverged or detached repo.
+        s.repos[0].diverged = true;
+        assert_eq!(
+            next_for(&s),
+            "web has diverged from origin/ash/fix-x: reconcile it, then projectash push"
+        );
+        let mut s = project("fix-x", vec![repo("web")]);
+        s.repos[0].branch = None;
+        s.repos[0].ahead = 1;
+        s.repos[0].local_only = 1;
+        assert_eq!(
+            next_for(&s),
+            "web has commits on a detached HEAD: switch it to a branch, then projectash status"
+        );
+        s.repos[0].local_only = 0;
+        assert_eq!(next_for(&s), "projectash resume");
     }
 
     #[test]

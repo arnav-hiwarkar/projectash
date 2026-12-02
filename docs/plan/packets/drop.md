@@ -14,9 +14,9 @@ dispatch arm. tests/cli/drop.rs (new) + its line in tests/cli.rs.
 
 ## Behaviour
 Needs a project containing REPO (else error listing its repos). Brain lock, then workspace lock. `repo_state` →
-`is_safe_to_remove`; unsafe without `--force` → `error::safety` listing reasons + `→ push first, or projectash drop REPO --force`
-(exit 3, also with `-y`); with `--force` and interactive, `confirm(…, Some(false), "--force")`. `git worktree remove --force <path>`;
-keep the branch. Remove `[repos.<r>]` from project.toml with `config::edit`; commit `drop(<p>): <r>`; `refresh`.
+`is_safe_to_remove(&s, Cleanup::Drop)`; unsafe without `--force` → `error::safety` listing reasons + `→ push first, or projectash drop REPO --force`
+(exit 3, also with `-y`); with `--force` and interactive, `confirm(…, Some(false), "--force")`. `model::recheck(&s)?`,
+`model::preserve(&mirror, &p.name, &repo, &s.path)?`, then `git worktree remove --force <path>`; keep the branch. Remove `[repos.<r>]` from project.toml with `config::edit`; commit `drop(<p>): <r>`; `refresh`.
 
 ## Tests (tests/cli/drop.rs)
 `drop_refuses_unpushed_then_force` · `drop_clean_pushed_repo` (AGENTS.md no longer lists it; branch kept in the mirror) ·

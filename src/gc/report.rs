@@ -15,7 +15,8 @@ pub struct GcReport {
     pub merged: Vec<String>,
     /// Stale projects that are not merged.
     pub stale: Vec<String>,
-    /// Local branches and review refs `gc --apply` deletes.
+    /// Local branches and review refs `gc --apply` deletes. A branch is listed only when its tip is an
+    /// ancestor of `origin/<base>`; `--apply` deletes it with `model::delete_merged_branch`.
     pub branches: Vec<BranchItem>,
     /// Disk use per workspace and per mirror.
     pub disk: Vec<DiskItem>,
@@ -89,12 +90,6 @@ pub fn big_children(path: &Path, min: u64) -> Vec<(PathBuf, u64)> {
         .collect();
     big.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     big
-}
-
-/// A local branch is safe to delete when it is an ancestor of the default branch or has no
-/// commits outside origin (the `is_safe_to_remove` evidence rule).
-pub fn branch_safe(ancestor_of_default: bool, outside_origin: u32) -> bool {
-    ancestor_of_default || outside_origin == 0
 }
 
 /// The text view: `merged`, `stale`, `branches`, `disk`, each omitted when empty.
@@ -209,14 +204,6 @@ mod tests {
                 ("mid".into(), 500)
             ]
         );
-    }
-
-    #[test]
-    fn branch_safe_table() {
-        assert!(branch_safe(true, 0));
-        assert!(branch_safe(true, 3));
-        assert!(branch_safe(false, 0));
-        assert!(!branch_safe(false, 1));
     }
 
     #[test]

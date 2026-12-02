@@ -17,12 +17,14 @@ use crate::model::{Checks, Pr, PrState};
 /// Cached PRs keyed by [`cache_key`].
 pub type PrCache = BTreeMap<String, Pr>;
 
-/// The first PR in `gh pr list --json number,url,state,isDraft,statusCheckRollup,headRefOid`
-/// output; `[]` is `None`.
-pub fn parse_pr_list(json: &str) -> Result<Option<Pr>> {
+/// The first PR in `gh pr list --json <PR_FIELDS>` output whose base is `base` and whose head is a
+/// branch of the same repo (not a fork's branch of the same name); none of those is `None`.
+pub fn parse_pr_list(json: &str, base: &str) -> Result<Option<Pr>> {
     let list: Vec<Value> = serde_json::from_str(json)
         .context("could not parse `gh pr list --json` output; check that gh is up to date")?;
-    let Some(item) = list.first() else {
+    let Some(item) = list.iter().find(|i| {
+        i["baseRefName"].as_str() == Some(base) && i["isCrossRepository"].as_bool() != Some(true)
+    }) else {
         return Ok(None);
     };
     let number = item["number"]
@@ -82,9 +84,10 @@ pub fn rollup(items: &[Value]) -> Checks {
     }
 }
 
-/// `"<mirror>#<branch>"`.
-pub fn cache_key(mirror: &Path, branch: &str) -> String {
-    format!("{}#{branch}", mirror.display())
+/// `"<mirror>#<branch>:<base>"` (`:` can't occur in a branch name). The base is part of the key, so
+/// a PR looked up for one base is never read back for another.
+pub fn cache_key(mirror: &Path, branch: &str, base: &str) -> String {
+    format!("{}#{branch}:{base}", mirror.display())
 }
 
 /// Bad or empty JSON gives an empty cache.
@@ -125,7 +128,12 @@ mod tests {
     use serde_json::json;
 
     fn pr(json: &str) -> Pr {
-        parse_pr_list(json).unwrap().unwrap()
+        parse_pr_list(
+            &json.replace(r#""state""#, r#""baseRefName":"main","state""#),
+            "main",
+        )
+        .unwrap()
+        .unwrap()
     }
 
     #[test]
@@ -167,16 +175,32 @@ mod tests {
 
     #[test]
     fn parse_empty_list() {
-        assert_eq!(parse_pr_list("[]").unwrap(), None);
-        assert_eq!(parse_pr_list(" [ ]\n").unwrap(), None);
+        assert_eq!(parse_pr_list("[]", "main").unwrap(), None);
+        assert_eq!(parse_pr_list(" [ ]\n", "main").unwrap(), None);
+    }
+
+    #[test]
+    fn parse_skips_other_bases_and_forks() {
+        let json = r#"[
+            {"number":1,"url":"a","state":"MERGED","baseRefName":"release","headRefOid":"x"},
+            {"number":2,"url":"b","state":"MERGED","baseRefName":"main","isCrossRepository":true,"headRefOid":"x"},
+            {"number":3,"url":"c","state":"OPEN","baseRefName":"main","isCrossRepository":false,"headRefOid":"x"}
+        ]"#;
+        let num = |base: &str| parse_pr_list(json, base).unwrap().map(|p| p.number);
+        assert_eq!(num("main"), Some(3));
+        assert_eq!(num("release"), Some(1));
+        assert_eq!(num("dev"), None);
+        // No baseRefName: no evidence of the base, so no PR.
+        let bare = r#"[{"number":4,"url":"d","state":"MERGED"}]"#;
+        assert_eq!(parse_pr_list(bare, "main").unwrap(), None);
     }
 
     #[test]
     fn parse_bad_json_errors() {
-        assert!(parse_pr_list("").is_err());
-        assert!(parse_pr_list("not json").is_err());
-        assert!(parse_pr_list("{}").is_err());
-        assert!(parse_pr_list(r#"[{"url":"u"}]"#).is_err());
+        assert!(parse_pr_list("", "main").is_err());
+        assert!(parse_pr_list("not json", "main").is_err());
+        assert!(parse_pr_list("{}", "main").is_err());
+        assert!(parse_pr_list(r#"[{"url":"u","baseRefName":"main"}]"#, "main").is_err());
     }
 
     #[test]
@@ -228,8 +252,12 @@ mod tests {
 
     #[test]
     fn cache_round_trip() {
-        let key = cache_key(Path::new("/s/repos/app.git"), "feat/x");
-        assert_eq!(key, "/s/repos/app.git#feat/x");
+        let key = cache_key(Path::new("/s/repos/app.git"), "feat/x", "main");
+        assert_eq!(key, "/s/repos/app.git#feat/x:main");
+        assert_ne!(
+            key,
+            cache_key(Path::new("/s/repos/app.git"), "feat/x", "dev")
+        );
         let mut cache = PrCache::new();
         cache.insert(
             key.clone(),
@@ -332,30 +360,26 @@ where
     Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 
-/// The PR for `branch` (gh resolves the repo from `dir`'s origin). `Ok(None)`: no PR, or no gh.
-/// `Err`: gh failed or printed something unparseable.
-pub fn lookup_pr(dir: &Path, branch: &str) -> Result<Option<Pr>> {
+/// The fields `lookup_pr` asks gh for.
+pub const PR_FIELDS: &str =
+    "number,url,state,isDraft,statusCheckRollup,headRefOid,baseRefName,isCrossRepository";
+
+/// The newest PR from `branch` of this repo into `base` (gh resolves the repo from `dir`'s origin).
+/// `Ok(None)`: no PR, or no gh. `Err`: gh failed or printed something unparseable.
+pub fn lookup_pr(dir: &Path, branch: &str, base: &str) -> Result<Option<Pr>> {
     let args = [
-        "pr",
-        "list",
-        "--head",
-        branch,
-        "--state",
-        "all",
-        "--limit",
-        "1",
-        "--json",
-        "number,url,state,isDraft,statusCheckRollup,headRefOid",
+        "pr", "list", "--head", branch, "--base", base, "--state", "all", "--limit", "20",
+        "--json", PR_FIELDS,
     ];
     match run(dir, args)? {
-        Some(json) => parse_pr_list(&json),
+        Some(json) => parse_pr_list(&json, base),
         None => Ok(None),
     }
 }
 
 /// [`lookup_pr`], except a gh failure warns once per process and gives `Ok(None)`.
-pub fn pr_for_branch(dir: &Path, branch: &str) -> Result<Option<Pr>> {
-    lookup_pr(dir, branch).or_else(|e| {
+pub fn pr_for_branch(dir: &Path, branch: &str, base: &str) -> Result<Option<Pr>> {
+    lookup_pr(dir, branch, base).or_else(|e| {
         warn_once(&e);
         Ok(None)
     })
@@ -379,7 +403,9 @@ fn load_at(path: &Path) -> PrCache {
         .unwrap_or_default()
 }
 
+/// Read, merge and atomically write under `prs.lock`, so concurrent refreshes keep each other's entries.
 fn store_at(path: &Path, entries: &[(String, Option<Pr>)]) -> Result<()> {
+    let _lock = crate::lock::pr_cache(path)?;
     let mut cache = load_at(path);
     for (key, pr) in entries {
         match pr {
@@ -399,9 +425,9 @@ pub fn load_cache() -> PrCache {
     cache_path().map(|p| load_at(&p)).unwrap_or_default()
 }
 
-/// The cached PR for `branch` of `mirror`.
-pub fn cached(mirror: &Path, branch: &str) -> Option<Pr> {
-    load_cache().remove(&cache_key(mirror, branch))
+/// The cached PR for `branch` of `mirror` into `base`.
+pub fn cached(mirror: &Path, branch: &str, base: &str) -> Option<Pr> {
+    load_cache().remove(&cache_key(mirror, branch, base))
 }
 
 /// Merge fresh lookups into the cache: `Some` replaces the entry, `None` (gh says no PR) removes it.
@@ -420,8 +446,8 @@ mod wiring_tests {
     fn checks_from_cache() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("state/prs.json");
-        let key = cache_key(Path::new("/s/repos/app.git"), "fix-x");
-        let other = cache_key(Path::new("/s/repos/lib.git"), "fix-x");
+        let key = cache_key(Path::new("/s/repos/app.git"), "fix-x", "main");
+        let other = cache_key(Path::new("/s/repos/lib.git"), "fix-x", "main");
         let pr = Pr {
             number: 88,
             url: "https://github.com/o/app/pull/88".into(),

@@ -17,8 +17,7 @@ fn two_spaces() -> (Env, PathBuf, PathBuf) {
     let fix = hand_workspace(&env, &alpha, "alpha", "fix-x", &["app"]);
     let app = fix.join("app");
     ws::commit(&env, &app, "a.txt", "1");
-    env.git(&app, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
-    ws::fetch(&env, &alpha, "app");
+    ws::merge_pr(&env, &alpha, &app, "app");
     let wip = hand_workspace(&env, &beta, "beta", "wip", &["lib"]);
     ws::commit(&env, &wip.join("lib"), "b.txt", "1");
     fs::write(wip.join("lib/scratch.txt"), "x").unwrap();

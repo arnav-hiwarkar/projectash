@@ -89,6 +89,38 @@ pub fn fetch(env: &Env, code_root: &Path, repo: &str) {
     env.git(&mirror, &["fetch", "-q", "origin", "--prune"]);
 }
 
+/// Merge the worktree's HEAD into the remote's main with a merge commit (GitHub's merge button), via
+/// a temporary remote branch and a scratch clone, then fetch the mirror.
+pub fn merge_pr(env: &Env, code_root: &Path, dir: &Path, repo: &str) {
+    env.git(dir, &["push", "-q", "origin", "HEAD:refs/heads/pr-merge"]);
+    let url = format!(
+        "file://{}",
+        env.root
+            .join("remotes")
+            .join(format!("{repo}.git"))
+            .display()
+    );
+    let scratch = tempfile::tempdir_in(&env.root).expect("scratch dir");
+    let work = scratch.path().join("w");
+    env.git(
+        &env.root,
+        &["clone", "-q", &url, &work.display().to_string()],
+    );
+    env.git(
+        &work,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge pull request",
+            "origin/pr-merge",
+        ],
+    );
+    env.git(&work, &["push", "-q", "origin", "main", ":pr-merge"]);
+    fetch(env, code_root, repo);
+}
+
 /// Run git and report whether it succeeded, for commands a test expects to fail (a conflicting rebase).
 pub fn git_status(env: &Env, dir: &Path, args: &[&str]) -> bool {
     std::process::Command::new(env.root.join("bin/git"))

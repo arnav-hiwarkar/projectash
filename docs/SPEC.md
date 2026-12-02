@@ -313,7 +313,7 @@ Write .projectash/, symlinks and context. Run the after_workspace hook (if trust
 
 Rebuild (open on a missing or partial workspace): recreate the missing worktrees from project.toml, using step 3's rules. Never touch worktrees that are already there, except that one the mirror has registered at that path gets the steps after checkout again (upstream config where unset, submodules not yet initialised), so open repairs a failed first run. A missing worktree whose registration is locked is reported with its git -C <mirror> worktree unlock <path> command; it is never unlocked automatically.
 
-Drop (drop REPO): refuse if that worktree is dirty or has unmerged commits (§7.7) unless --force. Otherwise remove the worktree (keeping the branch) and update project.toml and the context.
+Drop (drop REPO): refuse if that worktree is unsafe to remove (§7.6, without the review exception) unless --force. Otherwise keep its commits and remove the worktree as done does (keeping the branch), and update project.toml and the context.
 
 7.3 The overview workspace (work/main)
 Every repo in the space, checked out detached at origin/<default>.
@@ -347,9 +347,9 @@ Summary per repo: updated / already current / skipped / conflict.
 
 done:
 
-Fetch. For each repo, the work is safe when the worktree is clean, no rebase or merge is in progress, and either the branch is merged (§7.7) or every commit on it already exists on origin (any remote branch, or a review project's PR ref). Without such evidence it is unsafe. done, drop and gc share this one rule.
+Fetch. For each repo, the work is safe when the worktree is clean, nothing is hidden from git status, no rebase or merge is in progress, and every commit on HEAD already exists on origin (any remote branch) or the branch is merged (§7.7). Clean is checked with flags that beat the user's git config (git status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none); an index entry marked assume-unchanged or skip-worktree is unsafe; so is an initialized submodule that is dirty or has commits on HEAD or a local branch that none of its remote-tracking refs has (the reason names the submodule). Only done on a review project also accepts HEAD being in that project's own refs/projectash/pr/<n>; no other project's or stale review ref counts. done and drop share this one check (model::is_safe_to_remove), judged on one snapshot of each repo's tip.
 If any repo is unsafe: exit 3 and list the reasons per repo. --force overrides after showing that list (and asking for confirmation when interactive).
-Run the before_done hook. Remove the worktrees. Delete local branches only if merged (the branches stay on the remote). Delete the workspace folder.
+Run the before_done hook. Then for each repo: re-read tip, branch, dirty files and any operation in progress and stop (exit 3) if anything changed since the check (model::recheck); record the worktree's HEAD, and the tips of commits only its HEAD reflog or per-worktree refs reach, under refs/projectash/archive/<project>/<repo>/<n> (model::preserve: git update-ref with an empty old value, so no ref is overwritten); remove the worktree. Delete a local branch only when its tip is an ancestor of the freshly fetched refs/remotes/origin/<base> (model::delete_merged_branch: ancestry only, never cherry or PR evidence; commits only its reflog reaches are archived first; git update-ref -d <ref> <tip>, so a branch that moved is kept). The branches stay on the remote. Delete the workspace folder. Forced or not, no commit is lost: archived refs keep it, and gc never deletes them.
 Move the brain folder to projects/_archive/<date>-<name>/ and append a ## Closed line to notes (date, PRs, merged state). save.
 Report the inbox entries from this project and whether notes' Next steps looked stale, and suggest triage.
 
@@ -357,22 +357,23 @@ rename is deferred to after v1 (§20).
 
 7.7 Merged detection
 
-A project branch counts as merged into its base when any of these hold:
+Merged is for display and UX only: the status, ls and board badge, the → done hint, and whether done needs --force when commits exist only locally (preserve keeps them either way). It never authorizes deleting a ref (§7.6). A project branch counts as merged into its base when either holds:
 
-gh reports the PR for that branch as merged and the PR's head commit is the current local tip (if commits were added after the merge, it is not merged);
-git merge-base --is-ancestor <branch> origin/<base> (normal merge or fast-forward);
-git cherry origin/<base> <branch> lists no + lines (rebase merges; squash merges are caught by (1)).
+the tip is an ancestor of origin/<base> and reached it through a merge commit (it is not on origin/<base>'s first-parent line);
+gh reports a merged PR from this branch of this repo (not a fork) into this base (gh pr list --head <branch> --base <base>, baseRefName checked), and its head commit is the current local tip (if commits were added after the merge, it is not merged). Squash and rebase merges are caught here. The PR cache is keyed by mirror, branch and base, and refreshed under a lock (prs.lock) so concurrent refreshes keep each other's entries.
+
+A branch with no commits beyond base (fresh, or its tip on base's first-parent line after a fast-forward) shows "no changes", not merged. No git cherry, no reflog heuristics (§22).
 
 status, board and gc show merged projects and suggest done.
 
 7.8 Edge cases the implementation must handle
 Workspace folder deleted by hand: sync/doctor prune it; open rebuilds it.
 Space root moved: repair is after v1 (§20); until then, move it back, or run git worktree repair by hand and then projectash doctor --fix (which recreates symlinks and contexts).
-Branch deleted on the remote after merge: expected; treated as merged if (1) or (2) holds.
+Branch deleted on the remote after merge: expected; merged as §7.7 says.
 Force-pushed remote branch (a teammate rewrote it): status shows diverged from origin; never auto-resolved.
 Base branch renamed (master → main): sync re-detects the default and warns; project.toml bases are not silently changed.
 LFS: works if git-lfs is installed (a doctor check is in §20).
-Detached HEAD or an in-progress rebase made by hand inside a project worktree: status shows it; update refuses until it's resolved.
+Detached HEAD or an in-progress rebase made by hand inside a project worktree: status shows it (never suggesting a plain push); update refuses until it's resolved. A worktree on another branch is compared with that branch's own remote branch; a diverged one shows ⇅ and is not offered a plain push either.
 Two projectash processes at once (e.g. two agents): workspace and brain locks serialize writes (§16.3).
 8. Working across repos
 8.1 run
@@ -580,7 +581,7 @@ hardware-encoding · artcraft · feature · 6d · notes updated 1d ago
  project                  blueprint  repos  ↑   local  PRs          touched
  hardware-encoding        feature    3      8   ● 1    1 open 1 dr  1d
  blur-edge                fix        1      1   clean  ✓ merged     2d   → done
- review-effectcraft-412   review     1      0   clean  —            21d  stale
+ review-effectcraft-412   review     1      0   clean  no changes   21d  stale
 
 --names prints names only (used by shell completion). --stale shows only stale or merged projects. ls and board never touch the network: PR state comes from a cache in $XDG_STATE_HOME/projectash/prs.json that status, sync and done refresh.
 
@@ -644,7 +645,7 @@ Publishing commands (push, pr, repo create) are explicit and never run implicitl
 Hook trust: a hook runs only if its absolute path and the sha256 of its content are in the user config's [trust]. The first time (or after any change), interactive runs show the script and ask; non-interactive runs skip it with a warning naming projectash doctor --fix / the trust prompt. This matters because brains can be cloned from teammates.
 Secret guard in learn, note and the triage prompt (§10.4).
 Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes, mirror membership changes and worktree creation; on $XDG_STATE_HOME/projectash/locks/<space>/<project>.lock for workspace operations; and on <config dir>/config.lock for user-config writes. Lock order is always brain → workspace. Read commands never lock.
-Reflog: mirrors keep core.logAllRefUpdates, so git reflog can recover anything projectash rewrote.
+Reflog: mirrors keep core.logAllRefUpdates, so git reflog can recover anything projectash rewrote. Before a worktree is removed, its HEAD and any commits only its reflog reaches are kept under refs/projectash/archive/ (§7.6).
 15. Maintenance
 15.1 doctor [--fix]
 
@@ -654,7 +655,7 @@ Checks: git ≥ 2.38; gh present and logged in (optional features listed if not)
 
 15.2 gc [--apply]
 
-Reports: merged projects (→ done), stale projects, worktrees belonging to archived projects, local branches already merged, disk use per workspace (top folders such as target/ and node_modules/) and per mirror. --apply does only safe things: prune, delete merged local branches with no worktree, git gc --auto on mirrors. It never deletes a workspace with unmerged work.
+Reports: merged projects (→ done), stale projects, worktrees belonging to archived projects, local branches already merged, disk use per workspace (top folders such as target/ and node_modules/) and per mirror. --apply does only safe things: prune, delete local branches with no worktree whose tip is an ancestor of origin/<base> (model::delete_merged_branch; merged in the §7.7 display sense is not enough), git gc --auto on mirrors. It never deletes a workspace or an archive ref.
 
 15.3 Background sync
 v1 has no schedule command (it is in §20). The automation interface is projectash sync --all --quiet. doctor and setup print the line to add yourself: */30 * * * * <path to projectash> sync --all --quiet >> $XDG_STATE_HOME/projectash/sync.log 2>&1. Not a daemon; nothing stays resident.
@@ -852,3 +853,4 @@ TUI actions: should the TUI call core functions directly? (Answer: no. It reads 
 Who may hold locks together? (Answer: brain → workspace, never the reverse; mirror membership and worktree creation take the brain lock and re-read space.toml.)
 What makes a folder a brain? (Answer: it is the top of its own git repo (git rev-parse --show-toplevel is the folder), its projectash.toml parses, and it has a commit. init and instance add refuse a folder inside another repo. init finishes any partial state (empty folder, a fresh .git, projectash.toml without a repo) and always makes the first commit, whatever git.autocommit says, before registering.)
 Does every view end with a → next line, even when it has nothing urgent to suggest (recall with hits)? (Answer: yes, the AGENTS.md rule wins over M3 §3. --json next carries the same command, null only where the text view prints none. learn and note stay terse confirmations, not views.)
+What may authorize deleting a branch or removing a worktree? (Answer: only facts that cannot be wrong about unpublished work. A review of the first state packet found ten ways the old evidence passed while work existed nowhere else: git cherry matches patches whitespace-blind; a reflog longer than one entry is not work that landed; gh can report a PR for the same branch name into another base or from a fork, and a cache keyed by branch alone replays it; any refs/projectash/pr/* (another project's, or stale) counted as published; git status obeys config that hides files (status.showUntrackedFiles, submodule ignore, assume-unchanged, skip-worktree) and never looks inside submodules; commits reachable only from a detached HEAD or the HEAD reflog die with the worktree; a commit made between the check and the removal was never seen; and concurrent cache writes dropped entries. So heuristics no longer authorize anything: merged is display only; a branch is deleted only when its tip is an ancestor of freshly fetched origin/<base>; the dirty check uses explicit flags and recurses into submodules; the check runs on one snapshot and is re-read right before removal; and preserve archives every commit the worktree alone reaches under refs/projectash/archive/, so even --force loses no commit. §7.6–7.7.)
