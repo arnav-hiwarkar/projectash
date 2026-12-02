@@ -1,0 +1,23 @@
+---
+source: tests/cli/resume.rs
+expression: redact_ages(&env.redact(&out))
+---
+# fix-x · demo
+
+fix · <AGE> old · notes updated <AGE> ago
+
+## Status
+
+- [<DATE>] crash reproduced
+
+## Repos
+
+- app: branch fix-x, ↑1 ↓0 vs main, clean
+
+## Commits
+
+### app
+
+- fix the crash
+
+→ projectash push
