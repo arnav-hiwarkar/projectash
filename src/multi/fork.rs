@@ -12,7 +12,7 @@ use crate::cli::{ForkArgs, ReviewArgs};
 use crate::config::Name;
 use crate::context::repo_slug;
 use crate::locate::App;
-use crate::workspace::{NewSpec, Project, Start, launch, refresh, spawn};
+use crate::workspace::{NewSpec, Project, Start, Via, launch, name_taken, refresh, spawn};
 use crate::{blueprint, brain, error, gh, git, lock, paths};
 
 /// `fork [NEW] [--open]`: a sibling of the current project, its branches started from the parent's.
@@ -23,15 +23,12 @@ pub fn fork(app: &App, a: &ForkArgs) -> Result<()> {
         error::usage("fork needs a project: run it inside a project's workspace, or pass -C DIR")
     })?;
     let pp = Project::load(space, &parent)?;
+    let repos: Vec<Name> = pp.cfg.repos.keys().cloned().collect();
     let name = match &a.new {
         Some(n) => n.clone(),
-        None => fork_name(&parent, |n| {
-            n.parse::<Name>().map_or(true, |n| {
-                space.project_dir(&n).exists() || space.workspace(&n).symlink_metadata().is_ok()
-            })
-        })
-        .parse()
-        .map_err(error::usage)?,
+        None => fork_name(&parent, |n| name_taken(space, &repos, n))
+            .parse()
+            .map_err(error::usage)?,
     };
     let mut starts = BTreeMap::new();
     for (r, x) in &pp.cfg.repos {
@@ -47,7 +44,7 @@ pub fn fork(app: &App, a: &ForkArgs) -> Result<()> {
     }
     let spec = NewSpec {
         name: name.clone(),
-        repos: pp.cfg.repos.keys().cloned().collect(),
+        repos,
         deps: false,
         blueprint: blueprint::find(inst, Some(space), &pp.cfg.blueprint)?,
         branch: Some(name.to_string()),
@@ -61,6 +58,7 @@ pub fn fork(app: &App, a: &ForkArgs) -> Result<()> {
         forked_from: Some(parent.clone()),
         extra_vars: Vec::new(),
         reuse_branch: false,
+        via: Via::Fork,
     };
     let p = spawn(app, inst, space, &spec)?;
 
@@ -144,7 +142,8 @@ pub fn pr_vars(repo: &Name, pr: u64, meta: PrMeta) -> Vec<(String, String)> {
     ]
 }
 
-/// `review REPO PR [--open]`: project `review-<repo>-<pr>` on the PR's head.
+/// `review REPO PR [--open]`: project `review-<repo>-<pr>` on the PR's head; `-2`, `-3`… when that name,
+/// or its branch, is taken (a review made again after `done` keeps its unmerged local branch).
 pub fn review(app: &App, a: &ReviewArgs) -> Result<()> {
     let inst = app.instance()?;
     let space = app.space()?;
@@ -154,7 +153,16 @@ pub fn review(app: &App, a: &ReviewArgs) -> Result<()> {
             a.repo, space.name
         )));
     };
-    let name: Name = review_name(&a.repo, a.pr).parse().map_err(error::usage)?;
+    let repos = [a.repo.clone()];
+    let first = review_name(&a.repo, a.pr);
+    let taken = |n: &str| name_taken(space, &repos, n);
+    let name: Name = if taken(&first) {
+        fork_name(&first, taken)
+    } else {
+        first
+    }
+    .parse()
+    .map_err(error::usage)?;
     let meta = if gh::available() {
         app.out.step(&format!("reading PR #{} from GitHub…", a.pr));
         let slug = repo_slug(&rc.url);
@@ -183,7 +191,7 @@ pub fn review(app: &App, a: &ReviewArgs) -> Result<()> {
     };
     let spec = NewSpec {
         name: name.clone(),
-        repos: vec![a.repo.clone()],
+        repos: repos.to_vec(),
         deps: false,
         blueprint: blueprint::find(inst, Some(space), "review")?,
         branch: None,
@@ -192,6 +200,7 @@ pub fn review(app: &App, a: &ReviewArgs) -> Result<()> {
         forked_from: None,
         extra_vars: pr_vars(&a.repo, a.pr, meta),
         reuse_branch: false,
+        via: Via::Review,
     };
     let p = spawn(app, inst, space, &spec)?;
     if a.open {

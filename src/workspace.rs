@@ -16,7 +16,7 @@ pub use refresh::refresh;
 pub use spawn::add;
 pub use spawn::new;
 pub use spawn::open;
-pub use spawn::{NewSpec, Start, launch, spawn};
+pub use spawn::{NewSpec, Start, Via, launch, name_taken, spawn};
 
 use std::path::PathBuf;
 

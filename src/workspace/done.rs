@@ -1,8 +1,10 @@
 //! `done [NAME] [--force]` (SPEC §7.6): finish a project. Fetch, refuse (exit 3) when any repo holds work
 //! that exists nowhere else (`model::is_safe_to_remove`), then remove the worktrees and the workspace
 //! folder and move the brain folder to `projects/_archive/<date>-<name>/`. Commits are archived first
-//! (`model::preserve`); a local branch is deleted only when it is in `origin/<base>`. Locks: brain, then
-//! workspace; released around the before_done hook, then taken again and the repos rechecked.
+//! (`model::preserve`); a local branch is deleted only when it is in `origin/<base>`. A git repo anywhere
+//! in the workspace that isn't one of the project's worktrees (or their submodules) stops done, even with
+//! `--force`: it isn't projectash's to delete. Locks: brain, then workspace; released around the
+//! before_done hook, then taken again and everything checked again.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use chrono::{Local, NaiveDate};
 
 use super::Project;
+use super::spawn::links_into;
 use crate::cli::DoneArgs;
 use crate::config::Name;
 use crate::hooks::{self, Event};
@@ -27,10 +30,10 @@ pub fn done(app: &App, a: &DoneArgs) -> Result<()> {
     let p = Project::load(&space, &name)?;
     let ws_lock = lock::workspace(&space.name, &p.name)?;
 
+    refuse_foreign(&space, &p, "")?;
     fetch(app, &space, &p, a.force)?;
     let summary = model::project(app, &space, &p, true)?;
-    let strays = stray_checkouts(&p)?;
-    let mut problems: Vec<(String, String)> = summary
+    let problems: Vec<(String, String)> = summary
         .repos
         .iter()
         .filter_map(|s| {
@@ -40,9 +43,6 @@ pub fn done(app: &App, a: &DoneArgs) -> Result<()> {
         })
         .flat_map(|(s, why)| why.into_iter().map(|w| (s.repo.to_string(), w)))
         .collect();
-    for stray in &strays {
-        problems.push((stray.clone(), "not one of the project's repos".into()));
-    }
     if !problems.is_empty() {
         let list = problem_lines(&problems);
         if !a.force {
@@ -69,7 +69,8 @@ pub fn done(app: &App, a: &DoneArgs) -> Result<()> {
     let l = lock::brain(&inst.root)?;
     let p = Project::load(&space, &name)?;
     let _ws_lock = lock::workspace(&space.name, &p.name)?;
-    unchanged(&p, &summary, &strays)?;
+    refuse_foreign(&space, &p, " (added during before_done)")?;
+    unchanged(&p, &summary)?;
 
     remove_worktrees(&space, &p, &summary)?;
     if p.ws.symlink_metadata().is_ok() {
@@ -149,10 +150,10 @@ fn fetch(app: &App, space: &Space, p: &Project, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// After the before_done hook, with the locks taken again: refuse (exit 3) if the project's repos or
-/// the stray checkouts differ from what the safety check saw, or any repo moved (`model::recheck`).
-/// Nothing is removed until every repo passes.
-fn unchanged(p: &Project, summary: &ProjectSummary, strays: &[String]) -> Result<()> {
+/// After the before_done hook, with the locks taken again: refuse (exit 3) if the project's repos differ
+/// from what the safety check saw, or any repo moved (`model::recheck`). Nothing is removed until every
+/// repo passes.
+fn unchanged(p: &Project, summary: &ProjectSummary) -> Result<()> {
     let now: BTreeSet<&Name> = p.cfg.repos.keys().collect();
     let then: BTreeSet<&Name> = summary.repos.iter().map(|s| &s.repo).collect();
     if now != then {
@@ -161,46 +162,68 @@ fn unchanged(p: &Project, summary: &ProjectSummary, strays: &[String]) -> Result
             p.name, p.name
         )));
     }
-    let new: Vec<String> = stray_checkouts(p)?
-        .into_iter()
-        .filter(|s| !strays.contains(s))
-        .collect();
-    if !new.is_empty() {
-        return Err(error::safety(format!(
-            "new git checkouts in {} during before_done ({}); nothing was removed → move them out, then run projectash done {} again",
-            paths::contract(&p.ws),
-            new.join(", "),
-            p.name
-        )));
-    }
     for s in &summary.repos {
         model::recheck(s)?;
     }
     Ok(())
 }
 
-/// Git checkouts in the workspace folder that aren't project repos: deleting the folder would take them too.
-fn stray_checkouts(p: &Project) -> Result<Vec<String>> {
-    let rd = match std::fs::read_dir(&p.ws) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e).with_context(|| format!("cannot list {}", p.ws.display())),
-    };
-    let mut out = Vec::new();
-    for e in rd {
-        let e = e.with_context(|| format!("cannot list {}", p.ws.display()))?;
-        let Ok(n) = e.file_name().into_string() else {
+/// Refuse (exit 3, `when` added to the message) while `foreign_repos` finds anything: not even `--force`
+/// deletes a repo projectash doesn't own.
+fn refuse_foreign(space: &Space, p: &Project, when: &str) -> Result<()> {
+    let mirrors: Vec<PathBuf> = p
+        .cfg
+        .repos
+        .keys()
+        .filter_map(|r| space.mirror(r).canonicalize().ok())
+        .collect();
+    let found = foreign_repos(&p.ws, &mirrors)?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<String> = found
+        .iter()
+        .map(|f| format!("  {}", paths::contract(f)))
+        .collect();
+    Err(error::safety(format!(
+        "{} holds git repos that projectash doesn't own{when}; nothing was removed:\n{}\n→ move them out, then projectash done {}",
+        paths::contract(&p.ws),
+        list.join("\n"),
+        p.name
+    )))
+}
+
+/// Every git repo or worktree anywhere under `ws` (the folder itself included) whose `.git` isn't a
+/// link into one of `mirrors` (resolved paths): deleting the folder would take it. Walks the whole tree
+/// (big folders such as `target/` too, since one may hold a clone) without following symlinks, and
+/// doesn't descend into a `.git` or into a repo it reports. A missing `ws` has none.
+fn foreign_repos(ws: &Path, mirrors: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    if !ws.symlink_metadata().is_ok_and(|m| m.file_type().is_dir()) {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    let mut stack = vec![ws.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let dotgit = dir.join(".git");
+        if dotgit.symlink_metadata().is_ok() && !links_into(&dotgit, mirrors) {
+            found.push(dir);
             continue;
-        };
-        let known = n
-            .parse::<Name>()
-            .is_ok_and(|r| p.cfg.repos.contains_key(&r));
-        if !known && e.path().join(".git").symlink_metadata().is_ok() {
-            out.push(n);
+        }
+        let rd =
+            std::fs::read_dir(&dir).with_context(|| format!("cannot list {}", dir.display()))?;
+        for e in rd {
+            let e = e.with_context(|| format!("cannot list {}", dir.display()))?;
+            let is_dir = e
+                .file_type()
+                .with_context(|| format!("cannot stat {}", e.path().display()))?
+                .is_dir();
+            if is_dir && e.file_name() != ".git" {
+                stack.push(e.path());
+            }
         }
     }
-    out.sort();
-    Ok(out)
+    found.sort();
+    Ok(found)
 }
 
 /// For each repo: keep its HEAD and orphaned reflog tips under archive refs (`model::preserve`), remove

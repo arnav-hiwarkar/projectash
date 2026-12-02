@@ -217,3 +217,47 @@ fn gc_disk_section_lists_workspace() {
     );
     assert!(out.contains(&format!("  {}\n", mirror.display())), "{out}");
 }
+
+/// Finding: a failed fetch only warned, and --apply then deleted branches judged against stale refs.
+/// Now nothing in that mirror changes and gc exits nonzero.
+#[test]
+fn gc_apply_skips_a_mirror_it_cannot_fetch() {
+    let env = Env::new();
+    let (code, _, mirror) = setup(&env);
+    branch(&env, &mirror, "old", "origin/main");
+    let gone = code.join("gone");
+    env.git(
+        &mirror,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &gone.display().to_string(),
+            "origin/main",
+        ],
+    );
+    fs::remove_dir_all(&gone).unwrap();
+    let remote = env.root.join("remotes/app.git");
+    fs::rename(&remote, env.root.join("remotes/app.git.away")).unwrap();
+
+    let o = env
+        .cmd()
+        .args(["-s", "demo", "gc", "--apply"])
+        .output()
+        .unwrap();
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
+    assert_eq!(o.status.code(), Some(1), "{out}\n{err}");
+    assert!(out.contains("skipped app: its fetch failed\n"), "{out}");
+    assert!(!out.contains("deleted"), "{out}");
+    assert!(
+        err.contains("could not fetch app; nothing was cleaned up there"),
+        "{err}"
+    );
+    assert!(has_ref(&env, &mirror, "refs/heads/old"));
+    let list = env.git(&mirror, &["worktree", "list", "--porcelain"]);
+    assert!(list.contains(&gone.display().to_string()), "{list}");
+}

@@ -110,6 +110,74 @@ fn sync_moves_clean_main_skips_dirty() {
     );
 }
 
+/// A clone of app's remote made outside projectash at `at`: on main one commit behind origin/main,
+/// with that commit's objects. Returns its HEAD.
+fn behind_clone(env: &Env, at: &Path) -> String {
+    let url = format!("file://{}", env.root.join("remotes/app.git").display());
+    env.git(&env.root, &["clone", "-q", &url, &at.display().to_string()]);
+    env.git(at, &["reset", "-q", "--hard", "HEAD~1"]);
+    head(env, at)
+}
+
+/// Finding: sync ran `checkout` in whatever sat at work/main/<repo>, so someone's own clone there
+/// was moved. Only worktrees of the repo's mirror are touched now.
+#[test]
+fn sync_skips_a_checkout_it_did_not_make() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    env.run(&["main"]);
+    let app = code.join("work/main/app");
+    env.commit_to("app", "main", "a.txt", "a\n");
+    fs::remove_dir_all(&app).unwrap();
+    let before = behind_clone(&env, &app);
+
+    let (c, out, err) = sync(&env);
+    assert_eq!(c, 0, "{out}\n{err}");
+    assert!(out.contains("app  skipped (not a worktree of "), "{out}");
+    assert!(err.contains("work/main/app is not a worktree of "), "{err}");
+    assert_eq!(head(&env, &app), before);
+    assert_eq!(env.git(&app, &["symbolic-ref", "--short", "HEAD"]), "main");
+}
+
+#[test]
+fn sync_refuses_a_symlinked_repo_path() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    env.run(&["main"]);
+    let app = code.join("work/main/app");
+    env.commit_to("app", "main", "a.txt", "a\n");
+    let elsewhere = env.root.join("elsewhere");
+    let before = behind_clone(&env, &elsewhere);
+    fs::remove_dir_all(&app).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &app).unwrap();
+
+    let (_, out, err) = sync(&env);
+    assert!(out.contains("app  failed: "), "{out}\n{err}");
+    assert!(out.contains("is a symlink"), "{out}");
+    assert_eq!(head(&env, &elsewhere), before);
+}
+
+#[test]
+fn main_refuses_a_symlinked_overview_before_any_write() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    env.run(&["main"]);
+    let ws = code.join("work/main");
+    let real = env.root.join("real-main");
+    fs::rename(&ws, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &ws).unwrap();
+    let before = head(&env, &real.join("app"));
+    env.commit_to("app", "main", "a.txt", "a\n");
+
+    let (_, out, err) = sync(&env);
+    assert!(err.contains("work/main not refreshed"), "{out}\n{err}");
+    assert!(err.contains("is a symlink"), "{err}");
+    assert_eq!(head(&env, &real.join("app")), before);
+    let err = env.fail(&["main"], 3);
+    assert!(err.contains("is a symlink"), "{err}");
+    assert_eq!(head(&env, &real.join("app")), before);
+}
+
 #[test]
 fn sync_never_creates_main() {
     let env = Env::new();
