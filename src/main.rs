@@ -8,6 +8,7 @@ mod brain;
 mod builtin;
 mod cli;
 mod config;
+mod context;
 mod doctor;
 mod error;
 mod gc;
