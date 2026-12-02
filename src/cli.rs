@@ -162,21 +162,12 @@ pub struct SetupArgs {
     /// Space blueprint
     #[arg(long, value_name = "B")]
     pub blueprint: Option<String>,
-    /// Repos to register: numbers, ranges, all, a glob or names
-    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    /// Repos to add: names or URLs (NAME uses the space owner)
+    #[arg(long, value_delimiter = ',', value_name = "a,b")]
     pub repos: Vec<String>,
     /// Import existing clones from DIR
     #[arg(long, value_name = "DIR")]
     pub import: Option<String>,
-    /// Don't clone mirrors now
-    #[arg(long)]
-    pub no_clone: bool,
-    /// Append the shell-init line to your rc file
-    #[arg(long)]
-    pub shell_rc: bool,
-    /// Turn on background sync, e.g. 30m
-    #[arg(long, value_name = "EVERY")]
-    pub schedule: Option<String>,
 }
 
 #[derive(Args, Debug)]
