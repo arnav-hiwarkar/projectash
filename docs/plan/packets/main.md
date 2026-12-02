@@ -31,7 +31,17 @@ global/rules.md, sync, AGENTS.md changes) · `sync_reports_merged_projects` · `
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `context::render(&ContextInput { project, space, brain, repos: Vec<RepoRow { folder, slug, branch, base }>, space_repos, layers, skills_dir, budget_bytes: usize, overview: true }) -> Rendered`; `context::repo_slug(url)`.
+- `brain::layers(inst, space, &all_repos, None)`; `lock::workspace(&space.name, &main)` where `main` is `Name`; `brain::save(app, inst, Some("sync")) -> Result<Saved>`.
+- `model::projects` (not on main yet: promised by packet state); `workspace::refresh` (not on main yet: promised by packet context).
+
 ## Ship
 Branch `p-main`, worktree `../projectash-main`, target clone `/Users/ash/Projects/.projectash-target-main` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(workspace): main overview and sync refresh' --body-file
+   /tmp/projectash-pr-main.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

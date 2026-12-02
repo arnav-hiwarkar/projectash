@@ -16,7 +16,7 @@ line in tests/cli.rs.
 M2b.md §4 exactly: `project_name` → `Project::load` → brain lock → workspace lock → `step("fetching…")` + `git fetch origin
 --prune` on the project's mirrors (no TTL) → `model::project(…, net = true)` → `is_safe_to_remove` per repo. Unsafe and no
 `--force` → `error::safety` with `repo: reason` lines and `→ push them, or projectash done <p> --force` (exit 3, also under
-`-y`). With `--force`: print the list; interactive → `confirm(…, false, "--force")`. Then `hooks::run(BeforeDone)`;
+`-y`). With `--force`: print the list; interactive → `confirm(…, Some(false), "--force")`. Then `hooks::run(BeforeDone)`;
 `git worktree remove --force` per repo; `git branch -D` only for merged repos; remove the workspace folder; under the brain lock
 move the project dir to `projects/_archive/<YYYY-MM-DD>-<name>/`, append `## Closed\n- <date>: merged|not merged; PRs #1, #2` to
 its notes.md, commit `done(<name>): archived`. Print `archived <name>` and `inbox: N entries from <name>`; next `projectash triage`
@@ -31,7 +31,17 @@ Every done test in M2b.md §6 (`done_archives_merged_project`, `done_refuses_unp
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `app.ask.confirm(q, Some(false), "--force")`: the default is `Option<bool>`.
+- `hooks::run(app, space, Event::BeforeDone, ws, &name, &repos)`; `brain::inbox(inst) -> Result<Vec<InboxEntry>>` (count `from == Some(name)`).
+- `model::{project, is_safe_to_remove(&RepoState) -> Result<(), Vec<String>>}` (not on main yet: promised by packet state).
+
 ## Ship
 Branch `p-done`, worktree `../projectash-done`, target clone `/Users/ash/Projects/.projectash-target-done` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(workspace): done' --body-file
+   /tmp/projectash-pr-done.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

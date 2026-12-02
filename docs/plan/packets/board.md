@@ -31,7 +31,17 @@ views.rs: the `board` and `summary` handlers. tests/cli/board.rs (new) + its lin
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `SpaceSummary`, `BrainHealth` and `Board` are already in model.rs; write `board()` under the existing `// --- M6: Board` marker.
+- `views::board::{render_board(&Board, now, &Out), render_boards(&[Board], now, &Out), next_for_board(&Board) -> String}`; `sync::last_fetch(&Path) -> Result<Option<DateTime<Utc>>>`; `brain::{inbox, over_budget}`.
+- `model::projects` (not on main yet: promised by packet state).
+
 ## Ship
 Branch `p-board`, worktree `../projectash-board`, target clone `/Users/ash/Projects/.projectash-target-board` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(views): board and summary' --body-file
+   /tmp/projectash-pr-board.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

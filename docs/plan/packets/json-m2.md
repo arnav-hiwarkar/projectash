@@ -22,7 +22,15 @@ None (docs only). Check every example against real output from the current binar
 ## Done when
 The PR is open with the file; examples match the binary's output.
 
+## Drift check (origin/main 3438305)
+- No code consumed. `instance ls`, `space ls` and `repo ls` already have `--json` on main; `status` comes with packet state, `ls` with packet ls.
+
 ## Ship
 Branch `p-json-m2`, worktree `../projectash-json-m2`, target clone `/Users/ash/Projects/.projectash-target-json-m2` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'docs(json): conventions and M0–M2 outputs' --body-file
+   /tmp/projectash-pr-json-m2.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

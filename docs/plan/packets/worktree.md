@@ -41,7 +41,21 @@ brain commits; no lock error) · `open_reuses_existing_local_branch` · `add_dep
 The queue.md done rule holds and the tests above pass. State the final `NewSpec` / `spawn` / `create` / `Start` signatures in
 the PR (fork and review depend on them).
 
+## Drift check (origin/main 3438305)
+- `blueprint::find(inst, Some(space), name) -> Result<Blueprint>`; `Blueprint::repos()` returns `Result<Vec<Name>>`; `ask_repos()`, `deps()`, `open()` → `bool`; `branch()` → `String`.
+- `multi::with_deps(&space.cfg.repos, &repos) -> Vec<Name>`: it takes the repo map, not the `Space`.
+- `app.ask.text(q, default: Option<&str>, flag)`; `app.ask.pick_many(q, &[String], flag) -> Result<Vec<String>>` returns the picked *names*, not indices.
+- `workspace::cmdline::{split(&str) -> Result<Vec<String>>, with_path(Vec<String>, &str) -> Vec<String>}`; `hooks::run(app, space, Event::AfterWorkspace, ws, project, repos)` returns `()`.
+- `lock::brain(&inst.root) -> Result<BrainLock>`, `lock::workspace(&space.name, &name) -> Result<WorkspaceLock>` (file `<state>/locks/<space>/<project>.lock`). `brain::commit(&lock, inst, msg) -> Result<bool>`.
+- `ProjectConfig`/`ProjectRepo { base, branch: String, pr: Option<u64> }` are already on main; `NewSpec` uses `bases: BTreeMap<Name, String>` (M2a.md), not a single `base`.
+- `workspace::refresh(app, inst, space, &p) -> Result<()>` (not on main yet: promised by packet context).
+
 ## Ship
 Branch `p-worktree`, worktree `../projectash-worktree`, target clone `/Users/ash/Projects/.projectash-target-worktree` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(workspace): new, open, add with worktree lifecycle' --body-file
+   /tmp/projectash-pr-worktree.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

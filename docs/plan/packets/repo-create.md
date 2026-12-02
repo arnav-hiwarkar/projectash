@@ -28,7 +28,16 @@ blueprint's repo.toml into `[repos.<name>]`), seed `spaces/<s>/repos/<name>/rule
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `gh::last_url_line(stdout) -> Option<String>`; `space::{ensure_mirrors(app, space, &[MirrorReq { name, url, partial, reference }]) -> Vec<(Name, Result<String>)>, register_repo(&BrainLock, space, &Name, &RepoConfig) -> Result<()>}`; `blueprint::merge_toml` for repo.toml.
+- `gh::{available, run}` (not on main yet: promised by packet state); the `basic` blueprint and lookup (not on main yet: promised by packet bp-lookup).
+
 ## Ship
 Branch `p-repo-create`, worktree `../projectash-repo-create`, target clone `/Users/ash/Projects/.projectash-target-repo-create` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(setup): repo create' --body-file
+   /tmp/projectash-pr-repo-create.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.

@@ -15,7 +15,7 @@ dispatch arm. tests/cli/drop.rs (new) + its line in tests/cli.rs.
 ## Behaviour
 Needs a project containing REPO (else error listing its repos). Brain lock, then workspace lock. `repo_state` →
 `is_safe_to_remove`; unsafe without `--force` → `error::safety` listing reasons + `→ push first, or projectash drop REPO --force`
-(exit 3, also with `-y`); with `--force` and interactive, `confirm(…, false, "--force")`. `git worktree remove --force <path>`;
+(exit 3, also with `-y`); with `--force` and interactive, `confirm(…, Some(false), "--force")`. `git worktree remove --force <path>`;
 keep the branch. Remove `[repos.<r>]` from project.toml with `config::edit`; commit `drop(<p>): <r>`; `refresh`.
 
 ## Tests (tests/cli/drop.rs)
@@ -25,7 +25,16 @@ keep the branch. Remove `[repos.<r>]` from project.toml with `config::edit`; com
 ## Done when
 The queue.md done rule holds and the tests above pass.
 
+## Drift check (origin/main 3438305)
+- `app.ask.confirm(q, Some(false), "--force")`; `config::edit(&p.dir.join("project.toml"), |doc| …)`; `lock::workspace(&space.name, &p.name)`.
+- `model::{repo_state, is_safe_to_remove}` (not on main yet: promised by packet state); `workspace::refresh` (not on main yet: promised by packet context).
+
 ## Ship
 Branch `p-drop`, worktree `../projectash-drop`, target clone `/Users/ash/Projects/.projectash-target-drop` (AGENTS.md "Local dev").
-Rebase on origin/main before opening the PR, and open it ready for review. No AI attribution anywhere: no `Co-Authored-By`
-trailers and no "Generated with" lines in commits, the PR title or the PR body.
+1. Before every push: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` (incremental, seconds),
+   and your area's tests: `cargo test --bin projectash <filter>` for unit tests (there is no lib target) and
+   `cargo test --test cli <filter>` for integration tests.
+2. Rebase on origin/main, push, and open the PR ready for review: `gh pr create --title 'feat(workspace): drop; remove rename' --body-file
+   /tmp/projectash-pr-drop.md`. The body file name must be unique to this packet, because parallel agents share /tmp.
+3. Enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`, then `gh pr checks <n> --watch` and fix what fails.
+No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, the PR title or the PR body.
