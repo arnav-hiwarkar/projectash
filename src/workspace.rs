@@ -2,6 +2,7 @@
 
 mod cmdline;
 mod drop;
+mod done;
 mod overview;
 mod refresh;
 mod spawn;
@@ -114,8 +115,8 @@ pub fn path(app: &App, a: &PathArgs) -> Result<()> {
     refresh::path(app, a)
 }
 
-pub fn done(_app: &App, _a: &DoneArgs) -> Result<()> {
-    error::todo("done")
+pub fn done(app: &App, a: &DoneArgs) -> Result<()> {
+    done::done(app, a)
 }
 
 pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
