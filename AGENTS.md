@@ -28,7 +28,7 @@ questions in SPEC §22. The current milestone plan lives in `docs/plan/`.
 - No `unwrap`/`expect`/`panic!` outside tests. `anyhow::Context` says what failed and where; errors end with how to fix it.
 - Renderers (context.rs, views.rs, memory rendering, blueprint substitution) are pure and snapshot-tested with insta.
 - Dates via chrono. Expand `~` only in paths.rs.
-- Allowed deps (SPEC §16.1): clap, clap_complete, serde, toml, toml_edit, anyhow, chrono, sha2, craft-atomic,
+- Allowed deps (SPEC §16.1): clap, clap_complete, serde, serde_json, toml, toml_edit, anyhow, chrono, sha2, craft-atomic,
   anstyle/anstream; feature `tui`: ratatui, crossterm; dev: tempfile, assert_cmd, predicates, insta. Nothing else.
 - Output: short aligned columns, no box drawing outside the TUI, every view ends with a `→ next` line, a line before
   every network step, `--json` on every read command (schema in docs/json.md). Honour NO_COLOR, PROJECTASH_ASCII, non-TTY.
