@@ -18,8 +18,7 @@ pr, review, repo create) · user config + every instance/space TOML parse · eve
 · dangling workspace symlinks (fixable via `refresh`) · hooks untrusted or changed (Warn; fixable interactively) · files over
 budget (Warn, fix `projectash triage`) · inbox oldest > 14 days · untriaged imports · unpushed brain commits when `git.push`
 (fix `projectash save`) · no fetch in 24 h (Warn with `crontab_line`). Output `render`, `→ next`; exit 1 if `failed`.
-`--json` `{"checks": […], "next"}`. `--fix`: `git worktree prune` per mirror, `git::ensure_mirror_config` (or set the three
-keys), `refresh` every workspace with a workspace.toml, the trust prompt per untrusted hook when interactive; then re-run and
+`--json` `{"checks": […], "next"}`. `--fix`: `git worktree prune` per mirror, `git::mirror_config`, `refresh` every workspace with a workspace.toml, the trust prompt per untrusted hook when interactive; then re-run and
 print the checks; everything else stays as instructions.
 
 ## Tests (tests/cli/doctor.rs)

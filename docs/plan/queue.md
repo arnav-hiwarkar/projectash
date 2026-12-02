@@ -24,7 +24,7 @@ one agent, one branch `p-<id>`, one PR. A milestone is done when all of its pack
   and one `mod x;` line in tests/cli.rs for a new test module. Two packets adding such lines at the same spot conflict
   trivially: keep both. Anything bigger in a shared file goes back to the orchestrator as a note in the PR.
 - **Done (every packet):** locally (AGENTS.md "Local dev": cheap work only) `cargo fmt --check`, `cargo check --all-targets`
-  and the tests for your area (`cargo test --lib <filter>` / `cargo test --test cli <filter>`) pass; the brief's named tests
+  and the tests for your area (`cargo test --bin projectash <filter>` / `cargo test --test cli <filter>`) pass; the brief's named tests
   exist; the branch is rebased on origin/main; the PR is open, ready for review (title from the brief, body per worker.md, no AI
   attribution); and CI on the PR (clippy -D warnings, the full suite, `--no-default-features`) is green
   (`gh pr checks <n> --watch`, fix what fails). If a signature you consume or provide differs from the brief, say so under
@@ -38,19 +38,19 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | m0 | M0 skeleton ([M0.md](M0.md)) | — | — | — | — | — | merged (#1) |
 | p-content | starter markdown: blueprints, workflows, guides, docs/guide, examples/artcraft | — | — | src/builtin/{blueprints,workflows,guides}/**, docs/guide/**, examples/** | — | — | merged (#3) |
 | p-ship | README, licenses, install.sh, release workflow | — | — | README.md, LICENSE-*, install.sh, .github/workflows/release.yml | — | — | merged (#2) |
-| m1 | M1 spaces & mirrors as one milestone ([M1.md](M1.md)), branch `m1-spaces` | — | m0 | space.rs, sync.rs, git.rs mirror fns, brain.rs `save`, blueprint.rs core, tests/cli/space.rs | tests/common/mod.rs, builtin.rs M1 | — | running |
-| p-m0fix | critic fixes to M0: brain validation, init recovery, config lock path, locks at `<state>/locks/<space>/<project>.lock`, context selection, git env scrub, paths | — | m0 | M0 files it fixes | — | — | running |
+| m1 | M1 spaces & mirrors as one milestone ([M1.md](M1.md)), branch `m1-spaces` | — | m0 | space.rs, sync.rs, git.rs mirror fns, brain.rs `save`, blueprint.rs core, tests/cli/space.rs | tests/common/mod.rs, builtin.rs M1 | — | merged (#8) |
+| p-m0fix | critic fixes to M0: brain validation, init recovery, config lock path, locks at `<state>/locks/<space>/<project>.lock`, context selection, git env scrub, paths | — | m0 | M0 files it fixes | — | — | PR (#13) |
 | **Wave 1: needs only m0** | | | | | | | |
-| [types](packets/types.md) | shared plain-data types: model, layers, Project, hooks seam, age | S | m0 | model.rs, brain/layer.rs, views/fmt.rs, hooks.rs | workspace.rs (`Project`), mod lines | 15 | running |
-| [md](packets/md.md) | markdown section helpers | S | m0 | md.rs | main.rs mod line | 20 | running |
-| [topo](packets/topo.md) | dependency order, transitive deps, cycle check | S | m0 | multi/topo.rs | mod line | 15 | running |
-| [cmdline](packets/cmdline.md) | opener command splitter + `{path}` | S | m0 | workspace/cmdline.rs | mod line | 10 | running |
-| [bp-project](packets/bp-project.md) | project blueprint fields + built-in project blueprints | S | m0 | blueprint/project.rs | builtin.rs M2, mod line | 10 | queued |
-| [inbox](packets/inbox.md) | inbox parse/format, `inbox()`, `over_budget()` | S | m0 | brain/inbox.rs | mod line | 20 | queued |
-| [memtext](packets/memtext.md) | learn checks: secret guard, normalize, dedupe | S | m0 | memory/text.rs | mod line | 15 | queued |
-| [recall-match](packets/recall-match.md) | recall matcher and ranking | M | m0 | memory/recall.rs | mod line | 20 | queued |
+| [types](packets/types.md) | shared plain-data types: model, layers, Project, hooks seam, age | S | m0 | model.rs, brain/layer.rs, views/fmt.rs, hooks.rs | workspace.rs (`Project`), mod lines | 15 | merged (#12) |
+| [md](packets/md.md) | markdown section helpers | S | m0 | md.rs | main.rs mod line | 20 | merged (#10) |
+| [topo](packets/topo.md) | dependency order, transitive deps, cycle check | S | m0 | multi/topo.rs | mod line | 15 | merged (#11) |
+| [cmdline](packets/cmdline.md) | opener command splitter + `{path}` | S | m0 | workspace/cmdline.rs | mod line | 10 | merged (#9) |
+| [bp-project](packets/bp-project.md) | project blueprint accessors + built-in project blueprints | S | m1 | blueprint.rs accessor block | builtin.rs M2 | 10 | PR (#16) |
+| [inbox](packets/inbox.md) | inbox parse/format, `inbox()`, `over_budget()` | S | m0 | brain/inbox.rs | mod line | 20 | PR (#18) |
+| [memtext](packets/memtext.md) | learn checks: secret guard, normalize, dedupe | S | m0 | memory/text.rs | mod line | 15 | PR (#17) |
+| [recall-match](packets/recall-match.md) | recall matcher and ranking | M | m0 | memory/recall.rs | mod line | 20 | PR (#19) |
 | [shell-init-text](packets/shell-init-text.md) | `pa` function text for zsh/bash/fish | S | m0 | shell/init.rs | mod line | 15 | queued |
-| [pr-block](packets/pr-block.md) | managed PR block, title, body | S | m0 | multi/prblock.rs | mod line | 15 | queued |
+| [pr-block](packets/pr-block.md) | managed PR block, title, body | S | m0 | multi/prblock.rs | mod line | 15 | merged (#15) |
 | [log-parse](packets/log-parse.md) | brain log subject parsing, filters, rows | S | m0 | memory/log.rs | mod line | 15 | queued |
 | [run-fmt](packets/run-fmt.md) | run summary table, fork/review names | S | m0 | multi/fmt.rs | mod line | 10 | queued |
 | [bp-merge](packets/bp-merge.md) | TOML merge, blueprint listing + shadowing | S | m0 | blueprint/merge.rs | mod line | 20 | queued |
@@ -100,12 +100,13 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | [cleanup](packets/cleanup.md) | remove `allow(dead_code)`, last | S | every other packet | any (deletions only) | — | 20 | queued |
 
 ## Waves and critical path
-- **Ready now (start as slots free, in this order):** bp-project, inbox, then context-render, layers, views-render as soon as
-  types and md merge; then gh-parse and context. These are every packet that worktree and state need, so they must all be
-  merged before m1 lands. After that: the remaining wave-1/2 pure packets (memtext, recall-match, shell-init-text, guide, …).
-- **When m1 merges:** worktree (L) and state (L) start together; import beside them.
-- **Critical path** (≈ 2 h of agent time after m1): m1 → worktree (L, 45) → update (L, 50) → pr (25). state (40) runs beside
-  worktree, so it is off the path. Before m1 merges, the near-critical chain is types/md → context-render → context.
-- **Shortenings made in this revision:** context no longer waits for m1 (its tests hand-write the space); state no longer waits
-  for worktree (its tests build workspaces by hand with tests/common/ws.rs); done is split out of state; bp-project and bp-merge
-  no longer wait for m1 (bp-project works on the parsed blueprint.toml table).
+- **State now:** m0, m1, types, md, topo, cmdline and pr-block are merged; p-m0fix, bp-project, memtext, inbox and recall-match
+  are in review.
+- **Start next, in this order, as slots free:** context-render and layers (they gate context → worktree), views-render and
+  gh-parse (they gate state), then context the moment context-render and layers merge. After those: setup-plan (gates
+  import), shell-init-text, guide, bp-merge and the other pure packets.
+- **Then:** worktree (L) and state (L) side by side; when both are in, update (L), done (L), main, ls and the M3–M7 wiring.
+- **Critical path** (≈ 2 h 50 of agent time from now): context-render (25) → context (25) → worktree (L, 45) → update (L, 50)
+  → pr (25). state (40) runs beside worktree, off the path.
+- **Shortenings in this revision:** context no longer waits for m1 (its tests hand-write the space); state no longer waits for
+  worktree (its tests build workspaces by hand with tests/common/ws.rs); done is split out of state; bp-merge no longer waits for m1.

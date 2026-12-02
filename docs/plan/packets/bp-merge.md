@@ -5,7 +5,7 @@ Tier: S (Opus, medium) · Depends on: m0 · Est: 20 min · PR: `feat(blueprint):
 The pure parts of M4 blueprints: merging a space blueprint's TOML into the default space.toml, and the `blueprint ls` rows.
 
 ## Read
-SPEC §9.3; M4.md §1 (space blueprint merge, `blueprint ls` rows and shadowing). M1 is editing blueprint.rs; you only add the mod line.
+SPEC §9.3; M4.md §1 (space blueprint merge, `blueprint ls` rows and shadowing). In blueprint.rs you only add the mod line.
 
 ## Owns
 src/blueprint/merge.rs (new). blueprint.rs gets (keep both sides on conflict) `mod merge; pub use merge::{mark_shadowed, merge_toml, render_ls, Listed, Origin};`.
