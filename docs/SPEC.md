@@ -31,7 +31,7 @@ Terminal views and the interactive dashboard
 Shell integration and ergonomics
 Using it with agent tools
 Safety and trust
-Maintenance: doctor, gc, schedule
+Maintenance: doctor, gc, background sync
 Implementation
 Milestones
 Playbooks (acceptance tests in prose)
@@ -58,7 +58,7 @@ Declarative where it matters. space.toml and project.toml say what should exist;
 Interactive for humans, flags for agents. Every prompt has a flag. With --yes, or when stdin is not a TTY, projectash never prompts: it uses defaults or fails, naming the flag to pass.
 Every view ends with the next step. Status, board and errors all close with the single most useful command to run next.
 One core, many faces. CLI commands, --json, the TUI and agents all call the same core functions. The TUI never has a capability the CLI lacks.
-No daemon, no database, no network service. One binary that shells out to git, and to gh when present. Background syncing uses the OS scheduler (launchd/systemd) to run a one-shot command.
+No daemon, no database, no network service. One binary that shells out to git, and to gh when present. Background syncing is a one-shot command run by the OS scheduler (cron/launchd).
 Safe by default. Nothing destructive happens without a check, and anything that publishes (push, PR) is explicit.
 Small vocabulary: instance, space, repo, project, layer, inbox, blueprint.
 3. Vocabulary
@@ -251,7 +251,6 @@ review REPO PR [--open]	Project for reviewing a PR	8.4
 fork [NEW] [--open]	Sibling project branched from this one, for parallel attempts or agents	8.5
 main	Create/refresh the overview workspace	7.3
 path [NAME]	Print a workspace path (used by pa cd)	12
-rename NEW	Rename a project: brain folder, workspace folder, branches (local + --remote)	7.6
 done [NAME] [--force]	Safe cleanup and archive	7.6
 Syncing and git across repos
 Command	Purpose	§
@@ -266,7 +265,7 @@ learn TEXT [--to SCOPE]	Record a learning	10.4
 recall QUERY [--scope S] [--archive] [-n N]	Search the brain	10.5
 resume [NAME]	Session brief for agents and humans	10.6
 note [--section S] TEXT	Append to a section of notes.md (default: Next steps)	10.6
-triage [--edit]	Print the triage prompt	10.7
+triage	Print the triage prompt	10.7
 context [--print|--explain]	Regenerate / print / explain the workspace AGENTS.md	10.2
 save [-m MSG]	Commit (and push) the brain	10.8
 Views
@@ -274,7 +273,7 @@ Command	Purpose	§
 status	Current project board	11.2
 ls [--archived] [--stale] [--names]	Projects in the space	11.3
 board [--all]	Everything in flight, plus brain health	11.4
-log [--project P] [--layer L] [-n N] [-p]	History of the brain: what was learned, triaged, decided	11.5
+log [--project P] [--layer L] [-n N]	History of the brain: what was learned, triaged, decided	11.5
 ui	Interactive dashboard (TUI)	11.6
 Shell, help, maintenance
 Command	Purpose	§
@@ -284,7 +283,6 @@ prompt	Fast prompt segment space/project	12
 guide [TOPIC]	Built-in docs: concepts, worktrees, memory, blueprints, agents	12
 doctor [--fix]	Health checks; --fix applies safe repairs	15.1
 gc [--apply]	Find stale/merged projects, prune, report disk use	15.2
-schedule on [--every 30m] | off | status	Background sync via launchd/systemd	15.3
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 safety refusal, 4 paused (e.g. update conflict waiting for --continue).
 
@@ -294,7 +292,7 @@ Each repo has one bare mirror: git clone --bare [--filter=blob:none] <url> repos
 remote.origin.fetch = +refs/heads/*:refs/remotes/origin/* (bare clones don't set this by default; we need remote-tracking refs)
 fetch.prune = true
 core.logAllRefUpdates = true (reflog safety net)
-Then delete the local branches the bare clone created (refs/heads/*). A mirror holds only the branches projectash makes for projects, which is what gives §7.2's local-branch check its meaning.
+A new mirror is cloned into a staging folder next to its final path. There it gets the config above and loses the local branches the bare clone created (refs/heads/*), then it is fetched and renamed into place. A mirror therefore holds only the branches projectash makes for projects, which gives §7.2's local-branch check its meaning. An existing mirror is only verified (bare, matching origin) and fetched: projectash never deletes refs in it.
 Bare mirrors mean no branch is ever "checked out" in the mirror, so any workspace can use any branch, and main can be used by the overview workspace.
 All worktrees share the mirror's object store. A new workspace costs only the checked-out files, and branches made in one workspace are immediately visible to the others (fork relies on this).
 The default branch is detected once at repo add (git ls-remote --symref origin HEAD) and stored as default. sync re-detects it and warns if it changed.
@@ -304,7 +302,7 @@ Create (new, add, fork, review, open when rebuilding), for each repo:
 
 Auto-fetch if the last fetch is older than fetch_ttl_minutes.
 Branch = per-repo override, else <branch_prefix><project.branch>.
-If origin/<branch> exists: worktree add <ws>/<repo> -b <branch> --track origin/<branch> (resuming existing work, e.g. on another machine). Else if a local <branch> exists (from an archived project): refuse, offering --reuse-branch or a new name. Else: worktree add <ws>/<repo> -b <branch> origin/<base>, then set branch.<b>.remote = origin and branch.<b>.merge = refs/heads/<b> so the first push sets up tracking cleanly.
+The base is a remote branch name: origin/<base> must exist when the project is created or a repo is added. Each repo's branch is resolved once, when it joins the project, and written into project.toml, so rebuilds use exactly that name. If a local <branch> exists (e.g. from an archived project): refuse, offering --reuse-branch or a new name (open reuses it, since it is the project's own). Else if origin/<branch> exists: worktree add <ws>/<repo> -b <branch> --track origin/<branch> (resuming existing work, e.g. on another machine). Else: worktree add <ws>/<repo> -b <branch> origin/<base>, then set branch.<b>.remote = origin and branch.<b>.merge = refs/heads/<b> so the first push sets up tracking cleanly.
 If submodules and .gitmodules exist: git submodule update --init --recursive.
 Write .projectash/, symlinks and context. Run the after_workspace hook (if trusted).
 
@@ -338,25 +336,25 @@ On conflict: write .projectash/update.toml (strategy, the repo it stopped in, re
 effectcraft: conflict in src/render/blur.rs
 fix it, then: pa update --continue   (or --skip this repo, or --abort)
 --continue runs git rebase --continue (or commits the merge) in the paused repo, then continues with the rest. --skip aborts that repo's rebase and moves on. --abort aborts the current repo; repos already done stay updated, and it says so.
-Mark any repo whose branch was already pushed and has now been rewritten as diverged. The next push uses --force-with-lease, and status shows ⇅ needs push.
+Before rewriting a branch that was already pushed, record the origin/<branch> commit it included in $XDG_STATE_HOME/projectash/leases.toml. The next push uses --force-with-lease=refs/heads/<b>:<that commit> and clears the lease on success; status shows ⇅ needs push. A diverged branch with no recorded lease was rewritten remotely, so push refuses it (§7.8).
 Summary per repo: updated / already current / skipped / conflict.
-7.6 Finishing: done, rename
+7.6 Finishing: done
 
 done:
 
-Fetch. For each repo, the work is safe when the worktree is clean and either every commit is on origin/<branch> or the branch is merged (§7.7).
+Fetch. For each repo, the work is safe when the worktree is clean, no rebase or merge is in progress, and either the branch is merged (§7.7) or every commit on it already exists on origin (any remote branch, or a review project's PR ref). Without such evidence it is unsafe. done, drop and gc share this one rule.
 If any repo is unsafe: exit 3 and list the reasons per repo. --force overrides after showing that list (and asking for confirmation when interactive).
 Run the before_done hook. Remove the worktrees. Delete local branches only if merged (the branches stay on the remote). Delete the workspace folder.
 Move the brain folder to projects/_archive/<date>-<name>/ and append a ## Closed line to notes (date, PRs, merged state). save.
 Report the inbox entries from this project and whether notes' Next steps looked stale, and suggest triage.
 
-rename NEW: move the brain folder and workspace folder, git branch -m in every repo, repair worktree paths (git worktree repair), update project.toml and the context. --remote also pushes the new branch name and deletes the old remote branch (asks first, since it affects open PRs).
+rename is deferred to after v1 (§20).
 
 7.7 Merged detection
 
 A project branch counts as merged into its base when any of these hold:
 
-gh reports the PR for that branch as merged;
+gh reports the PR for that branch as merged and the PR's head commit is the current local tip (if commits were added after the merge, it is not merged);
 git merge-base --is-ancestor <branch> origin/<base> (normal merge or fast-forward);
 git cherry origin/<base> <branch> lists no + lines (rebase merges; squash merges are caught by (1)).
 
@@ -364,11 +362,11 @@ status, board and gc show merged projects and suggest done.
 
 7.8 Edge cases the implementation must handle
 Workspace folder deleted by hand: sync/doctor prune it; open rebuilds it.
-Space root moved: doctor --fix runs git worktree repair from the mirrors with the new paths and rewrites the absolute symlinks.
+Space root moved: repair is after v1 (§20); until then, move it back, or run git worktree repair by hand and then projectash doctor --fix (which recreates symlinks and contexts).
 Branch deleted on the remote after merge: expected; treated as merged if (1) or (2) holds.
 Force-pushed remote branch (a teammate rewrote it): status shows diverged from origin; never auto-resolved.
 Base branch renamed (master → main): sync re-detects the default and warns; project.toml bases are not silently changed.
-LFS: works if git-lfs is installed; doctor warns when a repo uses LFS (filter=lfs in .gitattributes) and it's missing.
+LFS: works if git-lfs is installed (a doctor check is in §20).
 Detached HEAD or an in-progress rebase made by hand inside a project worktree: status shows it; update refuses until it's resolved.
 Two projectash processes at once (e.g. two agents): workspace and brain locks serialize writes (§16.3).
 8. Working across repos
@@ -383,7 +381,7 @@ Want a shell? Pass one yourself: pa run -- sh -c 'cargo fmt && cargo clippy'.
 In work/main this is how you search or check across the whole suite.
 8.2 push
 
-For each repo with commits ahead of origin/<branch> (or with no remote branch yet): git push -u origin <branch>, using --force-with-lease only when §7.5 marked it diverged. Never pushes a base or default branch, and never a detached worktree. Agents must ask the user before running it (stated in the generated AGENTS.md).
+For each repo with commits ahead of origin/<branch> (or with no remote branch yet): git push -u origin <branch>, using --force-with-lease with the lease recorded by §7.5 when it diverged. Never pushes a base or default branch, and never a detached worktree. Agents must ask the user before running it (stated in the generated AGENTS.md).
 
 8.3 pr: linked PRs in merge order
 Push first (same rules as push).
@@ -409,7 +407,7 @@ Use it whenever two agents (e.g. two T3 Code threads) would otherwise edit the s
 9. Setup, import and blueprints
 9.1 setup: guided first run
 
-Plain line prompts (no TUI). Default in brackets; Enter accepts it. Every question has a flag, e.g. projectash setup -y --brain ~/projectash --space artcraft --root ~/Projects/artCraft --owner storytold --repos craft-libs,effectcraft --open-cmd 'open -a "T3 Code" {path}'. Full flag list: --from, --brain, --remote none|URL|github, --push, --open-cmd, --skills-dirs, -s/--space, --root, --owner, --blueprint, --repos, --import DIR, --no-clone, --shell-rc (append the shell-init line to the rc file), --schedule EVERY.
+Plain line prompts (no TUI). Default in brackets; Enter accepts it. Every question has a flag, e.g. projectash setup -y --brain ~/projectash --space artcraft --root ~/Projects/artCraft --owner storytold --repos craft-libs,effectcraft --open-cmd 'open -a "T3 Code" {path}'. Full flag list: --from, --brain, --remote none|URL|github, --push, --open-cmd, --skills-dirs, -s/--space, --root, --owner, --blueprint, --repos, --import DIR.
 
 Brain location [~/projectash]. If a brain already exists there, reuse it.
 Start from an existing brain? (git URL / path / empty). If given: clone it, register it, sync --all, list active projects with open hints, then finish.
@@ -418,10 +416,9 @@ Agent tool: detect code, cursor, zed, claude, codex on PATH and, on macOS, known
 Skills folders: pre-select .claude/skills if ~/.claude exists, .agents/skills if ~/.codex exists.
 Global rules everywhere: for each detected global agent file, symlink it to global/rules.md only if it doesn't exist; otherwise print the line to add (for Claude Code, @~/projectash/global/rules.md). Never modify an existing file.
 First space: name, root [~/Projects/<name>], owner (default gh api user -q .login), blueprint [default].
-Repos: (a) import an existing folder; (b) pick from gh repo list <owner> --limit 100 as a numbered list, answering 1,4,7, craft-*, all or names; (c) paste URLs. Deps are asked for only if wanted.
-Clone now [Y] → sync, main.
-Shell integration: print the shell-init line for the detected shell, and offer to append it to the rc file (asking first, showing the exact line).
-Background sync: offer schedule on --every 30m.
+Repos: (a) import an existing folder; (b) names or URLs, comma-separated (repo add clones them). Then create work/main. (A numbered picker over gh repo list is in §20.)
+Shell integration: print the shell-init line for the detected shell. setup never edits the rc file.
+Background sync: print the crontab line from §15.3.
 Summary: what was created, then three commands to try.
 
 Re-running setup skips finished steps and offers to add another space.
@@ -496,7 +493,7 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 - Code belongs in another repo (shared code → craft-libs)? `projectash add <repo>`, then put it there.
   Repos in this space: craft-libs, effectcraft, filmcraft, vectorcraft, …
 - Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.
-- Ask the user before: `push`, `pr`, `done`, `drop`, `rename --remote`, `repo create`, `setup`.
+- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`.
 
 ## Rules
 ### Global …   ### Space: artcraft …   ### Repo: effectcraft …   ### Project …
@@ -592,11 +589,11 @@ brain ~/projectash: inbox 7 (oldest 9d) · 1 import batch · 2 files over budget
 → pa triage
 11.5 log
 
-A readable view of the brain's git history: date, kind (learn / note / triage / project new / done / blueprint), scope, one-line summary. --project P follows one project, including its archived notes. -p shows diffs. projectash's own brain commits use the subject format kind(scope): summary (e.g. learn(repo:effectcraft): …), which log parses.
+A readable view of the brain's git history: date, kind (learn / note / triage / project new / done / blueprint), scope, one-line summary. --project P follows one project, including its archived notes. projectash's own brain commits use the subject format kind(scope): summary (e.g. learn(repo:effectcraft): …), which log parses.
 
 11.6 ui: interactive dashboard
 
-Built with ratatui + crossterm behind the default-on cargo feature tui. It calls exactly the same core functions as the CLI.
+Built with ratatui + crossterm behind the default-on cargo feature tui. It reads state through the same gather functions as the CLI (which take an explicit instance/space/project, not the cwd). It performs every action by running its own binary (current_exe) with the exact CLI argv shown in the footer (with -C <workspace> or the project name), on a worker thread that captures the output. After the TUI's own confirmation it passes -y. So the TUI can never do anything the CLI can't.
 
 ┌ projectash · main ─────────────────────────────────────────────────────────┐
 │ Spaces / Projects          │ hardware-encoding · feature · 6d               │
@@ -620,12 +617,11 @@ Long operations run on a worker thread with a progress line; the UI never freeze
 12. Shell integration and ergonomics
 projectash shell-init zsh|bash|fish prints:
 a pa function (name from views.shortcut) that forwards to projectash, plus pa cd [NAME], which cds into a workspace (or the space root);
-completion for commands (from clap_complete), plus project and repo names (via projectash ls --names / repo ls --names).
+completion for commands and flags (from clap_complete), wired to the pa function too. (Completing project and repo names is in §20.)
 Users add eval "$(projectash shell-init zsh)" to their rc file; setup offers to do it.
 completions SHELL prints the static completion script, for packagers.
 prompt prints artcraft/hardware-encoding inside a workspace (nothing anywhere else) in under 5 ms: it only walks up directories and reads one TOML, with no git calls. Works as a starship custom module.
 guide [concepts|worktrees|memory|blueprints|agents|views] prints embedded markdown guides (the same text as docs/guide/*.md). Agents can read these too.
-Name suggestions: a typo in a project or repo name suggests the closest match ("did you mean blur-edge?").
 -C DIR works like git's.
 13. Using it with agent tools
 Any tool: open the workspace folder (pa open NAME). The tool reads AGENTS.md, or CLAUDE.md (a symlink to it).
@@ -636,16 +632,16 @@ Agents calling projectash: resume, status, learn, note, recall, add, run, contex
 Parallel agents: one worktree per agent. Use fork for sibling attempts; locks prevent two projectash processes from corrupting the brain or a workspace.
 14. Safety and trust
 Never modified: existing repos' tracked files, the user's existing global agent files, imported folders, and default/base branches (never pushed to, never reset).
-Destructive commands (done, drop, rename --remote, gc --apply) check for unmerged/dirty work first, list exactly what will happen, and need --force or confirmation to override.
+Destructive commands (done, drop, gc --apply) check for unmerged/dirty work first, list exactly what will happen, and need --force or confirmation to override.
 Publishing commands (push, pr, repo create) are explicit and never run implicitly by another command.
 Hook trust: a hook runs only if its absolute path and the sha256 of its content are in the user config's [trust]. The first time (or after any change), interactive runs show the script and ask; non-interactive runs skip it with a warning naming projectash doctor --fix / the trust prompt. This matters because brains can be cloned from teammates.
 Secret guard in learn, note and the triage prompt (§10.4).
-Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes, $XDG_STATE_HOME/projectash/locks/<space>-<project>.lock for workspace operations (outside the workspace, so done deleting it can't unlink a lock another process waits on), and config.lock beside config.toml for user-config edits. Read commands never lock.
+Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes, mirror membership changes and worktree creation; on $XDG_STATE_HOME/projectash/locks/<space>-<project>.lock for workspace operations; and on <config dir>/config.lock for user-config writes. Lock order is always brain → workspace. Read commands never lock.
 Reflog: mirrors keep core.logAllRefUpdates, so git reflog can recover anything projectash rewrote.
 15. Maintenance
 15.1 doctor [--fix]
 
-Checks: git ≥ 2.38; gh present and logged in (optional features listed if not); config validity; missing mirrors; mirror fetch refspec set; stale worktrees (git worktree prune --dry-run); worktrees whose paths moved; dangling symlinks; untrusted or changed hooks; LFS repos without git-lfs; files over budget; inbox age; untriaged imports; unpushed brain commits; whether the shell integration is loaded; schedule status.
+Checks: git ≥ 2.38; gh present and logged in (optional features listed if not); config validity; missing mirrors; mirror fetch refspec set; stale worktrees (git worktree prune --dry-run); dangling symlinks; untrusted or changed hooks; files over budget; inbox age; untriaged imports; unpushed brain commits; no fetch in 24 h (prints the crontab line from §15.3). Moved-path repair, LFS and shell-integration checks are in §20.
 
 --fix applies only safe repairs: prune, git worktree repair, recreate symlinks and contexts, fix refspecs, re-detect default branches. It prints everything else as instructions.
 
@@ -653,10 +649,8 @@ Checks: git ≥ 2.38; gh present and logged in (optional features listed if not)
 
 Reports: merged projects (→ done), stale projects, worktrees belonging to archived projects, local branches already merged, disk use per workspace (top folders such as target/ and node_modules/) and per mirror. --apply does only safe things: prune, delete merged local branches with no worktree, git gc --auto on mirrors. It never deletes a workspace with unmerged work.
 
-15.3 schedule on [--every 30m] | off | status
-macOS: write ~/Library/LaunchAgents/dev.projectash.sync.plist (StartInterval) and load it with launchctl bootstrap gui/$UID.
-Linux: write a systemd user projectash-sync.service + .timer and run systemctl --user enable --now. Without systemd, print a crontab line for the user to add.
-The job runs projectash sync --all --quiet, logging to $XDG_STATE_HOME/projectash/sync.log (rotated at 1 MB). Not a daemon; nothing stays resident.
+15.3 Background sync
+v1 has no schedule command (it is in §20). The automation interface is projectash sync --all --quiet. doctor and setup print the line to add yourself: */30 * * * * <path to projectash> sync --all --quiet >> $XDG_STATE_HOME/projectash/sync.log 2>&1. Not a daemon; nothing stays resident.
 16. Implementation
 16.1 Crates
 Need	Choice
@@ -702,7 +696,8 @@ src/
   memory.rs          # learn/note/recall/resume/triage rendering — pure where possible
   views.rs           # status/ls/board/log renderers — pure: data → lines
   model.rs           # plain structs gathered from git/gh/brain, shared by views, --json and the TUI
-  doctor.rs  gc.rs  schedule.rs  shell.rs
+  hooks.rs           # hook trust (sha256 in user config) and running
+  doctor.rs  gc.rs  shell.rs
   ui/                # TUI (feature "tui"): app state, widgets, key handling; calls the same core fns
   builtin/           # embedded starter files and guides
 
@@ -722,7 +717,7 @@ prompt < 5 ms. status (no fetch, 5 repos) < 150 ms. ls (50 projects) < 300 ms. u
 
 16.5 Tests
 Integration tests run the real binary in temp dirs: HOME, XDG_* and PROJECTASH_CONFIG point inside the tempdir; remotes are local bare repos (file://); PATH holds only a test bin dir (a git symlink and a gh stub script that records its args and returns canned JSON), so a real gh never leaks in. No network, no real home directory.
-Must cover: setup -y, --from; init → space → repo add → new → add → learn → note → push → pr (stub gh) → done; import (repos + memory, old folder unchanged); blueprints (lookup order, substitution, all kinds, save); repo create; sync (fetch, main refresh, prune); update (clean, dirty refusal, autostash, conflict → continue/skip/abort, dependency order, diverged → force-with-lease push); merged detection (merge, rebase, gh-squash); done refusal and --force; rename; fork, plus merging a fork branch from the parent; open rebuilding; locks under concurrency; secret guard; dedupe; hook trust; context, status, ls, board, resume and explain snapshots; prompt timing; no prompting without a TTY.
+Must cover: setup -y, --from; init → space → repo add → new → add → learn → note → push → pr (stub gh) → done; import (repos + memory, old folder unchanged); blueprints (lookup order, substitution, all kinds, save); repo create; sync (fetch, main refresh, prune); update (clean, dirty refusal, autostash, conflict → continue/skip/abort, dependency order, diverged → force-with-lease push); merged detection (merge, rebase, gh-squash); done refusal and --force; fork, plus merging a fork branch from the parent; open rebuilding; locks under concurrency; secret guard; dedupe; hook trust; context, status, ls, board, resume and explain snapshots; prompt timing; no prompting without a TTY.
 TUI: unit-test the state/key handling and snapshot rendered frames with ratatui's TestBackend.
 CI: GitHub Actions on ubuntu-latest and macos-latest running fmt, clippy -D warnings, test, and a build with --no-default-features.
 16.6 Release
@@ -736,14 +731,14 @@ Each milestone ends green (fmt, clippy, tests, --no-default-features build) and 
 	Milestone	Contents
 M0	Skeleton	clap tree with every command (unimplemented → "not yet implemented", exit 1), config, init (brain skeleton incl. .gitattributes), instance, context detection, ask, lock, output/style helpers, prompt, test harness
 M1	Spaces & mirrors	space new/ls (built-in default blueprint), bare mirrors, repo add/ls/rm, sync (fetch, prune, state), save
-M2	Projects & worktrees	M2a: new (built-in project blueprints, prompts), open (+rebuild), add, path, context (+explain). M2b: status, ls, done (+merged detection), main, sync refresh. Start dogfooding. (drop and rename moved to M5; hooks + trust to M7.)
+M2	Projects & worktrees	M2a: new (built-in project blueprints, prompts), open (+rebuild), add, path, context (+explain). M2b: status, ls, done (+merged detection), main, sync refresh. Start dogfooding. (drop moved to M5, hooks + trust to M7, rename to §20.)
 M3	Memory	learn (dedupe, secret guard), note, recall, resume, triage, log, brain AGENTS.md, built-in workflows, budgets
 M4	Setup & spawning	setup (+--from), repo import, repo create, user blueprints (all kinds, path blueprints), blueprint ls/save
-M5	Across repos	update (state machine, continue/skip/abort, dependency order, diverged), push, pr (managed block), run, fork, review, drop, rename
-M6	Views & shell	no-argument summary, board, --json everywhere (+docs/json.md), shell-init, completions, guide, name suggestions
-M7	Maintenance	hooks (+trust), doctor --fix, gc, schedule
+M5	Across repos	update (state machine, continue/skip/abort, dependency order, leases for rewritten branches), push, pr (managed block), run, fork, review, drop
+M6	Views & shell	no-argument summary, board, --json conventions (+docs/json.md), shell-init, completions
+M7	Maintenance	hooks (+trust), doctor --fix, gc
 M8	Dashboard	ui (Projects, Inbox, Knowledge tabs; every action; CLI footer)
-M9	Ship	README from §18, guides, install script, release workflow, Homebrew tap, examples/artcraft/ space blueprint
+M9	Ship	README from §18, guides + the guide command, install script, release workflow, Homebrew tap, examples/artcraft/ space blueprint
 18. Playbooks (acceptance tests in prose)
 
 First run (migrating from a common folder)
@@ -753,7 +748,7 @@ projectash setup
 # brain ~/projectash → create private GitHub remote → agent tool: T3 Code
 # space artcraft, root ~/Projects/artCraft, owner storytold
 # repos: import ~/Projects/artCraft/common → all apps + libs registered, its memory files imported
-# clone now → mirrors + work/main;  shell integration → yes;  schedule → every 30m
+# repos cloned → work/main;  prints the shell-init line and a crontab line for background sync
 pa open main
 
 Then open ~/projectash in your agent tool and run pa triage to file the imported memory into rules and learnings.
@@ -832,6 +827,7 @@ Instance layering: a workspace that reads a team brain and your personal brain t
 Issue tracker links: pa new --issue owner/repo#123 seeds notes from the issue and links the PR back.
 CI awareness: status --watch refreshing checks; a summary of failing checks across all projects in board.
 Sparse checkouts for very large repos (sparse = ["crates/color"] per project repo).
+Deferred from v1 during planning: rename (local and --remote); schedule on/off/status via launchd/systemd, with sync.log rotation; triage --edit; log -p; live issue state in resume/status; typo suggestions ("did you mean …"); shell completion of project/repo names; setup's numbered gh repo list picker; doctor checks for moved workspace paths / space-root repair, LFS and loaded shell integration.
 Usage signals: record which learnings were present in contexts that led to merged PRs, to inform pruning (still no LLM; just counters).
 A read-only local web view of the board for sharing a screen.
 21. Non-goals (v1)
@@ -845,3 +841,5 @@ Should fork share the parent's notes instead of starting its own? (Current answe
 Should blueprint save include project workflows? (Current answer: yes.)
 Should the pa shortcut be configurable per shell or global only? (Current answer: global.)
 Is a 300-char limit on learn right? Revisit after a month of dogfooding.
+TUI actions: should the TUI call core functions directly? (Answer: no. It reads via the shared gather functions and runs its own binary with the CLI argv it displays; §11.6.)
+Who may hold locks together? (Answer: brain → workspace, never the reverse; mirror membership and worktree creation take the brain lock and re-read space.toml.)

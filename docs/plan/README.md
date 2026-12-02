@@ -10,13 +10,14 @@ the planner updates this table and writes the next briefs from the implementer's
 | M1 | Spaces & mirrors: space, repo add/ls/rm, sync, save | B | planned | [M1.md](M1.md) | — |
 | M2a | Workspaces & agent context: new, open, add, path, context (+explain), built-in project blueprints | C | planned | [M2a.md](M2a.md) | — |
 | M2b | State & lifecycle: model gather, merged detection, status, ls, done, main, sync refresh | C | planned | [M2b.md](M2b.md) | — |
-| M3 | Memory: learn, note, recall, resume, triage, log | D | not planned | — | — |
-| M4 | Setup & spawning: setup, import, repo create, blueprints | D | not planned | — | — |
-| M5 | Across repos: update, push, pr, run, fork, review, drop, rename (from M2) | D | not planned | — | — |
-| M6 | Views & shell: summary, board, --json docs, shell-init, completions, guide | D | not planned | — | — |
-| M7 | Maintenance: hooks + trust (from M2), doctor, gc, schedule | D | not planned | — | — |
+| M3 | Memory: learn, note, recall, resume, triage, log, starter workflows | D | planned | [M3.md](M3.md) | — |
+| M4 | Setup & spawning: setup, import, repo create, blueprints | D | planned | [M4.md](M4.md) | — |
+| M5 | Across repos: update (+leases), push, pr, run, fork, review, drop | D | planned | [M5.md](M5.md) | — |
+| M6 | Views & shell: summary, board, --json conventions, shell-init, completions | D | planned | [M6.md](M6.md) | — |
+| M7 | Hooks + trust, doctor, gc | D | planned | [M7.md](M7.md) | — |
 | M8 | Dashboard (ui) | E | not planned | — | — |
-| M9 | Ship: README, guides, install, release, examples; then remove `allow(dead_code)` | E | not planned | — | — |
+| M9 | Ship: README, guides + `guide` command, install, release, examples; then remove `allow(dead_code)` | E | not planned | — | — |
 
 Waves run in order (A→E). Milestones inside one wave run in parallel git worktrees (architecture.md, Concurrency plan).
-Statuses: not planned → planned → in progress → in review → merged.
+Statuses: not planned → planned → in progress → in review → merged. Out of v1 (SPEC §20): rename, schedule, triage --edit,
+log -p, typo suggestions, name completion, setup's gh picker, some doctor checks.

@@ -192,14 +192,10 @@ fn instance_add_rejects_non_brain() {
 
 #[test]
 fn unimplemented_command_exits_1() {
+    // `ui` is the last command implemented (M8), so this test stays valid while earlier milestones land.
     let env = Env::new();
-    let err = env.fail(&["status"], 1);
-    assert_eq!(err, "error: `projectash status` is not yet implemented\n");
-    let err = env.fail(&["schedule", "on"], 1);
-    assert!(
-        err.contains("`projectash schedule on` is not yet implemented"),
-        "{err}"
-    );
+    let err = env.fail(&["ui"], 1);
+    assert_eq!(err, "error: `projectash ui` is not yet implemented\n");
 }
 
 #[test]
@@ -234,6 +230,7 @@ fn bare_command_suggests_setup() {
 
 #[test]
 fn help_lists_every_command() {
+    // rename (M5) and schedule (M7) are left out: those milestones remove them (SPEC §20, §15.3).
     let env = Env::new();
     let out = env.run(&["--help"]);
     for c in [
@@ -251,7 +248,6 @@ fn help_lists_every_command() {
         "fork",
         "main",
         "path",
-        "rename",
         "done",
         "sync",
         "update",
@@ -276,7 +272,6 @@ fn help_lists_every_command() {
         "guide",
         "doctor",
         "gc",
-        "schedule",
     ] {
         assert!(
             out.lines()
