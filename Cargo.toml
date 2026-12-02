@@ -1,0 +1,32 @@
+[package]
+name = "projectash"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+description = "Shared, self-improving memory for coding agents, and one-command multi-repo workspaces to use it in"
+repository = "https://github.com/arnav-hiwarkar/projectash"
+readme = "README.md"
+
+[features]
+default = ["tui"]
+tui = []
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "58cc5b81edbfaaea017e72936f219cb3be603657" }
+
+[dev-dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "s"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

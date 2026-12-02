@@ -1,0 +1,840 @@
+Projectash — Specification v0.3
+
+Shared, self-improving memory for coding agents, and one-command multi-repo workspaces to use it in.
+
+Projectash is a Rust CLI for macOS and Linux. It does four things:
+
+Remembers. Rules, learnings, workflows and project notes live in one git repo of plain markdown, called the brain. Agents read from it at the start of every session and write back to it as they work.
+Makes workspaces. Folders of git worktrees, spanning 1..n repos, with a generated AGENTS.md. Any agent tool (T3 Code, Claude Code, Codex, Cursor…) opened on that folder starts with the right memory.
+Keeps everything in sync. Shared bare mirrors, fetching, rebasing onto main, pushing and opening linked PRs across repos in dependency order, and detecting merged work.
+Sets things up. A guided first run, blueprints for spaces, projects and new repos, and importing existing folders, so new work starts fully wired up.
+
+It also gives you a clear picture of your work: terminal views (summary, status, board, explain, log), an optional interactive dashboard (projectash ui), shell integration and a prompt segment.
+
+Projectash never calls an LLM. It is plumbing. Agents do the thinking; projectash makes sure every session starts with the right context and that what agents learn flows back into one place.
+
+Name: projectash (binary, crate, repo). The crates.io name is free as of 2026-12-02. The default shell shortcut is pa.
+Platforms: macOS, Linux. No Windows.
+License: MIT OR Apache-2.0.
+Contents
+The one-minute tour
+Principles
+Vocabulary
+On-disk layout
+Context detection
+Command reference
+Worktrees and syncing
+Working across repos: run, push, pr, fork
+Setup, import and blueprints
+Memory: layers, context, learn, recall, resume, triage
+Terminal views and the interactive dashboard
+Shell integration and ergonomics
+Using it with agent tools
+Safety and trust
+Maintenance: doctor, gc, schedule
+Implementation
+Milestones
+Playbooks (acceptance tests in prose)
+Starter content shipped in the binary
+Roadmap after v1
+Non-goals
+Open questions
+1. The one-minute tour
+sh
+projectash setup                                  # brain, first space, repos, agent tool — guided
+pa new blur-edge effectcraft --open               # project from the "fix" blueprint, opens in T3 Code
+pa add craft-libs                                 # turns out the fix belongs in libs too
+pa learn --to repo:effectcraft "Blur kernel assumes premultiplied alpha"
+pa update                                         # rebase every repo onto latest main, libs first
+pa push && pa pr                                  # push all, open linked PRs in merge order
+pa                                                # where am I, what's next
+pa done blur-edge                                 # safe cleanup once merged
+pa triage                                         # weekly: agents fold learnings into the brain
+2. Principles
+Plain files, plain git. Markdown for knowledge, TOML for config. Everything stays usable with cat, $EDITOR and git if the binary disappears.
+The brain is the source of truth; workspaces are disposable. Deleting a workspace loses nothing that matters. A new machine rebuilds everything from the brain.
+Never touch a repo's own files. A repo's own AGENTS.md/CLAUDE.md/config belongs to that repo and its team. Projectash writes only to the brain and to workspace roots. The single exception is repo create, which makes the initial commit of a brand-new repo.
+Declarative where it matters. space.toml and project.toml say what should exist; sync and open make it so. Running them again is always safe.
+Interactive for humans, flags for agents. Every prompt has a flag. With --yes, or when stdin is not a TTY, projectash never prompts: it uses defaults or fails, naming the flag to pass.
+Every view ends with the next step. Status, board and errors all close with the single most useful command to run next.
+One core, many faces. CLI commands, --json, the TUI and agents all call the same core functions. The TUI never has a capability the CLI lacks.
+No daemon, no database, no network service. One binary that shells out to git, and to gh when present. Background syncing uses the OS scheduler (launchd/systemd) to run a one-shot command.
+Safe by default. Nothing destructive happens without a check, and anything that publishes (push, PR) is explicit.
+Small vocabulary: instance, space, repo, project, layer, inbox, blueprint.
+3. Vocabulary
+Term	What it is
+Instance	A brain: one git repo of markdown + TOML (default ~/projectash). You can have several (personal, team…).
+Space	An area inside an instance with its own code root, e.g. artcraft → ~/Projects/artCraft.
+Repo	A git repo registered in a space. It has one bare mirror at <root>/repos/<name>.git, shared by every worktree.
+Project	A unit of work. Its definition and notes live in the brain, and its workspace is <root>/work/<name>, a folder of worktrees. A 20-minute PR review and a 3-month cross-repo feature are both projects.
+Layer	A level of knowledge: global → space → repo → project. Each can have rules.md, learnings.md, workflows/.
+Inbox	inbox.md at the brain root. Agents append learnings here and triage files them into layers.
+Blueprint	A reusable starting point for a space, a project or a new repo. Built-ins ship in the binary; yours live in the brain.
+rules.md: short, must-follow instructions. Curated, rarely changes.
+learnings.md: facts, gotchas, how things work. Grows, and triage compresses it.
+notes.md (project only): status, decisions, open questions, next steps, project learnings.
+4. On-disk layout
+4.1 User config: ~/.config/projectash/config.toml
+
+Use $XDG_CONFIG_HOME/projectash if set, else ~/.config/projectash, on both macOS and Linux. PROJECTASH_CONFIG overrides the path (tests use this). State (logs, caches) goes in $XDG_STATE_HOME/projectash, else ~/.local/state/projectash.
+
+toml
+default = "main"
+
+[instances]
+main = "~/projectash"
+team = "~/Projects/artCraft/team-brain"
+
+[trust]                       # hooks you approved, by absolute path → sha256 of content (§14)
+"/Users/me/projectash/spaces/artcraft/hooks/link-local-libs.sh" = "9f2c…"
+
+Select an instance with -i/--instance NAME or PROJECTASH_INSTANCE.
+
+4.2 Instance (the brain): ~/projectash/
+~/projectash/                      # a git repo
+├── projectash.toml
+├── .gitattributes                 # inbox.md and learnings.md merge=union (§10.8)
+├── AGENTS.md                      # how to maintain this brain (triage sessions); written by init
+├── CLAUDE.md -> AGENTS.md
+├── inbox.md
+├── global/
+│   ├── rules.md
+│   ├── learnings.md
+│   ├── workflows/<name>/SKILL.md
+│   └── blueprints/<name>/…
+└── spaces/
+    └── artcraft/
+        ├── space.toml
+        ├── rules.md
+        ├── learnings.md
+        ├── workflows/<name>/SKILL.md
+        ├── blueprints/<name>/…
+        ├── hooks/
+        ├── imported/<date>/…      # memory files from `repo import`, waiting for triage
+        ├── repos/<repo>/{rules.md,learnings.md,workflows/}
+        └── projects/
+            ├── hardware-encoding/{project.toml,notes.md,rules.md?,workflows/?}
+            └── _archive/2026-12-02-review-effectcraft-412/
+
+Files are created lazily. A missing file contributes nothing.
+
+projectash.toml:
+
+toml
+name = "main"
+default_space = "artcraft"
+
+[git]
+autocommit = true          # commit the brain after projectash writes to it
+push = false               # pull --rebase + push after commit when a remote exists
+
+[agents]
+open = ""                          # e.g. 'open -a "T3 Code" {path}' or "code {path}"; empty → print the path
+skills_dirs = [".claude/skills"]   # add ".agents/skills" etc.
+
+[sync]
+fetch_ttl_minutes = 15     # read commands fetch first if the last fetch is older; 0 = never auto-fetch
+
+[update]
+strategy = "rebase"        # or "merge"
+autostash = false
+
+[pr]
+draft = true               # new PRs open as drafts
+
+[views]
+stale_days = 14            # untouched this long → "stale" in ls/board
+shortcut = "pa"            # name of the shell function from shell-init
+
+[budget]                   # soft limits: doctor reports them, triage enforces them
+rules_kb = 4
+learnings_kb = 12
+context_kb = 48
+4.3 Space: spaces/<space>/space.toml
+toml
+root = "~/Projects/artCraft"
+owner = "storytold"                # default GitHub owner for `repo add NAME` / `repo create NAME`
+branch_prefix = ""                 # e.g. "arnav/"
+default_blueprint = "fix"
+
+[repos.craft-libs]
+url = "git@github.com:storytold/craft-libs.git"
+default = "main"                   # detected at add time (git ls-remote --symref)
+
+[repos.effectcraft]
+url = "git@github.com:storytold/effectcraft.git"
+default = "main"
+deps = ["craft-libs"]              # used for --deps, update/push/pr ordering
+partial = false                    # true → --filter=blob:none clone for huge repos
+submodules = true                  # init submodules in new worktrees when .gitmodules exists
+
+[hooks]                            # paths relative to the space dir; run with cwd = workspace root
+after_workspace = "hooks/link-local-libs.sh"   # after new/add/open/fork
+before_done = ""                               # e.g. archive build logs
+after_sync = ""
+
+Hook environment: PROJECTASH_INSTANCE, PROJECTASH_SPACE, PROJECTASH_PROJECT, PROJECTASH_WORKSPACE, PROJECTASH_REPOS (space-separated), PROJECTASH_EVENT. A failing hook prints a warning and never aborts. Hooks must be trusted before they run (§14).
+
+4.4 Project: spaces/<space>/projects/<name>/
+toml
+# project.toml
+name = "hardware-encoding"
+created = "2026-12-02"
+blueprint = "feature"
+branch = "hardware-encoding"            # branch_prefix applied at use
+forked_from = ""                        # set by `fork`
+issues = ["storytold/effectcraft#301"]  # optional, shown in status/resume (§10.6)
+
+[repos]
+craft-libs = { base = "main" }
+effectcraft = { base = "main" }
+filmcraft = { base = "main", branch = "hw-enc-filmcraft" }   # rare override
+4.5 Space code root
+~/Projects/artCraft/
+├── repos/                       # bare mirrors — never work here
+│   ├── craft-libs.git/
+│   └── effectcraft.git/
+└── work/
+    ├── main/                    # reserved overview project: every repo, detached at origin/<default>
+    ├── hardware-encoding/
+    └── review-effectcraft-412/
+4.6 Workspace: work/<project>/
+work/hardware-encoding/
+├── AGENTS.md                  # generated — never hand-edit
+├── CLAUDE.md -> AGENTS.md
+├── .projectash/
+│   ├── workspace.toml         # instance, space, project
+│   ├── notes.md -> <brain>/…/projects/hardware-encoding/notes.md
+│   ├── brain -> <brain root>
+│   ├── update.toml            # only while an update is paused on a conflict
+│   └── lock                   # workspace lock file
+├── .claude/skills/<wf> -> <brain>/…/workflows/<wf>
+├── .cargo/config.toml         # only if a hook wrote it
+├── craft-libs/                # worktree
+└── effectcraft/               # worktree
+
+The workspace root is not a git repo. Open this folder in the agent tool, never one repo inside it.
+
+5. Context detection
+
+Every command resolves (instance, space, project) in this order; the first hit wins:
+
+Explicit flags: -i, -s, positional names.
+Walk up from cwd looking for .projectash/workspace.toml.
+cwd is inside an instance root (space taken from the path if under spaces/<s>).
+cwd is inside a space root (across all registered instances).
+PROJECTASH_INSTANCE / config default, plus that instance's default_space.
+
+A command that needs a project and can't find one prints the ls output and says how to pick one.
+
+6. Command reference
+
+Global flags: -i/--instance, -s/--space, -q/--quiet, -y/--yes, --json (every read command), --no-fetch (skip auto-fetch), -C DIR (run as if started in DIR).
+
+projectash with no arguments shows a context-aware summary: inside a workspace it's status; inside a space root it's board for that space; anywhere else it's board for all spaces. If nothing is set up yet, it suggests projectash setup.
+
+Setup and structure
+Command	Purpose	§
+setup [--from URL|PATH]	Guided first run; idempotent; --from rebuilds from an existing brain	9.1
+init [PATH] [--name N]	Non-interactive brain creation/registration	9.1
+instance ls | use NAME | add NAME PATH	Manage instances	
+space new NAME --root DIR [--owner O] [--blueprint B] / space ls	Spaces	9.3
+repo add URL|NAME… [--deps a,b] [--partial] / repo ls / repo rm NAME	Register repos, make mirrors; rm refuses while any workspace uses the repo	7.1
+repo import DIR [--no-memory]	Register existing clones and bring their memory in	9.2
+repo create NAME [--blueprint B] [--private|--public] [--owner O]	Spawn a brand-new GitHub repo	9.4
+blueprint ls / blueprint save NAME [--from PROJECT]	List / capture blueprints	9.3
+Projects and workspaces
+Command	Purpose	§
+new [NAME] [REPO…] [--blueprint B] [--deps] [--branch BR] [--base REF] [--open]	Spawn a project (asks for missing pieces when interactive)	7.2, 9.3
+open [NAME] [--with CMD]	Ensure the workspace exists (rebuild if missing), refresh context, launch the agent tool	7.2
+add REPO… [--deps] / drop REPO	Grow / shrink the current project. drop refuses on unmerged work.	7.2
+review REPO PR [--open]	Project for reviewing a PR	8.4
+fork [NEW] [--open]	Sibling project branched from this one, for parallel attempts or agents	8.5
+main	Create/refresh the overview workspace	7.3
+path [NAME]	Print a workspace path (used by pa cd)	12
+rename NEW	Rename a project: brain folder, workspace folder, branches (local + --remote)	7.6
+done [NAME] [--force]	Safe cleanup and archive	7.6
+Syncing and git across repos
+Command	Purpose	§
+sync [--all]	Fetch every mirror, refresh main, regenerate contexts, save the brain	7.4
+update [--continue|--abort|--skip] [--merge]	Rebase/merge every project repo onto its base, in dependency order	7.5
+run [--repos a,b] [--parallel] -- CMD…	Run a command in each repo of the workspace	8.1
+push [--repos a,b]	Push project branches that are ahead	8.2
+pr [--repos a,b] [--ready]	Create/update linked PRs in merge order	8.3
+Memory
+Command	Purpose	§
+learn TEXT [--to SCOPE]	Record a learning	10.4
+recall QUERY [--scope S] [--archive]	Search the brain	10.5
+resume [NAME]	Session brief for agents and humans	10.6
+note [--section S] TEXT	Append to a section of notes.md (default: Next steps)	10.6
+triage [--edit]	Print the triage prompt	10.7
+context [--print|--explain]	Regenerate / print / explain the workspace AGENTS.md	10.2
+save [-m MSG]	Commit (and push) the brain	10.8
+Views
+Command	Purpose	§
+status	Current project board	11.2
+ls [--archived] [--stale] [--names]	Projects in the space	11.3
+board [--all]	Everything in flight, plus brain health	11.4
+log [--project P] [--layer L] [-n N]	History of the brain: what was learned, triaged, decided	11.5
+ui	Interactive dashboard (TUI)	11.6
+Shell, help, maintenance
+Command	Purpose	§
+shell-init zsh|bash|fish	Print the pa function, pa cd, completions	12
+completions SHELL	Static completion script	12
+prompt	Fast prompt segment space/project	12
+guide [TOPIC]	Built-in docs: concepts, worktrees, memory, blueprints, agents	12
+doctor [--fix]	Health checks; --fix applies safe repairs	15.1
+gc [--apply]	Find stale/merged projects, prune, report disk use	15.2
+schedule on [--every 30m] | off | status	Background sync via launchd/systemd	15.3
+
+Exit codes: 0 ok, 1 error, 2 usage, 3 safety refusal, 4 paused (e.g. update conflict waiting for --continue).
+
+7. Worktrees and syncing
+7.1 Mirrors
+Each repo has one bare mirror: git clone --bare [--filter=blob:none] <url> repos/<name>.git, then:
+remote.origin.fetch = +refs/heads/*:refs/remotes/origin/* (bare clones don't set this by default; we need remote-tracking refs)
+fetch.prune = true
+core.logAllRefUpdates = true (reflog safety net)
+Bare mirrors mean no branch is ever "checked out" in the mirror, so any workspace can use any branch, and main can be used by the overview workspace.
+All worktrees share the mirror's object store. A new workspace costs only the checked-out files, and branches made in one workspace are immediately visible to the others (fork relies on this).
+The default branch is detected once at repo add (git ls-remote --symref origin HEAD) and stored as default. sync re-detects it and warns if it changed.
+7.2 Workspace lifecycle
+
+Create (new, add, fork, review, open when rebuilding), for each repo:
+
+Auto-fetch if the last fetch is older than fetch_ttl_minutes.
+Branch = per-repo override, else <branch_prefix><project.branch>.
+If origin/<branch> exists: worktree add <ws>/<repo> -b <branch> --track origin/<branch> (resuming existing work, e.g. on another machine). Else if a local <branch> exists (from an archived project): refuse, offering --reuse-branch or a new name. Else: worktree add <ws>/<repo> -b <branch> origin/<base>, then set branch.<b>.remote = origin and branch.<b>.merge = refs/heads/<b> so the first push sets up tracking cleanly.
+If submodules and .gitmodules exist: git submodule update --init --recursive.
+Write .projectash/, symlinks and context. Run the after_workspace hook (if trusted).
+
+Rebuild (open on a missing or partial workspace): recreate the missing worktrees from project.toml, using step 3's rules. Never touch worktrees that are already there.
+
+Drop (drop REPO): refuse if that worktree is dirty or has unmerged commits (§7.7) unless --force. Otherwise remove the worktree (keeping the branch) and update project.toml and the context.
+
+7.3 The overview workspace (work/main)
+Every repo in the space, checked out detached at origin/<default>.
+sync moves each one to the new origin/<default> only if clean; if dirty, it warns and leaves it alone.
+Meant for reading, searching across the suite (pa run -- rg foo) and quick questions. Real changes belong in a project; main's generated AGENTS.md says so.
+7.4 sync
+In parallel (std threads, max 8): clone missing mirrors; git fetch origin --prune each mirror. Each fetch prints one line, and failures are collected rather than aborting.
+Record the fetch time per mirror in $XDG_STATE_HOME/projectash/fetch.toml.
+Refresh work/main (§7.3).
+git worktree prune on every mirror (cleans up after workspaces deleted by hand).
+Regenerate the context of every existing workspace.
+Run the after_sync hook. save the brain.
+Summary: per repo, how many new commits arrived on the default branch, plus a list of projects that are now behind their base or whose PRs merged.
+
+sync never changes a project branch.
+
+7.5 update: bring a project up to date with main
+Lock the workspace. Fetch, ignoring the TTL.
+Order the project's repos topologically by deps (libs before apps). Cycles are an error, and the message names the cycle.
+For each repo whose base moved:
+Dirty: with --autostash / update.autostash, use git's --autostash; otherwise stop with exit 3 and list the dirty files.
+Run git rebase origin/<base> (or git merge origin/<base> with --merge / strategy = "merge").
+On conflict: write .projectash/update.toml (strategy, the repo it stopped in, repos remaining, repos done) and exit 4, printing:
+effectcraft: conflict in src/render/blur.rs
+fix it, then: pa update --continue   (or --skip this repo, or --abort)
+--continue runs git rebase --continue (or commits the merge) in the paused repo, then continues with the rest. --skip aborts that repo's rebase and moves on. --abort aborts the current repo; repos already done stay updated, and it says so.
+Mark any repo whose branch was already pushed and has now been rewritten as diverged. The next push uses --force-with-lease, and status shows ⇅ needs push.
+Summary per repo: updated / already current / skipped / conflict.
+7.6 Finishing: done, rename
+
+done:
+
+Fetch. For each repo, the work is safe when the worktree is clean and either every commit is on origin/<branch> or the branch is merged (§7.7).
+If any repo is unsafe: exit 3 and list the reasons per repo. --force overrides after showing that list (and asking for confirmation when interactive).
+Run the before_done hook. Remove the worktrees. Delete local branches only if merged (the branches stay on the remote). Delete the workspace folder.
+Move the brain folder to projects/_archive/<date>-<name>/ and append a ## Closed line to notes (date, PRs, merged state). save.
+Report the inbox entries from this project and whether notes' Next steps looked stale, and suggest triage.
+
+rename NEW: move the brain folder and workspace folder, git branch -m in every repo, repair worktree paths (git worktree repair), update project.toml and the context. --remote also pushes the new branch name and deletes the old remote branch (asks first, since it affects open PRs).
+
+7.7 Merged detection
+
+A project branch counts as merged into its base when any of these hold:
+
+gh reports the PR for that branch as merged;
+git merge-base --is-ancestor <branch> origin/<base> (normal merge or fast-forward);
+git cherry origin/<base> <branch> lists no + lines (rebase merges; squash merges are caught by (1)).
+
+status, board and gc show merged projects and suggest done.
+
+7.8 Edge cases the implementation must handle
+Workspace folder deleted by hand: sync/doctor prune it; open rebuilds it.
+Space root moved: doctor --fix runs git worktree repair from the mirrors with the new paths and rewrites the absolute symlinks.
+Branch deleted on the remote after merge: expected; treated as merged if (1) or (2) holds.
+Force-pushed remote branch (a teammate rewrote it): status shows diverged from origin; never auto-resolved.
+Base branch renamed (master → main): sync re-detects the default and warns; project.toml bases are not silently changed.
+LFS: works if git-lfs is installed; doctor warns when a repo uses LFS (filter=lfs in .gitattributes) and it's missing.
+Detached HEAD or an in-progress rebase made by hand inside a project worktree: status shows it; update refuses until it's resolved.
+Two projectash processes at once (e.g. two agents): workspace and brain locks serialize writes (§16.3).
+8. Working across repos
+8.1 run
+
+pa run [--repos a,b] [--parallel] [--keep-going] -- cargo test
+
+Runs the command directly (no shell) with cwd = each repo of the workspace, in dependency order (or in parallel, max 8, with output buffered per repo).
+Output is grouped under a header per repo, followed by a summary table (repo, exit code, duration). Exits non-zero if any repo failed.
+Without --keep-going it stops at the first failure (sequential mode).
+Want a shell? Pass one yourself: pa run -- sh -c 'cargo fmt && cargo clippy'.
+In work/main this is how you search or check across the whole suite.
+8.2 push
+
+For each repo with commits ahead of origin/<branch> (or with no remote branch yet): git push -u origin <branch>, using --force-with-lease only when §7.5 marked it diverged. Never pushes a base or default branch, and never a detached worktree. Agents must ask the user before running it (stated in the generated AGENTS.md).
+
+8.3 pr: linked PRs in merge order
+Push first (same rules as push).
+For each repo with commits ahead of its base, in dependency order: if there's no PR, gh pr create --head <branch> --base <base> [--draft], with the title from notes' first heading or the latest commit, and the body from the commits. If a PR exists, update only its managed block.
+Each PR body contains a managed block, rewritten on every run:
+markdown
+<!-- projectash:begin -->
+Part of **hardware-encoding** · merge in order: storytold/craft-libs#88 → storytold/effectcraft#412
+<!-- projectash:end -->
+--ready marks draft PRs as ready for review.
+Interactive runs show the plan (repos, PR create/update) and ask for confirmation; -y skips the question. Agents must ask the user first.
+8.4 review REPO PR
+
+new review-<repo>-<pr> <repo> --blueprint review, then gh pr checkout <pr> in that worktree (without gh: git fetch origin pull/<pr>/head:pr-<pr> and switch). The review blueprint seeds notes with the PR title, author and link. done is always safe for review projects with no local commits.
+
+8.5 fork: parallel attempts and parallel agents
+
+pa fork [NEW] (default <project>-2, -3, …):
+
+Creates a sibling project: same repos, new branches started from the current local heads of this project's branches, forked_from recorded, its own notes (beginning "Forked from X at <date>"), and the parent's project rules.md copied over.
+Because worktrees share one mirror, the parent can bring the winning attempt back with plain git: cd effectcraft && git merge hardware-encoding-2.
+Use it whenever two agents (e.g. two T3 Code threads) would otherwise edit the same worktree at the same time.
+9. Setup, import and blueprints
+9.1 setup: guided first run
+
+Plain line prompts (no TUI). Default in brackets; Enter accepts it. Every question has a flag, e.g. projectash setup -y --brain ~/projectash --space artcraft --root ~/Projects/artCraft --owner storytold --repos craft-libs,effectcraft --open-cmd 'open -a "T3 Code" {path}'.
+
+Brain location [~/projectash]. If a brain already exists there, reuse it.
+Start from an existing brain? (git URL / path / empty). If given: clone it, register it, sync --all, list active projects with open hints, then finish.
+Remote for the brain: none / existing URL / create a private GitHub repo (gh repo create <me>/projectash-brain --private). Then ask about auto-push.
+Agent tool: detect code, cursor, zed, claude, codex on PATH and, on macOS, known apps in /Applications (e.g. T3 Code), then offer an open command. Free text allowed.
+Skills folders: pre-select .claude/skills if ~/.claude exists, .agents/skills if ~/.codex exists.
+Global rules everywhere: for each detected global agent file, symlink it to global/rules.md only if it doesn't exist; otherwise print the line to add (for Claude Code, @~/projectash/global/rules.md). Never modify an existing file.
+First space: name, root [~/Projects/<name>], owner (default gh api user -q .login), blueprint [default].
+Repos: (a) import an existing folder; (b) pick from gh repo list <owner> --limit 100 as a numbered list, answering 1,4,7, craft-*, all or names; (c) paste URLs. Deps are asked for only if wanted.
+Clone now [Y] → sync, main.
+Shell integration: print the shell-init line for the detected shell, and offer to append it to the rc file (asking first, showing the exact line).
+Background sync: offer schedule on --every 30m.
+Summary: what was created, then three commands to try.
+
+Re-running setup skips finished steps and offers to add another space.
+
+9.2 repo import DIR
+Each direct subdirectory that is a git repo with an origin: register it (name = folder) and create the mirror with git clone --bare --reference-if-able <subdir> --dissociate <url>, which is fast and keeps no link to the old clone. The old folder is never modified or moved.
+Unless --no-memory: copy agent-memory files from DIR's root, outside the repos (AGENTS.md, CLAUDE.md, and *.md under memory/, learnings/, notes/, workflows/, skills/, .claude/ excluding settings/credentials), into spaces/<s>/imported/<date>/ with their relative paths. Add one inbox line pointing at that folder.
+Report what was registered, what was skipped and why, and how many files are waiting for triage.
+9.3 Blueprints
+
+A blueprint is a folder with a blueprint.toml and template files. Lookup order: spaces/<s>/blueprints/ → global/blueprints/ → built-in. The first match wins, so you override a built-in by creating a folder with the same name. --blueprint also accepts a path.
+
+Templating is plain substitution, with no logic: {{name}}, {{space}}, {{date}}, {{branch}}, {{repos}}, {{owner}}, {{pr}}, {{pr_title}}, {{pr_url}} (review only). Unknown {{…}} is left as-is.
+
+Project blueprint:
+
+toml
+kind = "project"
+description = "Cross-repo feature: libs + apps, long-lived"
+repos = ["craft-libs"]     # always included
+ask_repos = true           # ask for more when interactive
+deps = true                # also add each repo's deps
+branch = "{{name}}"
+open = true
+
+Optional files: notes.md, rules.md, workflows/.
+
+Space blueprint (kind = "space"): files space.toml (merged; may include repos, prefix, hooks), rules.md, learnings.md, workflows/, hooks/, blueprints/. One folder recreates a whole setup.
+
+Repo blueprint (kind = "repo", visibility = "private"): files/… becomes the initial repo content; an optional repo.toml is merged into the space's [repos.<name>]; optional rules.md seeds the repo layer.
+
+blueprint save NAME --from PROJECT: writes a project blueprint with the project's repo list, rules.md, workflows/, and notes.md headings only.
+
+9.4 repo create NAME
+Resolve the owner and the blueprint (basic by default). Fail early if gh is missing or not logged in.
+Render files/ into a temp dir, git init -b main, commit "Initial commit from projectash blueprint <b>".
+gh repo create <owner>/<NAME> --private|--public --source <tmp> --push.
+Register it, create the mirror, and seed the repo layer.
+Print the next step: pa new <something> <NAME> --open.
+10. Memory
+10.1 Layers and precedence
+Layer	Files	Visible in
+global	global/{rules,learnings}.md, workflows/	every workspace of the instance
+space	spaces/<s>/{rules,learnings}.md, workflows/	every workspace in that space
+repo	spaces/<s>/repos/<r>/…	workspaces that contain the repo
+project	projects/<p>/{rules.md,notes.md,workflows/}	that project only
+
+When instructions conflict, the more specific layer wins. A repo's own AGENTS.md wins for its own conventions inside that repo.
+
+10.2 The generated AGENTS.md
+
+Rebuilt on new, add, drop, open, fork, context and sync. Order: orientation, then rules (general → specific), then learnings (specific → general), then workflows.
+
+markdown
+<!-- Generated by projectash. Do not edit: change the sources in ~/projectash and run `projectash context`. -->
+# hardware-encoding · artcraft
+
+You are in a projectash workspace: a folder of git worktrees, not a single repo.
+
+| Folder | Repo | Branch | Base |
+|---|---|---|---|
+| craft-libs/ | storytold/craft-libs | hardware-encoding | main |
+| effectcraft/ | storytold/effectcraft | hardware-encoding | main |
+
+Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
+
+## Working with projectash
+- Start of session: run `projectash resume` for live state (branches, behind/ahead, PRs, next steps).
+- Project notes: `.projectash/notes.md`. Keep Status, Decisions and Next steps current before you finish.
+- Learned something a future session needs? `projectash learn --to <scope> "<one line>"` (scopes: project · repo:<name> · space · global; use the narrowest true one).
+- Looking for past knowledge? `projectash recall "<words>"`.
+- Code belongs in another repo (shared code → craft-libs)? `projectash add <repo>`, then put it there.
+  Repos in this space: craft-libs, effectcraft, filmcraft, vectorcraft, …
+- Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.
+- Ask the user before: `push`, `pr`, `done`, `drop`, `rename --remote`, `repo create`, `setup`.
+
+## Rules
+### Global …   ### Space: artcraft …   ### Repo: effectcraft …   ### Project …
+
+## Learnings
+### Project …   ### Repo: craft-libs …   ### Space: artcraft …   ### Global …
+
+## Workflows
+- `wrap-up`: end-of-session notes and learnings (skill: .claude/skills/wrap-up)
+- …
+
+Budget: if the render exceeds budget.context_kb, replace global learnings, then space learnings, with their path and their ## headings. Rules and repo/project learnings are always inlined.
+
+context --explain prints which files were included, from which layer, their sizes, what was replaced by references, and which workflows were linked and which one won a name clash.
+
+10.3 Workflows
+
+workflows/<name>/SKILL.md with frontmatter name and description. The workflows visible in a workspace are global + space + the project's repos + the project; the most specific layer wins a name clash. Each is symlinked into every agents.skills_dirs entry and listed in AGENTS.md.
+
+10.4 learn
+--to project (the default inside a project) appends to notes.md ## Learnings. Other scopes append one line to inbox.md: - [2026-12-02] to=repo:effectcraft from=hardware-encoding · TEXT.
+Dedupe: skip (and say so) if the normalized text, lowercased with whitespace collapsed, already exists in the target file or the inbox.
+Secret guard: refuse text that looks like a credential (e.g. ghp_, github_pat_, sk-, AKIA, xox[bp]-, -----BEGIN, or a long high-entropy string next to key/token/secret). Tell the user to rephrase.
+One line, at most 300 chars; longer text is refused with a hint to put details in notes.
+Autocommit; with git.push = true, the push happens on the next save/sync, so learn stays fast and works offline.
+10.5 recall
+
+A case-insensitive search over rules, learnings, notes and workflow descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section. Output: layer  path:line  text, most specific layer first, limited to 30 results (-n). --json for tools. No index; a plain walk is fast enough for a brain.
+
+10.6 resume and note
+
+resume prints a markdown brief, meant to be the first thing an agent (or you) reads:
+
+project, blueprint, age; notes' Status and Next steps;
+per repo: branch, ahead of base, behind base, dirty files, diverged, merged;
+commits on each branch since its base (subject lines, max 10 per repo);
+PRs and check state (via gh), and linked issues;
+inbox entries from this project; warnings (behind base, update paused, notes not touched in N days);
+the single suggested next command.
+
+note [--section Status|Decisions|Open questions|Next steps|Learnings] TEXT appends a dated bullet to that section of notes.md. Agents and humans use it to keep notes current without opening the file.
+
+10.7 The learning loop
+Capture during work: learn (inbox or project notes) and note.
+Wrap up at session end: the wrap-up workflow updates notes and records anything general with learn.
+Triage weekly, or when done or board shows a backlog: open the brain in your agent tool and run projectash triage. The prompt tells the agent to:
+file every inbox line and imported/ file into learnings.md, or into rules.md only for must-follow instructions;
+rewrite each one as one crisp line, merging duplicates and deleting anything contradicted or stale;
+promote: a repo learning true for 2+ repos moves to the space; a space learning true for 2+ spaces moves to global;
+upstream: knowledge every contributor to a repo needs gets listed as a suggested PR to that repo's own AGENTS.md, not filed;
+patterns: suggest blueprint save when the same project shape keeps recurring;
+stay under budget by compressing; never let files grow forever;
+remove handled inbox lines and imported/ folders, then run projectash save -m "triage".
+Doctor and board flag budgets, inbox age and untriaged imports.
+10.8 Sharing and conflicts
+The brain is a normal git repo. With git.push = true, save runs commit → pull --rebase → push.
+.gitattributes sets inbox.md merge=union and **/learnings.md merge=union, so appends from two machines merge cleanly. If anything else conflicts, save stops and prints the files and the git commands to fix them.
+A team brain is just another instance with a shared remote. One workspace belongs to one instance.
+11. Terminal views and the interactive dashboard
+11.1 Output conventions
+Plain aligned columns, no box drawing. Colour via anstyle/anstream (already in clap's tree): green ok, yellow attention, red problem, dim secondary. No colour when not a TTY or when NO_COLOR is set.
+Symbols with ASCII fallbacks (PROJECTASH_ASCII=1 or a non-UTF-8 locale): ↑ ahead, ↓ behind, ● dirty, ⇅ needs force push, ✓ merged/passing, ✗ failing.
+Every view ends with a → line giving one next command.
+--json gives the same data, machine-readable, with a stable schema documented in docs/json.md.
+11.2 status
+hardware-encoding · artcraft · feature · 6d · notes updated 1d ago
+
+ repo         branch              ↑   ↓main  local   PR
+ craft-libs   hardware-encoding   3   0      clean   #88  open   ✓ checks
+ effectcraft  hardware-encoding   5   12     ● 2     #412 draft  ✗ checks
+ filmcraft    hardware-encoding   0   4      clean   —
+
+ inbox: 2 from this project · issues: storytold/effectcraft#301 open
+→ effectcraft is 12 behind main: pa update
+11.3 ls
+ project                  blueprint  repos  ↑   local  PRs          touched
+ hardware-encoding        feature    3      8   ● 1    1 open 1 dr  1d
+ blur-edge                fix        1      1   clean  ✓ merged     2d   → done
+ review-effectcraft-412   review     1      0   clean  —            21d  stale
+
+--names prints names only (used by shell completion). --stale shows only stale or merged projects.
+
+11.4 board
+artcraft   ~/Projects/artCraft   synced 12m ago   8 repos
+  hardware-encoding   feature  ↑8  ● 1  PR 1 open · 1 draft          1d
+  blur-edge           fix      ✓ merged                              2d  → done
+  review-effect…412   review   stale                                 21d
+personal   ~/Projects/personal   synced 3h ago   2 repos
+  site-redesign       feature  ↑2  clean                             4d
+
+brain ~/projectash: inbox 7 (oldest 9d) · 1 import batch · 2 files over budget · 3 commits unpushed
+→ pa triage
+11.5 log
+
+A readable view of the brain's git history: date, kind (learn / note / triage / project new / done / blueprint), scope, one-line summary. --project P follows one project, including its archived notes. -p shows diffs.
+
+11.6 ui: interactive dashboard
+
+Built with ratatui + crossterm behind the default-on cargo feature tui. It calls exactly the same core functions as the CLI.
+
+┌ projectash · main ─────────────────────────────────────────────────────────┐
+│ Spaces / Projects          │ hardware-encoding · feature · 6d               │
+│ ▾ artcraft  (synced 12m)   │ craft-libs   ↑3 ↓0   clean  #88  open  ✓       │
+│   ▸ hardware-encoding  ● │ effectcraft  ↑5 ↓12  ● 2    #412 draft ✗       │
+│     blur-edge          ✓ │ filmcraft    ↑0 ↓4   clean  —                  │
+│     review-effect…412    │ ── notes ─────────────────────────────────────  │
+│ ▸ personal (synced 3h)     │ Status: encoder abstraction in libs done…       │
+│                            │ Next: wire VideoToolbox path in effectcraft…    │
+│ ── brain ──                │ ── recent learnings ──────────────────────────  │
+│ inbox 7 · over budget 2    │ repo:effectcraft  blur kernel assumes premul…   │
+├────────────────────────────┴────────────────────────────────────────────────┤
+│ o open  n new  a add  u update  s sync  p push  r pr  f fork  d done  / find │
+│ $ pa update   (the CLI command for the highlighted action)                   │
+└──────────────────────────────────────────────────────────────────────────────┘
+Tabs: Projects (above), Inbox (entries with their target scope; e edits in $EDITOR, t prints/copies the triage prompt), Knowledge (browse layers; / runs recall).
+Keys: j/k or arrows to move, Enter/o open, n new (inline form mirroring new's prompts), a add, u update, s sync, p push, r pr, f fork, d done, l learn, ? help, q quit.
+Destructive or publishing actions (d, p, r) show the same confirmation as the CLI.
+The footer always shows the equivalent CLI command, so the TUI teaches the CLI.
+Long operations run on a worker thread with a progress line; the UI never freezes. No async runtime.
+12. Shell integration and ergonomics
+projectash shell-init zsh|bash|fish prints:
+a pa function (name from views.shortcut) that forwards to projectash, plus pa cd [NAME], which cds into a workspace (or the space root);
+completion for commands (from clap_complete), plus project and repo names (via projectash ls --names / repo ls --names).
+Users add eval "$(projectash shell-init zsh)" to their rc file; setup offers to do it.
+completions SHELL prints the static completion script, for packagers.
+prompt prints artcraft/hardware-encoding (or nothing outside projectash dirs) in under 5 ms: it only walks up directories and reads one TOML, with no git calls. Works as a starship custom module.
+guide [concepts|worktrees|memory|blueprints|agents|views] prints embedded markdown guides (the same text as docs/guide/*.md). Agents can read these too.
+Name suggestions: a typo in a project or repo name suggests the closest match ("did you mean blur-edge?").
+-C DIR works like git's.
+13. Using it with agent tools
+Any tool: open the workspace folder (pa open NAME). The tool reads AGENTS.md, or CLAUDE.md (a symlink to it).
+T3 Code: one T3 Code project per long-lived projectash project, one for work/main, and one for the brain itself (triage, editing rules). Short projects (fix, review): --open, then delete the T3 Code project after done. For parallel threads on the same work, pa fork first.
+Claude Code: reads CLAUDE.md and the linked .claude/skills/; gets global rules everywhere via ~/.claude/CLAUDE.md (setup step 6).
+Codex and others: read AGENTS.md; add their skills folder to agents.skills_dirs if supported.
+Agents calling projectash: resume, status, learn, note, recall, add, run, context are safe and never prompt without a TTY. The generated AGENTS.md lists the commands that need the user's OK.
+Parallel agents: one worktree per agent. Use fork for sibling attempts; locks prevent two projectash processes from corrupting the brain or a workspace.
+14. Safety and trust
+Never modified: existing repos' tracked files, the user's existing global agent files, imported folders, and default/base branches (never pushed to, never reset).
+Destructive commands (done, drop, rename --remote, gc --apply) check for unmerged/dirty work first, list exactly what will happen, and need --force or confirmation to override.
+Publishing commands (push, pr, repo create) are explicit and never run implicitly by another command.
+Hook trust: a hook runs only if its absolute path and the sha256 of its content are in the user config's [trust]. The first time (or after any change), interactive runs show the script and ask; non-interactive runs skip it with a warning naming projectash doctor --fix / the trust prompt. This matters because brains can be cloned from teammates.
+Secret guard in learn, note and the triage prompt (§10.4).
+Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes and .projectash/lock for workspace operations. Read commands never lock.
+Reflog: mirrors keep core.logAllRefUpdates, so git reflog can recover anything projectash rewrote.
+15. Maintenance
+15.1 doctor [--fix]
+
+Checks: git ≥ 2.38; gh present and logged in (optional features listed if not); config validity; missing mirrors; mirror fetch refspec set; stale worktrees (git worktree prune --dry-run); worktrees whose paths moved; dangling symlinks; untrusted or changed hooks; LFS repos without git-lfs; files over budget; inbox age; untriaged imports; unpushed brain commits; whether the shell integration is loaded; schedule status.
+
+--fix applies only safe repairs: prune, git worktree repair, recreate symlinks and contexts, fix refspecs, re-detect default branches. It prints everything else as instructions.
+
+15.2 gc [--apply]
+
+Reports: merged projects (→ done), stale projects, worktrees belonging to archived projects, local branches already merged, disk use per workspace (top folders such as target/ and node_modules/) and per mirror. --apply does only safe things: prune, delete merged local branches with no worktree, git gc --auto on mirrors. It never deletes a workspace with unmerged work.
+
+15.3 schedule on [--every 30m] | off | status
+macOS: write ~/Library/LaunchAgents/dev.projectash.sync.plist (StartInterval) and load it with launchctl bootstrap gui/$UID.
+Linux: write a systemd user projectash-sync.service + .timer and run systemctl --user enable --now. Without systemd, print a crontab line for the user to add.
+The job runs projectash sync --all --quiet --no-tui, logging to $XDG_STATE_HOME/projectash/sync.log (rotated at 1 MB). Not a daemon; nothing stays resident.
+16. Implementation
+16.1 Crates
+Need	Choice
+CLI, completions	clap (derive), clap_complete
+Config	serde, toml, toml_edit (comment-preserving writes to space.toml, projectash.toml)
+Errors	anyhow
+Dates	chrono
+Hashing (hook trust)	sha2
+Atomic writes	craft-atomic from storytold/craft-libs (git dependency, pinned rev)
+Colour	anstyle / anstream (already pulled in by clap)
+TUI (feature tui, on by default)	ratatui, crossterm
+Tests	tempfile, assert_cmd, predicates, insta
+
+Not used: git2/gix (shell out to git, so worktrees, credentials and user config just work), tokio/async, prompt/dialog crates (prompts are ~80 lines over stdin), table crates, serde_yaml, templating engines, regex for simple matching (use it only if the secret guard truly needs it; regex is acceptable there).
+
+MSRV: 1.95 (craft-libs' rust-version; also covers File::lock). Edition 2024.
+
+A git dependency blocks crates.io publishing. Ship via GitHub Releases, install.sh, a Homebrew tap and cargo install --git. To publish on crates.io later, vendor the one function used from craft-atomic.
+
+16.2 Module layout
+src/
+  main.rs            # parse, resolve context, dispatch
+  cli.rs             # clap definitions only
+  config.rs          # serde structs + load/save for every TOML file
+  locate.rs          # context detection (§5)
+  paths.rs           # ~ expansion and every path helper
+  git.rs             # run(cwd, args); clone/fetch/worktree/rebase/merge/cherry/ahead-behind/dirty/default-branch
+  gh.rs              # optional gh wrappers; Ok(None) when gh is absent
+  ask.rs             # text/confirm/pick-many prompts; no prompt without a TTY or with --yes
+  lock.rs
+  brain.rs           # layers, read/write, save (commit/pull/push)
+  blueprint.rs       # lookup, substitution, apply
+  setup.rs           # setup wizard, import, repo create
+  workspace.rs       # create/rebuild/drop/remove, symlinks, hooks (+trust)
+  sync.rs            # sync, update (state machine with update.toml), merged detection
+  multi.rs           # run, push, pr (topological order, managed PR block)
+  context.rs         # render AGENTS.md — pure
+  memory.rs          # learn/note/recall/resume/triage rendering — pure where possible
+  views.rs           # status/ls/board/log renderers — pure: data → lines
+  model.rs           # plain structs gathered from git/gh/brain, shared by views, --json and the TUI
+  doctor.rs  gc.rs  schedule.rs  shell.rs
+  ui/                # TUI (feature "tui"): app state, widgets, key handling; calls the same core fns
+  builtin/           # embedded starter files and guides
+
+Pattern: gather → model → render. Gathering (git/gh/fs) produces model structs; views, --json and the TUI render the same structs. Renderers are pure and snapshot-tested.
+
+16.3 Behaviour details
+Every brain write goes through craft_atomic::atomic_write under the brain lock.
+Never invoke a shell. git/gh are called with argument arrays from git.rs/gh.rs only; user text never reaches a shell string. Hooks and run commands are executed directly.
+Gathering status for many repos runs in parallel on std threads (max 8).
+Names match [a-z0-9][a-z0-9._-]*. Invalid names get a suggested slug.
+Symlinks are absolute.
+Every network step prints one line before it starts.
+Errors follow the shape: what failed, where, how to fix it (a command when possible).
+16.4 Performance targets
+
+prompt < 5 ms. status (no fetch, 5 repos) < 150 ms. ls (50 projects) < 300 ms. ui first paint < 200 ms (gather in the background, render placeholders). Release binary < 8 MB with tui.
+
+16.5 Tests
+Integration tests run the real binary in temp dirs: HOME, XDG_* and PROJECTASH_CONFIG point inside the tempdir; remotes are local bare repos (file://); gh is a stub script first on PATH that records its args and returns canned JSON. No network, no real home directory.
+Must cover: setup -y, --from; init → space → repo add → new → add → learn → note → push → pr (stub gh) → done; import (repos + memory, old folder unchanged); blueprints (lookup order, substitution, all kinds, save); repo create; sync (fetch, main refresh, prune); update (clean, dirty refusal, autostash, conflict → continue/skip/abort, dependency order, diverged → force-with-lease push); merged detection (merge, rebase, gh-squash); done refusal and --force; rename; fork, plus merging a fork branch from the parent; open rebuilding; locks under concurrency; secret guard; dedupe; hook trust; context, status, ls, board, resume and explain snapshots; prompt timing; no prompting without a TTY.
+TUI: unit-test the state/key handling and snapshot rendered frames with ratatui's TestBackend.
+CI: GitHub Actions on ubuntu-latest and macos-latest running fmt, clippy -D warnings, test, and a build with --no-default-features.
+16.6 Release
+
+cargo-dist (or equivalent) for aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl; install.sh; a Homebrew tap; a changelog; a man page generated from clap (clap_mangen at release time, optional).
+
+17. Milestones
+
+Each milestone ends green (fmt, clippy, tests, --no-default-features build) and usable on its own. Don't build ahead.
+
+	Milestone	Contents
+M0	Skeleton	clap tree with every command (unimplemented → "not yet implemented", exit 1), config, init, instance, context detection, ask, lock, output/style helpers, prompt
+M1	Spaces & mirrors	space new/ls (built-in default blueprint), bare mirrors, repo add/ls/rm, sync (fetch, prune, state), save, brain .gitattributes
+M2	Projects & worktrees	new (built-in project blueprints, prompts), open (+rebuild), add, drop, main, path, ls, status, done (+merged detection), rename, hooks (+trust), context (+explain). Start dogfooding.
+M3	Memory	learn (dedupe, secret guard), note, recall, resume, triage, log, brain AGENTS.md, built-in workflows, budgets
+M4	Setup & spawning	setup (+--from), repo import, repo create, user blueprints (all kinds, path blueprints), blueprint ls/save
+M5	Across repos	update (state machine, continue/skip/abort, dependency order, diverged), push, pr (managed block), run, fork, review
+M6	Views & shell	no-argument summary, board, --json everywhere (+docs/json.md), shell-init, completions, guide, name suggestions
+M7	Maintenance	doctor --fix, gc, schedule
+M8	Dashboard	ui (Projects, Inbox, Knowledge tabs; every action; CLI footer)
+M9	Ship	README from §18, guides, install script, release workflow, Homebrew tap, examples/artcraft/ space blueprint
+18. Playbooks (acceptance tests in prose)
+
+First run (migrating from a common folder)
+
+sh
+projectash setup
+# brain ~/projectash → create private GitHub remote → agent tool: T3 Code
+# space artcraft, root ~/Projects/artCraft, owner storytold
+# repos: import ~/Projects/artCraft/common → all apps + libs registered, its memory files imported
+# clone now → mirrors + work/main;  shell integration → yes;  schedule → every 30m
+pa open main
+
+Then open ~/projectash in your agent tool and run pa triage to file the imported memory into rules and learnings.
+
+Quick single-repo fix that grows
+
+sh
+pa new blur-edge effectcraft --open
+# …agent works; it realises the kernel belongs in craft-libs…
+pa add craft-libs            # appears in the open folder, same branch; hook links local libs
+pa run -- cargo test
+pa push && pa pr             # craft-libs PR first, effectcraft PR says "merge after craft-libs#88"
+# after both merge:
+pa done blur-edge
+
+Long cross-repo project
+
+sh
+pa new hardware-encoding effectcraft filmcraft --blueprint feature   # + craft-libs, deps, opens
+pa resume        # every session starts here
+pa update        # libs rebased first, then apps; on conflict: fix → pa update --continue
+pa status
+
+Two agents, two approaches
+
+sh
+pa fork hardware-encoding-vt --open      # agent B tries VideoToolbox-first
+# winner chosen: in the parent's effectcraft worktree: git merge hardware-encoding-vt
+pa done hardware-encoding-vt --force     # its branches are already merged into the parent
+
+PR review
+
+sh
+pa review effectcraft 412 --open
+pa learn --to repo:effectcraft "Timeline tests need FFMPEG_PATH set"
+pa done review-effectcraft-412
+
+Make a pattern reusable
+
+sh
+pa blueprint save suite-feature --from hardware-encoding
+pa new plugin-system --blueprint suite-feature
+
+Spawn a new repo
+
+sh
+pa repo create texturecraft-cli --blueprint rust-app
+pa new first-cut texturecraft-cli --deps --open
+
+Weekly routine: pa board → pa gc → pa triage in a brain session → pa save.
+
+Second machine: projectash setup --from git@github.com:me/projectash-brain.git, then pa open hardware-encoding (pushed branches come back).
+
+Non-artCraft work: pa space new personal --root ~/Projects/personal. Global knowledge applies there too; artcraft knowledge stays out.
+
+19. Starter content shipped in the binary
+
+Keep every file short; these are defaults meant to be edited.
+
+Brain AGENTS.md: what the brain is, its layout, how to triage, budgets, "never edit generated workspace files".
+global/rules.md: work on the project branch; small focused commits; keep notes current; learn non-obvious findings; ask before destructive or publishing actions.
+Workflows: wrap-up, review-pr, triage, extract-to-shared (move code into a shared repo: separate PR, same behaviour and tests, then bump the consumer), start-session (run resume, read notes, confirm the plan).
+Project blueprints: fix (single repo; notes: Problem / Fix / Verify; open = true), feature (deps, ask_repos; notes: Goal / Plan / Decisions / Open questions / Next steps / Learnings), review (notes: PR / Summary / Concerns / Verdict, seeded from {{pr_*}}), explore (notes: Question / Findings; no branch work expected).
+Space blueprint default: rules.md with section headers only.
+Repo blueprint basic: README.md, .gitignore, AGENTS.md with a ## This repository stub.
+Guides: concepts, worktrees, memory, blueprints, agents, views.
+examples/artcraft/ (in the repo, not embedded): a space blueprint with the craft repo list, deps on craft-libs, and link-local-libs.sh. That hook writes <workspace>/.cargo/config.toml with [patch."https://github.com/storytold/craft-libs"] entries for each craft-libs/crates/* crate when craft-libs is in the workspace. The file is never committed to any repo, so the "one pinned craft-libs rev" rule holds for everything that gets pushed. The example also has a suite-feature project blueprint.
+20. Roadmap after v1
+
+Good ideas that stay out of v1 so v1 ships:
+
+projectash mcp: an MCP server exposing resume, status, learn, note, recall, add, run as agent tools, built on craft-libs' mcp/mcp-server crates. It would give agents structured calls instead of shell commands.
+Harvesting from session transcripts: collect recent agent transcripts for a workspace (e.g. Claude Code's per-project logs) and include their paths in the triage prompt, so learnings that never got learned still get reviewed.
+Remote blueprints: --blueprint github:owner/repo/path, pinned by commit.
+Instance layering: a workspace that reads a team brain and your personal brain together (team space + personal global).
+Issue tracker links: pa new --issue owner/repo#123 seeds notes from the issue and links the PR back.
+CI awareness: status --watch refreshing checks; a summary of failing checks across all projects in board.
+Sparse checkouts for very large repos (sparse = ["crates/color"] per project repo).
+Usage signals: record which learnings were present in contexts that led to merged PRs, to inform pruning (still no LLM; just counters).
+A read-only local web view of the board for sharing a screen.
+21. Non-goals (v1)
+
+Windows. Calling LLMs or embedding models. A resident daemon or file watcher. A database or search index. Package-manager knowledge in core (use hooks). Editing existing repos' files. Managing secrets or .env files. Hosting anything. GitHub alternatives in pr (GitLab etc.; possible later behind the same interface).
+
+22. Open questions (decide during the milestones and record the answers here)
+Should new accept REPO@ref to start from a non-default base? (Probably yes.)
+Does T3 Code (or another target tool) need the workspace root to be a git repo? If so, add --git-root (a git init of the root with everything ignored).
+Should fork share the parent's notes instead of starting its own? (Current answer: its own notes, linked back.)
+Should blueprint save include project workflows? (Current answer: yes.)
+Should the pa shortcut be configurable per shell or global only? (Current answer: global.)
+Is a 300-char limit on learn right? Revisit after a month of dogfooding.
