@@ -173,6 +173,17 @@ fn doctor_json() {
         ["detail", "fix", "name", "status"]
     );
     assert_eq!(v["next"], "projectash sync --all");
+
+    // The repair lines go to stderr, so stdout stays one object.
+    let out = env
+        .cmd()
+        .args(["doctor", "--fix", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["checks"].is_array());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("fixed: recreated links"));
 }
 
 #[test]
@@ -215,7 +226,7 @@ fn doctor_cron_hint_without_recent_fetch() {
     let r = row(&out, "fetch");
     assert!(r.starts_with("warn  fetch"), "{out}");
     assert!(
-        r.contains("never; for background sync add to crontab -e: */30 * * * * "),
+        r.contains("never fetched; for background sync add to crontab -e: */30 * * * * "),
         "{r}"
     );
     let log = env.home.join(".local/state/projectash/sync.log");

@@ -199,3 +199,18 @@ subject has none; a subject in another shape has `kind` `other`. No `next`.
 ## M6
 
 ## M7
+
+### `doctor`
+
+```json
+{
+  "checks": [
+    { "status": "fail", "name": "mirrors", "detail": "missing: demo/app", "fix": "projectash sync --all" }
+  ],
+  "next": "projectash sync --all"
+}
+```
+
+`status` is `ok`, `warn` or `fail`; `fix` is the command to run, or `null`. A name can repeat (one `config` row
+per file that failed to load). Exit 1 when any check is `fail`, with the JSON still printed. `--fix --json` runs
+the repairs first, then prints the re-run checks.

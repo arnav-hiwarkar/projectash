@@ -59,6 +59,7 @@ fn json_documented_top_level_keys() {
         (&["ls", "--archived"], &["archived", "next"]),
         (&["log"], &["entries"]),
         (&["recall", "cargo"], &["hits"]),
+        (&["doctor"], &["checks", "next"]),
     ];
     for (args, want) in cases {
         let v = json(&env, &ws, args);

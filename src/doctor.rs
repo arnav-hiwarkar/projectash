@@ -427,11 +427,13 @@ fn fetch_check(mirrors: &[&(String, PathBuf)]) -> Check {
     let now = Utc::now();
     match latest {
         Some(t) if now - t <= Duration::hours(24) => {
-            Check::ok("fetch", format!("last {}", ago(now - t)))
+            Check::ok("fetch", format!("fetched {}", ago(now - t)))
         }
         _ => {
-            let when =
-                latest.map_or_else(|| "never".to_string(), |t| format!("last {}", ago(now - t)));
+            let when = latest.map_or_else(
+                || "never fetched".to_string(),
+                |t| format!("fetched {}", ago(now - t)),
+            );
             Check::warn(
                 "fetch",
                 format!("{when}; for background sync add to crontab -e: {}", cron()),
@@ -491,10 +493,13 @@ fn repair(app: &App) -> Result<()> {
         }
     }
     if fixed > 0 {
-        app.out.say(&format!(
-            "fixed: pruned and repaired worktrees, set mirror config ({})",
-            plural(fixed, "mirror")
-        ));
+        report_fix(
+            app,
+            &format!(
+                "fixed: pruned and repaired worktrees, set mirror config ({})",
+                plural(fixed, "mirror")
+            ),
+        );
     }
 
     let mut refreshed = 0;
@@ -509,10 +514,13 @@ fn repair(app: &App) -> Result<()> {
         }
     }
     if refreshed > 0 {
-        app.out.say(&format!(
-            "fixed: recreated links and contexts ({})",
-            plural(refreshed, "workspace")
-        ));
+        report_fix(
+            app,
+            &format!(
+                "fixed: recreated links and contexts ({})",
+                plural(refreshed, "workspace")
+            ),
+        );
     }
 
     redetect_defaults(app, &setup);
@@ -525,6 +533,15 @@ fn repair(app: &App) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A repair line: stdout, or stderr with --json so stdout stays one JSON object.
+fn report_fix(app: &App, s: &str) {
+    if app.g.json {
+        eprintln!("{s}");
+    } else {
+        app.out.say(s);
+    }
 }
 
 /// Ask each remote for its default branch and write changes into space.toml.
@@ -562,10 +579,10 @@ fn redetect_defaults(app: &App, setup: &Setup) {
             Ok(()) => {
                 for (r, d) in &changes {
                     let old = sp.cfg.repos.get(r).map_or("", |c| c.default.as_str());
-                    app.out.say(&format!(
-                        "fixed: {}/{r} default branch {old} → {d}",
-                        sp.name
-                    ));
+                    report_fix(
+                        app,
+                        &format!("fixed: {}/{r} default branch {old} → {d}", sp.name),
+                    );
                 }
             }
             Err(e) => app.out.warn(&format!("{e:#}")),
