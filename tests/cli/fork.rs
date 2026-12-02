@@ -132,6 +132,58 @@ fn fork_rebuild_uses_existing() {
     assert_eq!(head(&env, &fws.join("app")), sha);
 }
 
+/// Finding: the default name ignored branches on origin, and a fork whose branch existed there
+/// tracked it instead of starting at the parent's head.
+#[test]
+fn fork_default_name_skips_a_branch_on_origin() {
+    let env = Env::new();
+    let (code, ws, sha) = parent(&env);
+    env.commit_to("app", "fix-x-2", "o.txt", "someone else\n");
+    crate::common::ws::fetch(&env, &code, "app");
+    let out = env.run_in(&ws, &["fork"]);
+    assert!(out.contains("git merge fix-x-3"), "{out}");
+    assert!(!code.join("work/fix-x-2").exists());
+    assert_eq!(head(&env, &code.join("work/fix-x-3/app")), sha);
+}
+
+#[test]
+fn fork_starts_at_parent_head_even_when_origin_has_the_branch() {
+    let env = Env::new();
+    let (code, ws, sha) = parent(&env);
+    env.commit_to("app", "try-b", "o.txt", "someone else\n");
+    crate::common::ws::fetch(&env, &code, "app");
+    let out = env.run_in(&ws, &["fork", "try-b"]);
+    assert!(!out.contains("tracking"), "{out}");
+    let app = code.join("work/try-b/app");
+    assert_eq!(head(&env, &app), sha);
+    assert_eq!(branch(&env, &app), "try-b");
+}
+
+/// A taken branch is refused with a fix fork has: no --reuse-branch or --branch.
+#[test]
+fn fork_taken_branch_suggests_only_fork_flags() {
+    let env = Env::new();
+    let (code, ws, _) = parent(&env);
+    env.git(
+        &code.join("repos/app.git"),
+        &["branch", "taken", "origin/main"],
+    );
+    let err = env
+        .cmd()
+        .current_dir(&ws)
+        .args(["fork", "taken"])
+        .output()
+        .unwrap();
+    assert_eq!(err.status.code(), Some(3));
+    let err = String::from_utf8_lossy(&err.stderr);
+    assert!(
+        err.contains("pick another name: projectash fork NEW"),
+        "{err}"
+    );
+    assert!(!err.contains("--reuse-branch"), "{err}");
+    assert!(!err.contains("--branch"), "{err}");
+}
+
 #[test]
 fn fork_outside_project_exits_2() {
     let env = Env::new();
@@ -210,6 +262,42 @@ fn review_without_gh_falls_back_to_repo_and_pr() {
     assert!(notes.starts_with("# Review: app#7\n"), "{notes}");
     assert!(notes.contains("\napp#7 · review started"), "{notes}");
     assert!(!notes.contains("{{"), "{notes}");
+}
+
+/// Finding: after `done`, the review's unmerged local branch stayed, and reviewing the PR again was
+/// refused with flags review doesn't have. It now picks review-app-7-2 on the PR's current head.
+#[test]
+fn review_again_after_done_picks_the_next_name() {
+    let env = Env::new();
+    let (code, _) = pr_remote(&env);
+    env.no_gh();
+    env.run(&["review", "app", "7"]);
+    env.run(&["done", "review-app-7"]);
+    let mirror = code.join("repos/app.git");
+    assert!(
+        !env.git(&mirror, &["branch", "--list", "review-app-7"])
+            .is_empty()
+    );
+
+    // The PR moves on.
+    let new = env.commit_to("app", "pr-src2", "pr2.txt", "pr2\n");
+    let remote = env.root.join("remotes/app.git");
+    env.git(&remote, &["update-ref", "refs/pull/7/head", &new]);
+    env.git(&remote, &["update-ref", "-d", "refs/heads/pr-src2"]);
+
+    let out = env.run(&["review", "app", "7"]);
+    assert!(
+        out.contains("app  review-app-7-2  new from pull/7"),
+        "{out}"
+    );
+    assert!(out.contains("→ projectash open review-app-7-2"), "{out}");
+    let wt = code.join("work/review-app-7-2/app");
+    assert_eq!(head(&env, &wt), new);
+    assert_eq!(branch(&env, &wt), "review-app-7-2");
+    assert_eq!(
+        project_toml(&env, "review-app-7-2")["repos"]["app"]["pr"].as_integer(),
+        Some(7)
+    );
 }
 
 #[test]

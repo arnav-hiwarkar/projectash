@@ -1,15 +1,17 @@
 //! The overview workspace `work/main` (SPEC §7.3): every space repo detached at `origin/<default>`.
-//! `main` creates it; `sync` moves what is clean and never creates it.
+//! `main` creates it; `sync` moves what is clean and never creates it. Only worktrees of the space's
+//! mirrors are ever moved: a symlink or someone else's checkout at a repo's path is left alone.
 
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use super::refresh::refresh_main;
+use super::refresh::{guard, refresh_main};
+use super::spawn::{links_into, worktree_at};
 use crate::config::{Name, RepoConfig};
 use crate::locate::{App, Instance, Space};
 use crate::lock;
-use crate::{git, out, paths};
+use crate::{error, git, out, paths};
 
 /// What happened to one repo of work/main.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +21,8 @@ pub enum Step {
     UpToDate,
     /// Dirty or holding commits not on `origin/<default>`: left where it was.
     Kept(String),
+    /// Not a worktree of the repo's mirror (someone else's checkout): never touched.
+    Foreign,
 }
 
 /// One result per space repo.
@@ -30,7 +34,8 @@ pub fn main_name() -> Result<Name> {
 
 /// Bring `<root>/work/main` to every repo's `origin/<default>` and regenerate its files, under the brain
 /// lock then the workspace lock. Missing repos are added; with `create = false` a missing work/main is
-/// left missing (`None`). Per-repo failures are rows, not errors.
+/// left missing (`None`). Per-repo failures are rows, not errors. Refuses (exit 3) before any write when
+/// work/main is a symlink or inside a git work tree (`refresh::guard`).
 pub fn refresh_overview(
     app: &App,
     inst: &Instance,
@@ -45,6 +50,7 @@ pub fn refresh_overview(
         return Ok(None);
     }
     let _ws = lock::workspace(&space.name, &main)?;
+    guard(&ws)?;
     let rows = space
         .cfg
         .repos
@@ -72,7 +78,7 @@ fn one(space: &Space, ws: &Path, r: &Name, cfg: &RepoConfig) -> Result<Step> {
         );
     };
     let path = ws.join(&**r);
-    if path.symlink_metadata().is_err() {
+    let Ok(meta) = path.symlink_metadata() else {
         git::run(&mirror, ["worktree", "prune"])?;
         std::fs::create_dir_all(ws).with_context(|| format!("cannot create {}", ws.display()))?;
         git::run(
@@ -86,6 +92,19 @@ fn one(space: &Space, ws: &Path, r: &Name, cfg: &RepoConfig) -> Result<Step> {
             ],
         )?;
         return Ok(Step::Added);
+    };
+    if meta.file_type().is_symlink() {
+        return Err(error::safety(format!(
+            "{} is a symlink; projectash moves only real worktrees: move the link away, then run the command again",
+            paths::contract(&path)
+        )));
+    }
+    // Checked before git runs in it: a folder the mirror didn't make is someone else's.
+    let real = mirror
+        .canonicalize()
+        .with_context(|| format!("cannot resolve {}", mirror.display()))?;
+    if !links_into(&path.join(".git"), &[real]) || worktree_at(&mirror, &path)?.is_none() {
+        return Ok(Step::Foreign);
     }
     let head = git::rev(&path, "HEAD")?.unwrap_or_default();
     if head == sha {
@@ -122,6 +141,13 @@ pub fn report(app: &App, space: &Space, rows: &[(Name, Result<Step>)]) -> usize 
                     "work/main/{r}: {why}; left alone (commit or clean it, then: projectash main)"
                 ));
                 format!("kept ({why})")
+            }
+            Ok(Step::Foreign) => {
+                let mirror = paths::contract(&space.mirror(r));
+                app.out.warn(&format!(
+                    "work/main/{r} is not a worktree of {mirror}; left alone (move it out of work/main, then: projectash main)"
+                ));
+                format!("skipped (not a worktree of {mirror})")
             }
             Err(e) => {
                 failed += 1;

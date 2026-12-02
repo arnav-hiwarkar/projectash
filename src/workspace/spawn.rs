@@ -53,7 +53,41 @@ pub struct NewSpec {
     /// Extra blueprint variables (review: pr, pr_title, pr_author, pr_url).
     pub extra_vars: Vec<(String, String)>,
     pub reuse_branch: bool,
+    /// The command making it, so its refusals suggest only flags that command has.
+    pub via: Via,
 }
+
+/// Which command a `NewSpec` comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    New,
+    Fork,
+    Review,
+}
+
+impl Via {
+    /// How to go on when the branch already exists locally.
+    fn taken_fix(self) -> &'static str {
+        match self {
+            Via::New => "pass --reuse-branch or choose --branch",
+            Via::Fork => "pick another name: projectash fork NEW",
+            Via::Review => "run projectash review again; it picks the next free name",
+        }
+    }
+
+    /// How to go on when the branch name is not a valid branch.
+    fn invalid_fix(self) -> &'static str {
+        match self {
+            Via::New => "pass --branch NAME",
+            Via::Fork => "pick another name: projectash fork NEW",
+            Via::Review => "fix branch_prefix in space.toml or the review blueprint's branch",
+        }
+    }
+}
+
+/// `add` has --reuse-branch but no --branch: its branch is the project's.
+const ADD_TAKEN_FIX: &str = "pass --reuse-branch";
+const ADD_INVALID_FIX: &str = "fix branch in the project's project.toml";
 
 /// What `create` did for one repo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,15 +176,38 @@ fn remote_branch(mirror: &Path, b: &str) -> Result<bool> {
     git::ok(mirror, ["show-ref", "--verify", "--quiet", full.as_str()])
 }
 
-/// `<prefix><branch>`, a plain branch name (`plain_ref`).
-fn full_branch(space: &Space, branch: &str) -> Result<String> {
+/// `<prefix><branch>`, a plain branch name (`plain_ref`); else a usage error ending in `fix`.
+fn full_branch(space: &Space, branch: &str, fix: &str) -> Result<String> {
     let b = format!("{}{branch}", space.cfg.branch_prefix);
     if branch.is_empty() || !plain_ref(&space.dir, &b)? {
         return Err(error::usage(format!(
-            "'{b}' is not a valid branch name; pass --branch NAME"
+            "'{b}' is not a valid branch name; {fix}"
         )));
     }
     Ok(b)
+}
+
+/// Project `name` can't be made over `repos` without meeting something that exists: its project
+/// folder or workspace folder, or its branch (`<prefix><name>`) locally or on origin in one of the
+/// repos' mirrors. fork and review use it to pick a free default name. An invalid name or a mirror that
+/// can't be read doesn't count, so that search ends and the caller or `spawn` reports the problem.
+pub fn name_taken(space: &Space, repos: &[Name], name: &str) -> bool {
+    let Ok(n) = name.parse::<Name>() else {
+        return false;
+    };
+    if &*n == "main"
+        || space.project_dir(&n).exists()
+        || space.workspace(&n).symlink_metadata().is_ok()
+    {
+        return true;
+    }
+    let b = format!("{}{name}", space.cfg.branch_prefix);
+    repos.iter().any(|r| {
+        let mirror = space.mirror(r);
+        mirror.exists()
+            && (git::rev(&mirror, &format!("refs/heads/{b}")).is_ok_and(|o| o.is_some())
+                || remote_branch(&mirror, &b).unwrap_or(false))
+    })
 }
 
 /// `base` is a plain branch name and, after the fetch, exactly `refs/remotes/origin/<base>` exists. A repo
@@ -175,20 +232,20 @@ fn check_base(space: &Space, r: &Name, base: &str) -> Result<()> {
 }
 
 /// Refuse a branch that already exists locally in the mirror (SPEC §7.2), unless reusing.
-fn check_collision(space: &Space, r: &Name, branch: &str, reuse: bool) -> Result<()> {
+fn check_collision(space: &Space, r: &Name, branch: &str, reuse: bool, fix: &str) -> Result<()> {
     let mirror = space.mirror(r);
     if reuse || !mirror.exists() {
         return Ok(());
     }
     if git::rev(&mirror, &format!("refs/heads/{branch}"))?.is_some() {
-        return Err(collision(branch, &mirror));
+        return Err(collision(branch, &mirror, fix));
     }
     Ok(())
 }
 
-fn collision(branch: &str, mirror: &Path) -> anyhow::Error {
+fn collision(branch: &str, mirror: &Path, fix: &str) -> anyhow::Error {
     error::safety(format!(
-        "branch {branch} already exists in {}; pass --reuse-branch or choose --branch",
+        "branch {branch} already exists in {}; {fix}",
         paths::contract(mirror)
     ))
 }
@@ -244,7 +301,7 @@ pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Resul
         Some(b) => b.clone(),
         None => blueprint::substitute(&spec.blueprint.branch(), &vars),
     };
-    let branch = full_branch(space, &short)?;
+    let branch = full_branch(space, &short, spec.via.invalid_fix())?;
 
     let mut repos = BTreeMap::new();
     let mut plan = Vec::new();
@@ -260,7 +317,7 @@ pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Resul
                 .clone(),
         };
         check_base(space, r, &base)?;
-        check_collision(space, r, &branch, spec.reuse_branch)?;
+        check_collision(space, r, &branch, spec.reuse_branch, spec.via.taken_fix())?;
         let start = spec.starts.get(r).cloned().unwrap_or(Start::Base);
         let pr = match start {
             Start::Pr(n) => Some(n),
@@ -304,7 +361,14 @@ pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Resul
     if !notes.exists() {
         brain::write(&l, &notes, &format!("# {}\n", p.name))?;
     }
-    let results = create(app, space, &p, &plan, spec.reuse_branch);
+    let results = create(
+        app,
+        space,
+        &p,
+        &plan,
+        spec.reuse_branch,
+        spec.via.taken_fix(),
+    );
     refresh(app, inst, space, &p)?;
     brain::commit(
         &l,
@@ -407,17 +471,22 @@ fn report(app: &App, p: &Project, results: &[(Name, Result<Made>)], all: bool) -
 
 /// Create the worktree of each repo in `<ws>/<repo>`, sequentially, from its branch in project.toml
 /// (SPEC §7.2 step 3). A folder that already exists is never touched. The caller holds the brain lock
-/// (and the workspace lock).
+/// (and the workspace lock). A local branch that exists is used with `reuse_branch`, else refused with
+/// `taken_fix`.
 pub fn create(
     app: &App,
     space: &Space,
     p: &Project,
     repos: &[(Name, Start)],
     reuse_branch: bool,
+    taken_fix: &str,
 ) -> Vec<(Name, Result<Made>)> {
     repos
         .iter()
-        .map(|(r, start)| (r.clone(), create_one(app, space, p, r, start, reuse_branch)))
+        .map(|(r, start)| {
+            let made = create_one(app, space, p, r, start, reuse_branch, taken_fix);
+            (r.clone(), made)
+        })
         .collect()
 }
 
@@ -430,6 +499,7 @@ fn create_one(
     r: &Name,
     start: &Start,
     reuse_branch: bool,
+    taken_fix: &str,
 ) -> Result<Made> {
     let path = p.ws.join(&**r);
     let mirror = space.mirror(r);
@@ -468,7 +538,7 @@ fn create_one(
     let add = || -> Result<Made> {
         if git::rev(&mirror, &format!("refs/heads/{b}"))?.is_some() {
             if !reuse_branch {
-                return Err(collision(b, &mirror));
+                return Err(collision(b, &mirror, taken_fix));
             }
             git::run(
                 &mirror,
@@ -476,8 +546,9 @@ fn create_one(
             )?;
             return Ok(Made::Reused);
         }
-        // A review branch always starts from the PR head, never from a same-named origin branch.
-        if !matches!(start, Start::Pr(_)) && remote_branch(&mirror, b)? {
+        // Only an ordinary project or a rebuild resumes a same-named origin branch: a fork starts at the
+        // commit it captured and a review at the PR head, whatever origin has under that name.
+        if matches!(start, Start::Base | Start::Existing) && remote_branch(&mirror, b)? {
             let upstream = format!("refs/remotes/origin/{b}");
             git::run(
                 &mirror,
@@ -568,7 +639,7 @@ fn setup(
 }
 
 /// The mirror's worktree registered at `path` (`git worktree list --porcelain`): `Some(locked)`.
-fn worktree_at(mirror: &Path, path: &Path) -> Result<Option<bool>> {
+pub(super) fn worktree_at(mirror: &Path, path: &Path) -> Result<Option<bool>> {
     let want = real(path);
     let list = git::run(mirror, ["worktree", "list", "--porcelain", "-z"])?;
     let mut found = None;
@@ -585,6 +656,29 @@ fn worktree_at(mirror: &Path, path: &Path) -> Result<Option<bool>> {
         }
     }
     Ok(found)
+}
+
+/// `dotgit` (a checkout's `.git`) is a `gitdir:` file pointing inside one of `mirrors` (resolved paths):
+/// a worktree of that mirror, or a submodule of one. A `.git` folder, a symlink, or a file pointing
+/// elsewhere is someone else's repo.
+pub(super) fn links_into(dotgit: &Path, mirrors: &[PathBuf]) -> bool {
+    if !dotgit
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_file())
+    {
+        return false;
+    }
+    let Ok(text) = std::fs::read_to_string(dotgit) else {
+        return false;
+    };
+    let Some(target) = text.lines().next().and_then(|l| l.strip_prefix("gitdir:")) else {
+        return false;
+    };
+    let base = dotgit.parent().unwrap_or(Path::new("/"));
+    let Ok(target) = base.join(target.trim()).canonicalize() else {
+        return false;
+    };
+    mirrors.iter().any(|m| target.starts_with(m))
 }
 
 /// `p` through symlinks; a missing `p` by its parent.
@@ -732,6 +826,7 @@ pub fn new(app: &App, a: &NewArgs) -> Result<()> {
         forked_from: None,
         extra_vars: Vec::new(),
         reuse_branch: a.reuse_branch,
+        via: Via::New,
     };
     let p = spawn(app, inst, space, &spec)?;
     let opener = !inst.cfg.agents.open.trim().is_empty();
@@ -782,7 +877,7 @@ pub fn open(app: &App, a: &OpenArgs) -> Result<()> {
             (r.clone(), start)
         })
         .collect();
-    let results = create(app, &space, &p, &plan, true);
+    let results = create(app, &space, &p, &plan, true, "");
     refresh(app, inst, &space, &p)?;
     drop(ws_lock);
     drop(l);
@@ -850,7 +945,7 @@ pub fn add(app: &App, a: &AddArgs) -> Result<()> {
     } else {
         p.cfg.branch.clone()
     };
-    let branch = full_branch(space, &short)?;
+    let branch = full_branch(space, &short, ADD_INVALID_FIX)?;
     let mut rows = Vec::new();
     for r in &fresh {
         let cfg = space
@@ -859,7 +954,7 @@ pub fn add(app: &App, a: &AddArgs) -> Result<()> {
             .get(r)
             .ok_or_else(|| unknown_repo(space, r))?;
         check_base(space, r, &cfg.default)?;
-        check_collision(space, r, &branch, a.reuse_branch)?;
+        check_collision(space, r, &branch, a.reuse_branch, ADD_TAKEN_FIX)?;
         rows.push((r.clone(), cfg.default.clone()));
     }
     let ws_lock = lock::workspace(&space.name, &p.name)?;
@@ -900,7 +995,7 @@ pub fn add(app: &App, a: &AddArgs) -> Result<()> {
         );
     }
     let plan: Vec<(Name, Start)> = fresh.iter().map(|r| (r.clone(), Start::Base)).collect();
-    let results = create(app, space, &p, &plan, a.reuse_branch);
+    let results = create(app, space, &p, &plan, a.reuse_branch, ADD_TAKEN_FIX);
     refresh(app, inst, space, &p)?;
     brain::commit(&l, inst, &format!("add({}): {}", p.name, names(&fresh)))?;
     drop(ws_lock);

@@ -1,7 +1,10 @@
-//! Space hooks (SPEC §4.3 `[hooks]`, §14): run a hook only once the user trusted that exact file.
+//! Space hooks (SPEC §4.3 `[hooks]`, §14): run a hook only once the user trusted that exact file. What
+//! runs is a private copy of the bytes that were hashed, so a file changed after the check never runs.
 
 mod trust;
 
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -10,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::{self, HooksCfg, Name, WorkspaceToml};
 use crate::locate::{App, Space};
-use crate::lock;
+use crate::{lock, paths};
 pub use trust::{Trust, decide, hook_env, preview};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,13 +94,22 @@ fn run_hook(
 
     let wt: WorkspaceToml = config::read(&ws.join(".projectash/workspace.toml"))?;
     let env = hook_env(&wt.instance, &space.name, project, ws, repos, event);
-    let status = Command::new(&abs)
+    let executable = std::fs::metadata(&abs).is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
+    if !executable {
+        app.out.warn(&format!(
+            "hook {rel} is not executable; skipped. Give it a #! line and: chmod +x {key}"
+        ));
+        return Ok(());
+    }
+    let copy = HookCopy::new(event, &bytes)?;
+    let status = Command::new(&copy.0)
         .current_dir(ws)
         .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::from(std::io::stderr()))
         .stderr(Stdio::from(std::io::stderr()))
         .status();
+    drop(copy);
     match status {
         Ok(s) if s.success() => {}
         Ok(s) => app.out.warn(&format!(
@@ -108,6 +120,59 @@ fn run_hook(
         )),
     }
     Ok(())
+}
+
+/// A private executable copy (mode 0700, in `<state>/hooks/`, also 0700) of the hook bytes that were
+/// hashed and approved; removed when dropped.
+struct HookCopy(PathBuf);
+
+impl HookCopy {
+    fn new(event: Event, bytes: &[u8]) -> Result<HookCopy> {
+        let dir = paths::state_dir()?.join("hooks");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .with_context(|| format!("cannot create {}", dir.display()))?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("cannot set the mode of {}", dir.display()))?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let mut n = 0u32;
+        loop {
+            let path = dir.join(format!(
+                "{}-{}-{stamp}-{n}",
+                event.key(),
+                std::process::id()
+            ));
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o700)
+                .open(&path);
+            match file {
+                Ok(mut f) => {
+                    // Owned from here, so a failed write still removes it.
+                    let copy = HookCopy(path);
+                    f.write_all(bytes)
+                        .and_then(|()| f.set_permissions(std::fs::Permissions::from_mode(0o700)))
+                        .with_context(|| format!("cannot write {}", copy.0.display()))?;
+                    return Ok(copy);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+                Err(e) => {
+                    return Err(e).with_context(|| format!("cannot create {}", path.display()));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for HookCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Untrusted or changed hook: show it and ask (interactive), else warn. Yes records the trust in the user config.

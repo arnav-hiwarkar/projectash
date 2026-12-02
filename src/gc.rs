@@ -1,6 +1,7 @@
 //! `gc [--apply]` (SPEC §15.2): report what can be cleaned up; `--apply` does only the safe part
 //! (prune worktree records, delete branches already in `origin/<base>`, drop stale review refs,
-//! `git gc --auto`). It never removes a workspace, a worktree or an archive ref.
+//! `git gc --auto`). It never removes a workspace, a worktree or an archive ref, and it changes nothing in
+//! a mirror it could not fetch first.
 
 mod report;
 
@@ -8,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 
 use crate::cli::GcArgs;
@@ -50,49 +51,71 @@ pub fn gc(app: &App, a: &GcArgs) -> Result<()> {
         })
         .filter(|m| m.path.is_dir())
         .collect();
+    // Ancestry is checked against the freshest origin/<base> (SPEC §7.6): a mirror that can't be fetched
+    // is reported, but --apply changes nothing in it.
+    let mut unfetched: BTreeSet<Name> = BTreeSet::new();
     if a.apply {
-        // Ancestry is checked against the freshest origin/<base> (SPEC §7.6).
         for m in &mirrors {
             app.out.step(&format!("fetching {}…", m.repo));
             if let Err(e) = git::fetch(&m.path) {
                 app.out.warn(&format!(
-                    "{}: {}; using the refs fetched before",
+                    "{}: {}; nothing in it is cleaned up",
                     m.repo,
                     git::first_line(&e)
                 ));
+                unfetched.insert(m.repo.clone());
             }
         }
     }
     let r = gather(app, space, &mirrors)?;
     let applied = if a.apply {
-        apply(space, &mirrors, &r)?
+        let fetched: Vec<&Mirror> = mirrors
+            .iter()
+            .filter(|m| !unfetched.contains(&m.repo))
+            .collect();
+        let mut done = apply(space, &fetched, &r)?;
+        done.extend(
+            unfetched
+                .iter()
+                .map(|n| format!("skipped {n}: its fetch failed")),
+        );
+        done
     } else {
         Vec::new()
     };
     let after = GcReport {
-        branches: if a.apply {
-            Vec::new()
-        } else {
-            r.branches.clone()
-        },
+        branches: r
+            .branches
+            .iter()
+            .filter(|b| !a.apply || unfetched.iter().any(|n| **n == b.mirror))
+            .cloned()
+            .collect(),
         ..r.clone()
     };
     let next = next(&after).unwrap_or_else(|| "projectash ls".into());
     if app.g.json {
-        return app.out.json(&Json {
+        app.out.json(&Json {
             gc: &r,
             applied: &applied,
             next,
-        });
+        })?;
+    } else {
+        let lines = render(&for_text(&r));
+        if lines.is_empty() {
+            app.out.row("nothing to clean up");
+        }
+        for l in lines.iter().chain(&applied) {
+            app.out.row(l);
+        }
+        app.out.next(&next);
     }
-    let lines = render(&for_text(&r));
-    if lines.is_empty() {
-        app.out.row("nothing to clean up");
+    if !unfetched.is_empty() {
+        let list: Vec<String> = unfetched.iter().map(|n| n.to_string()).collect();
+        bail!(
+            "could not fetch {}; nothing was cleaned up there. Check the network or the remote, then: projectash gc --apply",
+            list.join(", ")
+        );
     }
-    for l in lines.iter().chain(&applied) {
-        app.out.row(l);
-    }
-    app.out.next(&next);
     Ok(())
 }
 
@@ -321,7 +344,7 @@ fn workspace_disk(ws: &Path) -> DiskItem {
 
 /// The safe part, one line per action: prune worktree records, delete the listed refs (branches
 /// only through `model::delete_merged_branch`), `git gc --auto`. Never a workspace or a worktree.
-fn apply(space: &Space, mirrors: &[Mirror], r: &GcReport) -> Result<Vec<String>> {
+fn apply(space: &Space, mirrors: &[&Mirror], r: &GcReport) -> Result<Vec<String>> {
     let mut done = Vec::new();
     for m in mirrors {
         let n = worktrees(&m.path)?.iter().filter(|w| w.prunable).count();

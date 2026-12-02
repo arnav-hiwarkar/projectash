@@ -349,18 +349,146 @@ fn done_rebase_in_progress_refuses() {
     assert!(!err.contains("exist only here"), "{err}");
 }
 
+/// Refused before anything is removed: exit 3, every foreign repo listed, the worktree kept.
+fn assert_foreign_refused(env: &Env, ws: &Path, args: &[&str], repos: &[&Path]) -> String {
+    let err = env.fail(args, 3);
+    assert!(
+        err.contains("holds git repos that projectash doesn't own"),
+        "{err}"
+    );
+    assert!(
+        err.contains("→ move them out, then projectash done fix-x"),
+        "{err}"
+    );
+    for r in repos {
+        assert!(err.contains(&format!("  {}\n", r.display())), "{err}");
+        assert!(r.join(".git").exists(), "{} removed", r.display());
+    }
+    assert!(ws.join("app/.git").exists(), "worktree removed:\n{err}");
+    assert!(project_dir(env, "fix-x").join("project.toml").is_file());
+    err
+}
+
 #[test]
 fn done_refuses_stray_checkout_in_workspace() {
     let (env, _code, ws) = setup();
     let stray = ws.join("scratch");
     fs::create_dir_all(&stray).unwrap();
     env.git(&stray, &["init", "-q"]);
-    let err = env.fail(&["done", "fix-x"], 3);
-    assert!(
-        err.contains("  scratch: not one of the project's repos"),
-        "{err}"
+    assert_foreign_refused(&env, &ws, &["done", "fix-x"], &[&stray]);
+}
+
+/// Finding: only the workspace's direct children were checked, and --force overrode even that, so a
+/// clone nested deeper (or inside a project worktree) was deleted with the folder.
+#[test]
+fn done_refuses_nested_foreign_repos_even_with_force() {
+    let (env, _code, ws) = setup();
+    let deep = ws.join("tools/vendor/lib");
+    let inner = ws.join("app/third_party/dep");
+    for r in [&deep, &inner] {
+        fs::create_dir_all(r).unwrap();
+        env.git(r, &["init", "-q"]);
+    }
+    let both: [&Path; 2] = [&inner, &deep];
+    assert_foreign_refused(&env, &ws, &["done", "fix-x"], &both);
+    assert_foreign_refused(&env, &ws, &["-y", "done", "fix-x", "--force"], &both);
+}
+
+/// A submodule of a project worktree belongs to the project: done removes it with the worktree.
+#[test]
+fn done_removes_worktree_with_its_submodule() {
+    let env = Env::new();
+    let lib = env.remote("lib");
+    let lib_sha = env.git(&env.root.join("remotes/lib.git"), &["rev-parse", "main"]);
+    let app_url = env.remote("app");
+    // A gitlink + .gitmodules through plumbing (`git submodule add` is a shell script needing sed).
+    let scratch = env.root.join("add-submodule");
+    env.git(
+        &env.root,
+        &["clone", "-q", &app_url, &scratch.display().to_string()],
     );
-    assert!(stray.join(".git").is_dir());
+    fs::write(
+        scratch.join(".gitmodules"),
+        format!("[submodule \"lib\"]\n\tpath = lib\n\turl = {lib}\n"),
+    )
+    .unwrap();
+    env.git(
+        &scratch,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{lib_sha},lib"),
+        ],
+    );
+    env.git(&scratch, &["add", ".gitmodules"]);
+    env.git(&scratch, &["commit", "-q", "-m", "add lib"]);
+    env.git(&scratch, &["push", "-q", "origin", "HEAD:main"]);
+    let code = env.space("demo", &[("app", &[])]);
+    let ws = ws::hand_workspace(&env, &code, "demo", "fix-x", &["app"]);
+    let out = std::process::Command::new(env.root.join("bin/git"))
+        .env_clear()
+        .env("HOME", &env.home)
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", env.root.join("bin").display()),
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(ws.join("app"))
+        .args(["submodule", "update", "--init", "-q"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        ws.join("app/lib/.git").is_file(),
+        "submodule not initialised"
+    );
+    let out = env.run(&["done", "fix-x"]);
+    assert_archived(&env, &ws, &out);
+}
+
+#[test]
+fn before_done_hook_adding_a_repo_stops_done() {
+    let (env, _code, ws) = setup();
+    before_done_hook(
+        &env,
+        "#!/bin/sh\nPATH=$PATH:/usr/bin:/bin\nmkdir -p out/clone && cd out/clone && git init -q\n",
+    );
+    let clone = ws.join("out/clone");
+    let err = assert_foreign_refused(&env, &ws, &["done", "fix-x"], &[&clone]);
+    assert!(err.contains("(added during before_done)"), "{err}");
+}
+
+/// Finding: the hook was hashed, then run by its path, so a file swapped in between ran untrusted.
+/// What runs now is a private 0700 copy of the hashed bytes, removed afterwards.
+#[test]
+fn hook_runs_a_private_copy_of_the_trusted_bytes() {
+    let (env, _code, ws) = setup();
+    let log = env.root.join("hook.log");
+    before_done_hook(
+        &env,
+        &format!(
+            "#!/bin/sh\nPATH=$PATH:/usr/bin:/bin\nprintf '%s\\n' \"$0\" > '{0}'\nls -l \"$0\" | cut -c1-10 >> '{0}'\npwd -P >> '{0}'\n",
+            log.display()
+        ),
+    );
+    let out = env.run(&["done", "fix-x"]);
+    assert_archived(&env, &ws, &out);
+    let text = fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let ran = Path::new(lines[0]);
+    assert_ne!(
+        ran,
+        env.home.join("projectash/spaces/demo/hooks/d.sh"),
+        "{text}"
+    );
+    assert!(
+        ran.starts_with(env.home.join(".local/state/projectash/hooks")),
+        "{text}"
+    );
+    assert_eq!(lines[1], "-rwx------", "{text}");
+    assert_eq!(Path::new(lines[2]), ws, "{text}");
+    assert!(!ran.exists(), "copy left behind");
 }
 
 #[test]
