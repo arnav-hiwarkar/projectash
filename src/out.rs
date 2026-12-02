@@ -15,6 +15,8 @@ pub struct Out {
     pub ascii: bool,
     pub quiet: bool,
     pub json: bool,
+    /// Drop `→` next lines: setup sets it on the apps it runs child commands with, so only its own prints.
+    pub no_hints: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +73,7 @@ impl Out {
             ),
             quiet: g.quiet,
             json: g.json,
+            no_hints: false,
         }
     }
 
@@ -94,9 +97,9 @@ impl Out {
         eprintln!("{}{s}", self.paint(Tone::Warn, "warning: "));
     }
 
-    /// The closing `→ cmd` line of a view; skipped with -q or --json.
+    /// The closing `→ cmd` line of a view; skipped with -q, --json or `no_hints`.
     pub fn next(&self, cmd: &str) {
-        if !self.quiet && !self.json {
+        if !self.quiet && !self.json && !self.no_hints {
             println!(
                 "{}",
                 self.paint(Tone::Dim, &format!("{} {cmd}", self.sym(Sym::Next)))

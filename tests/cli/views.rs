@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::common::Env;
 use crate::common::ws::{self, hand_workspace};
+use crate::common::{Env, redact_ages};
 
 /// A space `demo` over `repos` and a project `fix-x` in it. Returns (env, code root, workspace).
 fn setup(repos: &[&str]) -> (Env, PathBuf, PathBuf) {
@@ -48,28 +48,6 @@ fn pr_json(state: &str, head: &str) -> String {
 fn merge_to_main(env: &Env, code: &Path, dir: &Path, repo: &str) {
     env.git(dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
     ws::fetch(env, code, repo);
-}
-
-/// The status header carries ages that depend on the clock; replace them.
-fn redact_ages(s: &str) -> String {
-    let mut lines: Vec<String> = s.lines().map(String::from).collect();
-    if let Some(head) = lines.first_mut() {
-        let parts: Vec<String> = head
-            .split(" · ")
-            .enumerate()
-            .map(|(i, p)| {
-                if p.starts_with("notes updated ") {
-                    "notes updated <AGE> ago".to_string()
-                } else if i == 3 {
-                    "<AGE>".to_string()
-                } else {
-                    p.to_string()
-                }
-            })
-            .collect();
-        *head = parts.join(" · ");
-    }
-    lines.join("\n")
 }
 
 #[test]

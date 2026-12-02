@@ -27,6 +27,7 @@ pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
         (None, Some(_)) => Scope::Project,
         (None, None) => return Err(usage(NO_PROJECT_LEARN)),
     };
+    // `to=` / commit scope: the space is named (`space:<name>`, SPEC §10.4), like repo:<name>.
     let (target, commit_scope) = match &scope {
         Scope::Project => {
             let name = here.as_ref().ok_or_else(|| usage(NO_PROJECT_LEARN))?;
@@ -39,7 +40,13 @@ pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
             let file = space.dir.join("repos").join(&**r).join("learnings.md");
             (file, scope.to_string())
         }
-        Scope::Space => (app.space()?.dir.join("learnings.md"), scope.to_string()),
+        Scope::Space => {
+            let space = app.space()?;
+            (
+                space.dir.join("learnings.md"),
+                format!("space:{}", space.name),
+            )
+        }
         Scope::Global => (inst.root.join("global/learnings.md"), scope.to_string()),
     };
     check_learning(&text)?;
@@ -67,7 +74,7 @@ pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
     } else {
         let line = brain::inbox_line(&InboxEntry {
             date,
-            to: scope.to_string(),
+            to: commit_scope.clone(),
             from: here,
             text: text.clone(),
         });

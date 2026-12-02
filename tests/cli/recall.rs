@@ -137,6 +137,8 @@ fn recall_archive_flag() {
             "spaces/demo/projects/_archive/2026-01-02-old/notes.md:1"
         )])
     );
+    let out = fx.recall(&["--archive", "zebra"]);
+    assert!(out.ends_with("→ projectash log --project old\n"), "{out}");
 }
 
 #[test]
@@ -163,7 +165,7 @@ fn recall_json() {
             "path": "global/learnings.md",
             "line": 1,
             "text": "- blur kernel ignores gamma",
-        }], "next": null})
+        }], "next": "projectash recall --archive gamma"})
     );
 }
 
@@ -201,6 +203,16 @@ fn recall_no_hits_suggests_archive() {
         out.contains("→ projectash recall --archive nothing here"),
         "{out}"
     );
-    let out = fx.recall(&["--archive", "nothing"]);
-    assert!(!out.contains("--archive"), "{out}");
+    let out = fx.recall(&["--archive", "xyzzy"]);
+    assert!(out.ends_with("no hits\n→ projectash log\n"), "{out}");
+}
+
+#[test]
+fn recall_hits_end_with_next() {
+    let fx = setup();
+    let out = fx.recall(&["blur", "kernel"]);
+    assert!(
+        out.ends_with("→ projectash recall --archive blur kernel\n"),
+        "{out}"
+    );
 }

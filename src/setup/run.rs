@@ -67,12 +67,15 @@ fn copy_line(app: &App, text: &str) {
 }
 
 /// A fresh `App` with the instance (and space) explicit: the first one cached config from before setup changed it.
+/// Child commands run with it print their rows but not their `→` lines; setup ends with its own.
 fn fresh(app: &App, inst: &Name, space: Option<&Name>) -> Result<App> {
     let mut g = app.g.clone();
     g.instance = Some(inst.clone());
     g.space = space.cloned();
     g.json = false;
-    App::new(g)
+    let mut child = App::new(g)?;
+    child.out.no_hints = true;
+    Ok(child)
 }
 
 fn quiet(app: &App) -> Result<App> {

@@ -135,6 +135,9 @@ fn setup_noninteractive_full() {
     ] {
         assert!(out.contains(want), "missing {want:?} in:\n{out}");
     }
+    // Child commands (repo add, main) print no `→` lines of their own; only setup's last line has one.
+    let hints: Vec<&str> = out.lines().filter(|l| l.starts_with('→')).collect();
+    assert_eq!(hints, ["→ projectash new NAME libs --open"], "{out}");
     // No gh call without --remote github or a missing --owner.
     assert!(env.gh_calls().is_empty(), "{:?}", env.gh_calls());
 }

@@ -25,7 +25,7 @@ projectash learn --to repo:effectcraft "Blur kernel assumes premultiplied alpha"
 projectash recall "premultiplied"                  # search rules, learnings, notes, workflows
 ```
 Pick the narrowest scope that is true: `project`, `repo:<name>`, `space`, `global`. Non-project scopes go
-to `inbox.md` as `- [date] to=<scope> from=<project> · text`. A learning is one line of at most 300 chars.
+to `inbox.md` as `- [date] to=<scope> from=<project> · text` (`--to space` writes `to=space:<name>`). A learning is one line of at most 300 chars.
 Duplicates are skipped, and anything that looks like a credential is refused.
 
 ## The loop
