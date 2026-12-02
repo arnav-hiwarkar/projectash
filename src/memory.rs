@@ -5,7 +5,7 @@ mod resume;
 mod text;
 mod write;
 pub use log::{Entry, filter, layer_text, next, parse, render};
-#[allow(unused_imports)] // until the M3 resume wiring calls them
+#[allow(unused_imports)] // repo_bullet has no caller outside resume.rs yet
 pub use resume::{Resume, render_resume, repo_bullet, warnings};
 #[allow(unused_imports)] // looks_secret and normalize have no caller outside text.rs yet
 pub use text::{check_learning, check_secret, known_in, looks_secret, normalize};
@@ -15,7 +15,6 @@ mod recall_cmd;
 use anyhow::{Context, Result};
 
 use crate::cli::{LearnArgs, LogArgs, NoteArgs, RecallArgs, ResumeArgs, TriageArgs};
-use crate::error;
 use crate::locate::App;
 
 pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
@@ -26,8 +25,76 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
     recall_cmd::recall(app, a)
 }
 
-pub fn resume(_app: &App, _a: &ResumeArgs) -> Result<()> {
-    error::todo("resume")
+/// `resume [NAME]` (SPEC §10.6): the session brief. Fetches stale mirrors and asks gh for PRs unless `--no-fetch`.
+pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
+    let space = app.space()?;
+    let name = app.project_name(a.name.as_ref())?;
+    let p = crate::workspace::Project::load(space, &name)?;
+    let repos: Vec<_> = p.cfg.repos.keys().cloned().collect();
+    crate::sync::fetch_if_stale(app, space, &repos)?;
+    let summary = crate::model::project(app, space, &p, !app.g.no_fetch)?;
+    let notes_file = p.dir.join("notes.md");
+    let notes = match std::fs::read_to_string(&notes_file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!(
+                    "cannot read {}; check its permissions",
+                    crate::paths::contract(&notes_file)
+                )
+            });
+        }
+    };
+    let lines = |heading: &str| -> Vec<String> {
+        crate::md::section_body(&notes, heading)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let mut commits = std::collections::BTreeMap::new();
+    for r in summary.repos.iter().filter(|r| r.present) {
+        let log = crate::git::run(
+            &r.path,
+            [
+                "log",
+                "--format=%s",
+                "-n",
+                "10",
+                &format!("origin/{}..HEAD", r.base),
+            ],
+        )
+        .with_context(|| format!("cannot list commits of {} since origin/{}", r.repo, r.base))?;
+        commits.insert(
+            r.repo.to_string(),
+            log.lines().map(String::from).collect::<Vec<_>>(),
+        );
+    }
+    let inbox = crate::brain::inbox(app.instance()?)?
+        .iter()
+        .filter(|e| e.from.as_ref() == Some(&name))
+        .map(crate::brain::inbox_line)
+        .collect();
+    let now = chrono::Utc::now();
+    let next = crate::views::render::next_for(&summary);
+    let r = Resume {
+        status: lines("Status"),
+        next_steps: lines("Next steps"),
+        commits,
+        inbox,
+        warnings: warnings(&summary, now),
+        project: summary,
+    };
+    if app.g.json {
+        return app
+            .out
+            .json(&serde_json::json!({ "resume": r, "next": next }));
+    }
+    app.out
+        .say(render_resume(&r, now, &next, &app.out).trim_end());
+    Ok(())
 }
 
 pub fn note(app: &App, a: &NoteArgs) -> Result<()> {

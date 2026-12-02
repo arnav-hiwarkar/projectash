@@ -10,6 +10,7 @@ mod cli {
     mod memory;
     mod multi;
     mod recall;
+    mod resume;
     mod setup;
     mod shell;
     mod space;
