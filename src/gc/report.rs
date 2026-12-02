@@ -15,6 +15,9 @@ pub struct GcReport {
     pub merged: Vec<String>,
     /// Stale projects that are not merged.
     pub stale: Vec<String>,
+    /// Worktrees a mirror still has outside every live project's workspace (an archived project's).
+    /// Reported only: `--apply` never removes one.
+    pub worktrees: Vec<String>,
     /// Local branches and review refs `gc --apply` deletes. A branch is listed only when its tip is an
     /// ancestor of `origin/<base>`; `--apply` deletes it with `model::delete_merged_branch`.
     pub branches: Vec<BranchItem>,
@@ -92,11 +95,15 @@ pub fn big_children(path: &Path, min: u64) -> Vec<(PathBuf, u64)> {
     big
 }
 
-/// The text view: `merged`, `stale`, `branches`, `disk`, each omitted when empty.
+/// The text view: `merged`, `stale`, `worktrees`, `branches`, `disk`, each omitted when empty.
 /// Disk entries are largest first with their big children indented beneath.
 pub fn render(r: &GcReport) -> Vec<String> {
     let mut lines = Vec::new();
-    for (title, items) in [("merged", &r.merged), ("stale", &r.stale)] {
+    for (title, items) in [
+        ("merged", &r.merged),
+        ("stale", &r.stale),
+        ("worktrees", &r.worktrees),
+    ] {
         if !items.is_empty() {
             lines.push(title.to_string());
             lines.extend(items.iter().map(|p| format!("  {p}")));
@@ -255,6 +262,7 @@ mod tests {
         let r = GcReport {
             merged: vec!["login".into()],
             stale: vec!["old".into()],
+            worktrees: vec!["/code/work/gone/web".into()],
             branches: vec![branch("web", "ash/login")],
             disk: vec![DiskItem {
                 path: "work/login".into(),

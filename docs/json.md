@@ -331,3 +331,29 @@ diverged, stale notes).
 `status` is `ok`, `warn` or `fail`; `fix` is the command to run, or `null`. A name can repeat (one `config` row
 per file that failed to load). Exit 1 when any check is `fail`, with the JSON still printed. `--fix --json` runs
 the repairs first, then prints the re-run checks.
+
+### `gc`
+
+```json
+{
+  "gc": {
+    "merged": ["fix-x"],
+    "stale": [],
+    "worktrees": ["/Users/me/code/demo/work/old/app"],
+    "branches": [
+      { "mirror": "app", "branch": "old", "reason": "in origin/main" }
+    ],
+    "disk": [
+      { "path": "/Users/me/code/demo/work/fix-x", "bytes": 125829120, "big": [["app/target", 125829120]] }
+    ]
+  },
+  "applied": [],
+  "next": "projectash done fix-x"
+}
+```
+
+`worktrees`: worktrees outside every live project's workspace (an archived project's); reported, never removed.
+`branches` lists local branches whose tip is in `origin/<default>` (not checked out, not a live project's) and
+review refs (`branch` is the full `refs/projectash/pr/<n>`) no project uses. `disk` holds each workspace (with
+`big`: `[name, bytes]` pairs for repo children of 100 MB or more) and each mirror; `bytes` are exact. `applied`:
+with `--apply`, one line per action taken, in order; `gc` is then the report gathered before acting.

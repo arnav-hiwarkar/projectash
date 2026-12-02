@@ -9,6 +9,7 @@ mod cli {
     mod doctor;
     mod drop;
     mod examples;
+    mod gc;
     mod guide;
     mod import;
     mod json;
