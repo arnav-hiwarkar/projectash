@@ -1,5 +1,7 @@
 //! Projects and workspaces (SPEC §7.2-§7.6, §10.2). Owner: M2.
 
+mod cmdline;
+
 use anyhow::Result;
 
 use crate::cli::{
