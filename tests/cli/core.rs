@@ -197,10 +197,20 @@ fn instance_add_rejects_non_brain() {
 
 #[test]
 fn unimplemented_command_exits_1() {
-    // `ui` is the last command implemented (M8), so this test stays valid while earlier milestones land.
+    // `rename` is deferred past v1 (SPEC §7.6), so this test stays valid while milestones land.
+    let env = Env::new();
+    let err = env.fail(&["rename", "x"], 1);
+    assert_eq!(err, "error: `projectash rename` is not yet implemented\n");
+}
+
+#[test]
+fn ui_without_a_terminal_exits_1() {
     let env = Env::new();
     let err = env.fail(&["ui"], 1);
-    assert_eq!(err, "error: `projectash ui` is not yet implemented\n");
+    assert_eq!(
+        err,
+        "error: ui needs a terminal; for plain output: projectash board\n"
+    );
 }
 
 #[test]
