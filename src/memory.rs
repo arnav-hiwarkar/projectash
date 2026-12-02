@@ -1,6 +1,9 @@
 //! Memory: learn, recall, resume, note, triage, log (SPEC §10). Owner: M3.
 
+mod log;
 mod text;
+#[allow(unused_imports)] // until the M3 log wiring calls them
+pub use log::{Entry, filter, layer_text, next, parse, render};
 #[allow(unused_imports)] // until the M3 learn/note wiring calls them
 pub use text::{check_learning, check_secret, known_in, looks_secret, normalize};
 mod recall;
