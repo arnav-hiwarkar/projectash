@@ -1,5 +1,9 @@
 //! Memory: learn, recall, resume, note, triage, log (SPEC §10). Owner: M3.
 
+mod text;
+#[allow(unused_imports)] // until the M3 learn/note wiring calls them
+pub use text::{check_learning, check_secret, known_in, looks_secret, normalize};
+
 use anyhow::Result;
 
 use crate::cli::{LearnArgs, LogArgs, NoteArgs, RecallArgs, ResumeArgs, TriageArgs};
