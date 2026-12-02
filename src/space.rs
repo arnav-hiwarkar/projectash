@@ -1,4 +1,4 @@
-//! Spaces, repo registration and bare mirrors (SPEC §4.3, §7.1). Owner: M1.
+//! Spaces, repo registration and bare mirrors (SPEC §4.3, §7.1).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -187,7 +187,7 @@ fn names(v: &[Name]) -> String {
         .join(", ")
 }
 
-// ---- Library API (setup in M4 calls these) ----
+// ---- Library API (setup calls these) ----
 
 /// The brain roots of every instance in `user` plus `inst`, and the code root of each of their spaces.
 fn taken_roots(user: &UserConfig, inst: &Instance) -> Result<Vec<(String, PathBuf)>> {

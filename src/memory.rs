@@ -1,4 +1,4 @@
-//! Memory: learn, recall, resume, note, triage, log (SPEC §10). Owner: M3.
+//! Memory: learn, recall, resume, note, triage, log (SPEC §10).
 
 mod log;
 mod resume;

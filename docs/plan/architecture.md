@@ -1,7 +1,7 @@
 # Architecture: decided once, every milestone builds on it
 Read with SPEC §16. Changing anything here means editing this file in the same PR and saying why.
 ## Crate shape
-- One binary crate. `main.rs` carries `#![allow(dead_code)]` until the final M9 cleanup removes it and deletes leftovers.
+- One binary crate, with no `allow(dead_code)`: code nothing calls is deleted (the M9 cleanup removed the last of it).
 - Deps: M0 adds serde (derive), serde_json, toml, toml_edit, chrono (`serde`), anstyle; dev: tempfile, assert_cmd,
   predicates, insta. M6 adds clap_complete, M7 sha2, M8 ratatui + crossterm. No other milestone edits Cargo.toml.
 - Commands: each handler is `pub fn <cmd>(app: &App, a: &<Cmd>Args) -> Result<()>`, or `(app)` if it takes no args. Args fields are

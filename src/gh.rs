@@ -313,7 +313,7 @@ mod tests {
     }
 }
 
-// --- wiring (packet: state)
+// --- wiring
 
 /// Whether a `gh` executable is on PATH. Checked once per process, without spawning gh (a spawn
 /// costs more than the views can spare, and `ls` must stay gh-free).
@@ -471,7 +471,7 @@ mod wiring_tests {
     }
 }
 
-// --- pr (packet: pr)
+// --- pr
 
 /// An open PR as `projectash pr` sees it: enough to rewrite its body and mark it ready.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -217,7 +217,7 @@ mod tests {
     }
 }
 
-// --- gather (packet: state)
+// --- gather
 
 impl GitOp {
     /// `rebase`, `merge`, `cherry-pick`: the word in `<op> in progress`.
@@ -666,7 +666,7 @@ mod gather_tests {
     }
 }
 
-// --- M6: Board
+// --- board
 
 /// A board over `spaces` of `inst` (SPEC §11.4): per space its newest fetch, repo count and projects
 /// (cached PRs, no network), then the brain's health. Takes explicit targets, never the cwd (the TUI

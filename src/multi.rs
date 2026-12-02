@@ -1,4 +1,4 @@
-//! Across repos: review, fork, run, push, pr (SPEC §8). Owner: M5.
+//! Across repos: review, fork, run, push, pr (SPEC §8).
 
 mod fmt;
 mod fork;

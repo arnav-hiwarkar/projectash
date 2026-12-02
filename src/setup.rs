@@ -1,4 +1,4 @@
-//! Guided setup, repo import and repo create (SPEC §9). Owner: M4.
+//! Guided setup, repo import and repo create (SPEC §9).
 
 mod create;
 mod import;
