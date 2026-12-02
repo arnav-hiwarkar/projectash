@@ -126,12 +126,25 @@ fn ensure_brain(app: &App, path: &Path) -> Result<Name> {
         line(app, "brain", &format!("{shown} (instance {n})"));
         return Ok(n);
     }
-    let existed = path.join("projectash.toml").is_file();
-    // A second brain can't take the name `main` when it's used; name it after its folder instead.
-    let name = (!existed && app.user.instances.keys().any(|n| &**n == "main"))
-        .then(|| path.file_name().and_then(|f| f.to_str()))
-        .flatten()
-        .and_then(|f| Name::slug(f).parse::<Name>().ok());
+    let toml = path.join("projectash.toml");
+    let existed = toml.is_file();
+    let name = match &app.g.instance {
+        // `-i NAME` names the instance; it must be free.
+        Some(n) => {
+            name_free(app, n)?;
+            Some(n.clone())
+        }
+        // An existing brain (e.g. cloned by --from) keeps its own name, or the first free `<name>-N`.
+        None if existed => Some(free_name(
+            &app.user,
+            &config::read::<InstanceConfig>(&toml)?.name,
+        )?),
+        // A second brain can't take the name `main` when it's used; name it after its folder instead.
+        None => (app.user.instances.keys().any(|n| &**n == "main"))
+            .then(|| path.file_name().and_then(|f| f.to_str()))
+            .flatten()
+            .and_then(|f| Name::slug(f).parse::<Name>().ok()),
+    };
     brain::init(
         &quiet(app)?,
         &InitArgs {
@@ -147,9 +160,35 @@ fn ensure_brain(app: &App, path: &Path) -> Result<Name> {
     Ok(n)
 }
 
+/// `-i NAME` for a new brain must not name a registered instance.
+fn name_free(app: &App, n: &Name) -> Result<()> {
+    match app.user.instances.get(n) {
+        Some(p) => Err(error::usage(format!(
+            "instance name '{n}' is already used by {p}; pass another -i NAME"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// `base` when no instance has that name, else the first free `<base>-2`, `<base>-3`, ….
+fn free_name(user: &UserConfig, base: &Name) -> Result<Name> {
+    if !user.instances.contains_key(base) {
+        return Ok(base.clone());
+    }
+    (2u32..)
+        .map(|i| format!("{base}-{i}"))
+        .find(|n| !user.instances.contains_key(n.as_str()))
+        .context("no free instance name")?
+        .parse()
+        .map_err(|e: String| anyhow!("{e}; pass -i NAME"))
+}
+
 /// Step 2: `--from SRC`: clone an existing brain, register it, sync everything, rebuild work/main, list projects.
 fn from(app: &App, src: &str, brain: &Path) -> Result<()> {
     let shown = paths::contract(brain);
+    if let Some(n) = app.g.instance.as_ref().filter(|_| !brain.exists()) {
+        name_free(app, n)?;
+    }
     if brain.exists() {
         line(app, "brain", &format!("{shown} exists; not cloning {src}"));
     } else {
@@ -170,6 +209,13 @@ fn from(app: &App, src: &str, brain: &Path) -> Result<()> {
         .with_context(|| format!("cannot clone the brain from {src}; check the URL or path"))?;
     }
     let n = ensure_brain(app, brain)?;
+    // Commands for a brain that isn't the default name it with -i.
+    let user: UserConfig = config::read(&app.user_path)?;
+    let pin = if user.default.as_ref() == Some(&n) {
+        String::new()
+    } else {
+        format!("-i {n} ")
+    };
     let app_i = fresh(app, &n, None)?;
     sync::sync(&app_i, &SyncArgs { all: true })?;
     let inst = app_i.instance()?.clone();
@@ -185,7 +231,7 @@ fn from(app: &App, src: &str, brain: &Path) -> Result<()> {
             rows.push(vec![
                 s.to_string(),
                 p.to_string(),
-                format!("→ projectash -s {s} open {p}"),
+                format!("→ projectash {pin}-s {s} open {p}"),
             ]);
         }
     }
@@ -197,7 +243,7 @@ fn from(app: &App, src: &str, brain: &Path) -> Result<()> {
             app.out.say(&format!("  {l}"));
         }
     }
-    app.out.next("projectash board");
+    app.out.next(&format!("projectash {pin}board"));
     Ok(())
 }
 

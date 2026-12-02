@@ -73,11 +73,40 @@ fn json_documented_top_level_keys() {
         (&["--no-fetch", "resume"], &["next", "resume"]),
         (&["doctor"], &["checks", "next"]),
         (&["gc"], &["applied", "gc", "next"]),
+        (&["triage"], &["next", "prompt"]),
     ];
     for (args, want) in cases {
         let v = json(&env, &ws, args);
         assert_eq!(keys(&v), *want, "{args:?}");
     }
+}
+
+/// Nothing set up: no boards, and `next` is setup.
+#[test]
+fn json_summary_before_setup() {
+    let env = Env::new();
+    let v = json(&env, &env.home, &[]);
+    assert_eq!(
+        v,
+        serde_json::json!({ "boards": [], "next": "projectash setup" })
+    );
+}
+
+/// triage's prompt is the text view's, and `next` names the brain by its absolute path.
+#[test]
+fn json_triage() {
+    let (env, _, ws) = setup();
+    let v = json(&env, &ws, &["triage"]);
+    let text = env.run_in(&ws, &["triage"]);
+    let prompt = v["prompt"].as_str().unwrap();
+    assert!(text.starts_with(prompt), "{v}\n{text}");
+    assert_eq!(
+        v["next"],
+        format!(
+            "open {} in your agent tool and paste this",
+            brain(&env).canonicalize().unwrap().display()
+        )
+    );
 }
 
 /// The no-argument summary outside a workspace: the space's board in its root, else the instance's.

@@ -7,6 +7,7 @@ use clap::CommandFactory;
 
 use crate::cli::{Cli, CompletionsArgs, ShellInitArgs, ShellKind};
 use crate::config::{self, WorkspaceToml};
+use crate::error;
 use crate::locate::App;
 
 mod guide;
@@ -36,11 +37,19 @@ pub fn prompt() {
 
 /// The function, then clap's completion script, then the lines attaching it to the function's name.
 /// The name is the instance's `views.shortcut`; with no instance (or a broken one) it is `pa`.
+/// A shortcut that is not a plain shell identifier is a usage error, checked before anything is printed.
 pub fn shell_init(app: &App, a: &ShellInitArgs) -> Result<()> {
-    let name = app
-        .instance()
-        .map(|i| i.cfg.views.shortcut.clone())
-        .unwrap_or_else(|_| "pa".into());
+    let name = match app.instance() {
+        Ok(i) if !init::valid_shortcut(&i.cfg.views.shortcut) => {
+            return Err(error::usage(format!(
+                "views.shortcut {:?} in {} is not a shell function name → use letters, digits and _, not starting with a digit (e.g. \"pa\")",
+                i.cfg.views.shortcut,
+                i.root.join("projectash.toml").display()
+            )));
+        }
+        Ok(i) => i.cfg.views.shortcut.clone(),
+        Err(_) => "pa".into(),
+    };
     let mut text = function(a.shell, &name);
     text.push_str(&completion_script(a.shell)?);
     text.push_str(&wiring(a.shell, &name));

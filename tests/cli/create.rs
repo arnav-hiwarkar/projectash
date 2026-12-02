@@ -101,6 +101,34 @@ fn repo_create_with_stub_gh() {
     assert!(left.is_empty(), "tmp dir not removed");
 }
 
+/// A repo.toml that wouldn't make a valid [repos.<name>] fails before gh publishes anything, and
+/// space.toml stays readable.
+#[test]
+fn repo_create_bad_repo_toml_fails_before_publishing() {
+    let env = Env::new();
+    setup(&env, true);
+    svc_blueprint(&env);
+    fs::write(
+        brain(&env).join("global/blueprints/svc/repo.toml"),
+        "deps = \"app\"\n",
+    )
+    .unwrap();
+    let url = env.bare("svc");
+    env.gh("auth status", "", 0);
+    env.gh("repo create", &format!("{url}\n"), 0);
+    let before = space_toml(&env);
+    let err = env.fail(&["repo", "create", "svc", "--blueprint", "svc"], 2);
+    assert!(err.contains("repo.toml"), "{err}");
+    assert!(err.contains("svc"), "{err}");
+    assert!(
+        !env.gh_calls().iter().any(|c| c.starts_with("repo create")),
+        "{:?}",
+        env.gh_calls()
+    );
+    assert_eq!(space_toml(&env), before);
+    env.run(&["repo", "ls"]);
+}
+
 #[test]
 fn repo_create_defaults_to_basic_private() {
     let env = Env::new();

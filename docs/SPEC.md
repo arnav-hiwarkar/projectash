@@ -110,7 +110,7 @@ Select an instance with -i/--instance NAME or PROJECTASH_INSTANCE.
         ├── workflows/<name>/SKILL.md
         ├── blueprints/<name>/…
         ├── hooks/
-        ├── imported/<date>/…      # memory files from `repo import`, waiting for triage
+        ├── imported/<date>[-N]/…  # memory files from `repo import`, one folder per import, waiting for triage
         ├── repos/<repo>/{rules.md,learnings.md,workflows/}
         └── projects/
             ├── hardware-encoding/{project.toml,notes.md,rules.md?,workflows/?}
@@ -366,7 +366,7 @@ rename is deferred to after v1 (§20).
 Merged is for display and UX only: the status, ls and board badge, the → done hint, and whether done needs --force when commits exist only locally (preserve keeps them either way). It never authorizes deleting a ref (§7.6). A project branch counts as merged into its base when either holds:
 
 the tip is an ancestor of origin/<base> and reached it through a merge commit (it is not on origin/<base>'s first-parent line);
-gh reports a merged PR from this branch of this repo (not a fork) into this base (gh pr list --head <branch> --base <base>, baseRefName checked), and its head commit is the current local tip (if commits were added after the merge, it is not merged). Squash and rebase merges are caught here. The PR cache is keyed by mirror, branch and base, and refreshed under a lock (prs.lock) so concurrent refreshes keep each other's entries.
+gh reports a merged PR from this branch of this repo (not a fork) into this base (gh pr list --head <branch> --base <base> --repo <registered repo>, baseRefName and headRefName checked), and its head commit is the current local tip (if commits were added after the merge, it is not merged). Squash and rebase merges are caught here. The PR cache is keyed by mirror, branch and base, and refreshed under a lock (prs.lock) so concurrent refreshes keep each other's entries.
 
 A branch with no commits beyond base (fresh, or its tip on base's first-parent line after a fast-forward) shows "no changes", not merged. No git cherry, no reflog heuristics (§22).
 
@@ -399,6 +399,7 @@ Never pushes a base or default branch: a branch that is the configured default o
 8.3 pr: linked PRs in merge order
 Push first (same rules as push).
 For each repo with commits ahead of its base, in dependency order: if there's no PR, gh pr create --head <branch> --base <base> [--draft], with the title from notes' first heading or the latest commit, and the body from the commits. If a PR exists, update only its managed block.
+Every gh call is pinned to the registered repo (--repo <owner>/<name>, or <host>/<owner>/<name> off github.com, from the space.toml URL), never the checkout's remotes. The existing PR is gh pr list --head <branch> --base <base> --state open; only an entry whose baseRefName and headRefName match and whose isCrossRepository is false (and headRepositoryOwner, when given, is the registered owner) counts, so a fork's same-named branch is never edited or marked ready. The merged lookup (§7.7) is pinned to the repo the same way.
 Each PR body contains a managed block, rewritten on every run:
 markdown
 <!-- projectash:begin -->
@@ -423,7 +424,7 @@ Use it whenever two agents (e.g. two T3 Code threads) would otherwise edit the s
 Plain line prompts (no TUI). Default in brackets; Enter accepts it. Every question has a flag, e.g. projectash setup -y --brain ~/projectash --space artcraft --root ~/Projects/artCraft --owner storytold --repos craft-libs,effectcraft --open-cmd 'open -a "T3 Code" {path}'. Full flag list: --from, --brain, --remote none|URL|github, --push, --open-cmd, --skills-dirs, -s/--space, --root, --owner, --blueprint, --repos, --import DIR.
 
 Brain location [~/projectash]. If a brain already exists there, reuse it.
-Start from an existing brain? (git URL / path / empty). If given: clone it, register it, sync --all, list active projects with open hints, then finish.
+Start from an existing brain? (git URL / path / empty). If given: clone it, register it, sync --all, list active projects with open hints, then finish. It is registered under its own name, or -i NAME, or, when that name is taken, the first free <name>-2, <name>-3, …; when it isn't the default instance, the printed commands carry -i <name>.
 Remote for the brain: none / existing URL / create a private GitHub repo (gh repo create <me>/projectash-brain --private). Then ask about auto-push.
 Agent tool: detect code, cursor, zed, claude, codex on PATH and, on macOS, known apps in /Applications (e.g. T3 Code), then offer an open command. Free text allowed.
 Skills folders: pre-select .claude/skills if ~/.claude exists, .agents/skills if ~/.codex exists.
@@ -438,7 +439,7 @@ Re-running setup skips finished steps and offers to add another space. A non-int
 
 9.2 repo import DIR
 Each direct subdirectory that is a git repo with an origin: register it (name = folder) and create the mirror with git clone --bare --reference-if-able <subdir> --dissociate <url>, which is fast and keeps no link to the old clone. The old folder is never modified or moved.
-Unless --no-memory: copy agent-memory files from DIR's root, outside the repos (AGENTS.md, CLAUDE.md, and *.md under memory/, learnings/, notes/, workflows/, skills/, .claude/ excluding settings/credentials), into spaces/<s>/imported/<date>/ with their relative paths. Add one inbox line pointing at that folder.
+Unless --no-memory: copy agent-memory files from DIR's root, outside the repos (AGENTS.md, CLAUDE.md, and *.md under memory/, learnings/, notes/, workflows/, skills/, .claude/ excluding settings/credentials), into a new batch folder spaces/<s>/imported/<date>/ (or <date>-2, <date>-3, … when an earlier import that day has one; picked under the brain lock) with their relative paths. Once every copy has succeeded, add one inbox line pointing at that folder; a failed copy removes the batch and adds no line.
 Report what was registered, what was skipped and why, and how many files are waiting for triage.
 9.3 Blueprints
 
@@ -461,7 +462,7 @@ Optional files: notes.md, rules.md, workflows/.
 
 Space blueprint (kind = "space"): files space.toml (merged into the built-in default's, key by key; may include repos, prefix, hooks), rules.md, learnings.md, workflows/, hooks/, blueprints/. space.toml, rules.md and learnings.md are substituted; the folders are copied verbatim with exec bits kept, so nested blueprints keep their {{…}}. One folder recreates a whole setup.
 
-Repo blueprint (kind = "repo", visibility = "private"): files/… becomes the initial repo content; an optional repo.toml is merged into the space's [repos.<name>]; optional rules.md seeds the repo layer.
+Repo blueprint (kind = "repo", visibility = "private"): files/… becomes the initial repo content; an optional repo.toml is merged into the space's [repos.<name>]; optional rules.md seeds the repo layer. repo create checks the substituted repo.toml as a typed repo entry before calling gh (e.g. deps = "app" fails, exit 2, with nothing published), then registers the repo in one space.toml edit that must still parse as a space.toml.
 
 blueprint save NAME --from PROJECT: writes a project blueprint with the project's repo list, rules.md, workflows/, and notes.md headings only.
 
@@ -633,7 +634,7 @@ The footer always shows the equivalent CLI command, so the TUI teaches the CLI.
 Long operations run on a worker thread with a progress line; the UI never freezes. No async runtime.
 12. Shell integration and ergonomics
 projectash shell-init zsh|bash|fish prints:
-a pa function (name from views.shortcut) that forwards to projectash, plus pa cd [NAME], which cds into a workspace (or the space root);
+a pa function (name from views.shortcut, which must match ^[_A-Za-z][_A-Za-z0-9]*$; anything else is a usage error naming the key, exit 2, with nothing printed) that forwards to projectash, plus pa cd [NAME], which cds into a workspace (or the space root);
 completion for commands and flags (from clap_complete), wired to the pa function too. (Completing project and repo names is in §20.)
 Users add eval "$(projectash shell-init zsh)" to their rc file; setup prints that line (it never edits the rc file).
 completions SHELL prints the static completion script, for packagers.

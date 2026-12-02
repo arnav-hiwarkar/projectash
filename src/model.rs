@@ -556,10 +556,10 @@ fn gather(
         let base = base_of(space, p, r);
         let key = gh::cache_key(&space.mirror(r), &b, &base);
         let mut fresh = None;
-        let pr = if net {
+        let pr = if let Some(c) = space.cfg.repos.get(*r).filter(|_| net) {
             let dir = p.ws.join(&***r);
             let dir = if dir.is_dir() { dir } else { space.mirror(r) };
-            match gh::lookup_pr(&dir, &b, &base) {
+            match gh::lookup_pr(&dir, &gh::GhRepo::from_url(&c.url), &b, &base) {
                 Ok(pr) => {
                     fresh = Some((key, pr.clone()));
                     pr

@@ -228,3 +228,88 @@ fn import_uses_reference_then_dissociates() {
     env.git(&mirror, &["fsck", "--connectivity-only"]);
     assert_eq!(env.git(&mirror, &["cat-file", "-t", &head]), "commit");
 }
+
+/// Two imports on one day get their own batch folders and inbox lines: the second never overwrites
+/// or re-announces the first.
+#[test]
+fn import_twice_same_day_uses_separate_batches() {
+    let env = Env::new();
+    env.space("demo", &[]);
+    let first = env.root.join("first");
+    write(&first.join("AGENTS.md"), "# first\n");
+    let second = env.root.join("second");
+    write(&second.join("AGENTS.md"), "# second\n");
+    write(&second.join("notes/n.md"), "n\n");
+
+    import(&env, &[&first.display().to_string()]);
+    import(&env, &[&second.display().to_string()]);
+
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let imported = brain(&env).join("spaces/demo/imported");
+    let a = imported.join(&today);
+    let b = imported.join(format!("{today}-2"));
+    assert_eq!(
+        fs::read_to_string(a.join("AGENTS.md")).unwrap(),
+        "# first\n"
+    );
+    assert!(
+        !a.join("notes").exists(),
+        "the second import wrote into the first batch"
+    );
+    assert_eq!(
+        fs::read_to_string(b.join("AGENTS.md")).unwrap(),
+        "# second\n"
+    );
+    assert_eq!(fs::read_to_string(b.join("notes/n.md")).unwrap(), "n\n");
+
+    let inbox = fs::read_to_string(brain(&env).join("inbox.md")).unwrap();
+    let lines: Vec<&str> = inbox
+        .lines()
+        .filter(|l| l.contains("from=import"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{inbox}");
+    let want = |n: &str, dir: &Path, batch: &str| {
+        format!(
+            "{n} from {} in spaces/demo/imported/{batch}/;",
+            dir.display()
+        )
+    };
+    assert!(
+        lines[0].contains(&want("1 file", &first, &today)),
+        "{inbox}"
+    );
+    assert!(
+        lines[1].contains(&want("2 files", &second, &format!("{today}-2"))),
+        "{inbox}"
+    );
+    assert_eq!(env.git(&brain(&env), &["status", "--porcelain"]), "");
+}
+
+/// A memory file that can't be read: no inbox line, and no half-filled batch folder.
+#[test]
+fn import_failed_copy_adds_no_inbox_line() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new();
+    env.space("demo", &[]);
+    let old = env.root.join("old");
+    write(&old.join("AGENTS.md"), "# agents\n");
+    write(&old.join("notes/secret.md"), "x\n");
+    let secret = old.join("notes/secret.md");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&secret).is_ok() {
+        eprintln!("skipped: running as a user who can read mode-000 files");
+        return;
+    }
+    let err = env.fail(
+        &["-s", "demo", "repo", "import", &old.display().to_string()],
+        1,
+    );
+    assert!(err.contains("secret.md"), "{err}");
+    let inbox = fs::read_to_string(brain(&env).join("inbox.md")).unwrap_or_default();
+    assert!(!inbox.contains("from=import"), "{inbox}");
+    let imported = brain(&env).join("spaces/demo/imported");
+    let left: Vec<_> = fs::read_dir(&imported)
+        .map(|d| d.collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+}

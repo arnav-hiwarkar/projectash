@@ -291,11 +291,11 @@ pub fn create(
     inst.space(name)
 }
 
-/// Write `[repos.<name>]` into space.toml (one `config::edit`). The caller holds the brain lock and has
-/// re-read space.toml.
+/// Write `[repos.<name>]` into space.toml (one edit, checked to still parse as a space.toml). The caller
+/// holds the brain lock and has re-read space.toml.
 pub fn register_repo(_l: &BrainLock, space: &Space, name: &Name, cfg: &RepoConfig) -> Result<()> {
     let file = space.dir.join("space.toml");
-    config::edit(&file, |doc| {
+    config::edit_as::<config::SpaceConfig>(&file, |doc| {
         let repos = doc
             .entry("repos")
             .or_insert_with(|| {

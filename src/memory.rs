@@ -126,6 +126,15 @@ pub fn triage(app: &App, _a: &TriageArgs) -> Result<()> {
             ("learnings_kb", &inst.cfg.budget.learnings_kb.to_string()),
         ],
     );
+    if app.out.json {
+        let next = format!(
+            "open {} in your agent tool and paste this",
+            inst.root.display()
+        );
+        return app
+            .out
+            .json(&serde_json::json!({ "prompt": prompt.trim_end(), "next": next }));
+    }
     app.out.row(prompt.trim_end());
     app.out
         .next(&format!("open {brain} in your agent tool and paste this"));

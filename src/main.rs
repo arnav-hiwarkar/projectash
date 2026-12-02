@@ -65,6 +65,12 @@ fn run(cli: Cli) -> Result<()> {
 fn dispatch(app: &App, cmd: Option<Cmd>) -> Result<()> {
     let Some(cmd) = cmd else {
         if app.user.instances.is_empty() {
+            if app.out.json {
+                // `board --all` with no instances: no boards.
+                return app
+                    .out
+                    .json(&serde_json::json!({ "boards": [], "next": "projectash setup" }));
+            }
             app.out.say("Projectash isn't set up yet.");
             app.out.next("projectash setup");
             return Ok(());

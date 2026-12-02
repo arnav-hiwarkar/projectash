@@ -17,14 +17,84 @@ use crate::model::{Checks, Pr, PrState};
 /// Cached PRs keyed by [`cache_key`].
 pub type PrCache = BTreeMap<String, Pr>;
 
-/// The first PR in `gh pr list --json <PR_FIELDS>` output whose base is `base` and whose head is a
-/// branch of the same repo (not a fork's branch of the same name); none of those is `None`.
-pub fn parse_pr_list(json: &str, base: &str) -> Result<Option<Pr>> {
+/// A registered repo as gh names it: every gh call that touches PRs passes `--repo <arg>`, so gh
+/// never guesses the repo from a checkout's remotes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GhRepo {
+    /// `owner/name` on github.com, `host/owner/name` on any other host.
+    pub arg: String,
+    pub owner: String,
+}
+
+impl GhRepo {
+    /// From a repo URL as space.toml stores it (`git@host:o/r.git`, `https://host/o/r`, `ssh://…`).
+    pub fn from_url(url: &str) -> GhRepo {
+        let slug = crate::context::repo_slug(url);
+        let owner = slug.split_once('/').map_or("", |(o, _)| o).to_string();
+        let u = url.trim();
+        let host = match u.split_once("://") {
+            Some((_, rest)) => rest.split('/').next().unwrap_or_default(),
+            None => u
+                .split_once(':')
+                .filter(|(h, _)| !h.contains('/'))
+                .map_or("", |(h, _)| h),
+        };
+        let host = host.rsplit('@').next().unwrap_or_default();
+        let host = host
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let arg = match host.as_str() {
+            "" | "github.com" | "www.github.com" | "ssh.github.com" => slug,
+            h => format!("{h}/{slug}"),
+        };
+        GhRepo { arg, owner }
+    }
+
+    /// What a PR's head and base must be to count as `branch` of this repo into `base`.
+    pub fn head<'a>(&'a self, branch: &'a str, base: &'a str) -> Head<'a> {
+        Head {
+            owner: &self.owner,
+            branch,
+            base,
+        }
+    }
+}
+
+/// A PR is ours when its base is `base` and its head is `branch` of the same repo, not a fork's
+/// branch of the same name.
+#[derive(Debug, Clone, Copy)]
+pub struct Head<'a> {
+    pub owner: &'a str,
+    pub branch: &'a str,
+    pub base: &'a str,
+}
+
+impl Head<'_> {
+    /// `strict`: the head branch and the same-repo flag must be present, not just not contradicted.
+    fn matches(&self, item: &Value, strict: bool) -> bool {
+        let same_repo = match item["isCrossRepository"].as_bool() {
+            Some(cross) => !cross,
+            None => !strict,
+        };
+        let branch = match item["headRefName"].as_str() {
+            Some(b) => b == self.branch,
+            None => !strict,
+        };
+        let owner = match item["headRepositoryOwner"]["login"].as_str() {
+            Some(o) => self.owner.is_empty() || o.eq_ignore_ascii_case(self.owner),
+            None => true,
+        };
+        item["baseRefName"].as_str() == Some(self.base) && same_repo && branch && owner
+    }
+}
+
+/// The first PR in `gh pr list --json <PR_FIELDS>` output that is `head` (see [`Head`]); none is `None`.
+pub fn parse_pr_list(json: &str, head: &Head) -> Result<Option<Pr>> {
     let list: Vec<Value> = serde_json::from_str(json)
         .context("could not parse `gh pr list --json` output; check that gh is up to date")?;
-    let Some(item) = list.iter().find(|i| {
-        i["baseRefName"].as_str() == Some(base) && i["isCrossRepository"].as_bool() != Some(true)
-    }) else {
+    let Some(item) = list.iter().find(|i| head.matches(i, false)) else {
         return Ok(None);
     };
     let number = item["number"]
@@ -130,10 +200,18 @@ mod tests {
     fn pr(json: &str) -> Pr {
         parse_pr_list(
             &json.replace(r#""state""#, r#""baseRefName":"main","state""#),
-            "main",
+            &h("main"),
         )
         .unwrap()
         .unwrap()
+    }
+
+    fn h(base: &str) -> Head<'_> {
+        Head {
+            owner: "o",
+            branch: "b",
+            base,
+        }
     }
 
     #[test]
@@ -175,8 +253,8 @@ mod tests {
 
     #[test]
     fn parse_empty_list() {
-        assert_eq!(parse_pr_list("[]", "main").unwrap(), None);
-        assert_eq!(parse_pr_list(" [ ]\n", "main").unwrap(), None);
+        assert_eq!(parse_pr_list("[]", &h("main")).unwrap(), None);
+        assert_eq!(parse_pr_list(" [ ]\n", &h("main")).unwrap(), None);
     }
 
     #[test]
@@ -186,21 +264,60 @@ mod tests {
             {"number":2,"url":"b","state":"MERGED","baseRefName":"main","isCrossRepository":true,"headRefOid":"x"},
             {"number":3,"url":"c","state":"OPEN","baseRefName":"main","isCrossRepository":false,"headRefOid":"x"}
         ]"#;
-        let num = |base: &str| parse_pr_list(json, base).unwrap().map(|p| p.number);
+        let num = |base: &str| parse_pr_list(json, &h(base)).unwrap().map(|p| p.number);
         assert_eq!(num("main"), Some(3));
         assert_eq!(num("release"), Some(1));
         assert_eq!(num("dev"), None);
         // No baseRefName: no evidence of the base, so no PR.
         let bare = r#"[{"number":4,"url":"d","state":"MERGED"}]"#;
-        assert_eq!(parse_pr_list(bare, "main").unwrap(), None);
+        assert_eq!(parse_pr_list(bare, &h("main")).unwrap(), None);
+    }
+
+    #[test]
+    fn parse_skips_other_heads_and_owners() {
+        let json = r#"[
+            {"number":1,"url":"a","state":"OPEN","baseRefName":"main","headRefName":"b-other","headRefOid":"x"},
+            {"number":2,"url":"b","state":"OPEN","baseRefName":"main","headRefName":"b","headRepositoryOwner":{"login":"mallory"},"headRefOid":"x"},
+            {"number":3,"url":"c","state":"OPEN","baseRefName":"main","headRefName":"b","headRepositoryOwner":{"login":"O"},"isCrossRepository":false,"headRefOid":"x"}
+        ]"#;
+        assert_eq!(
+            parse_pr_list(json, &h("main")).unwrap().map(|p| p.number),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn gh_repo_from_url() {
+        let r = |u: &str| GhRepo::from_url(u);
+        for u in [
+            "git@github.com:acme/app.git",
+            "https://github.com/acme/app",
+            "https://github.com/acme/app.git/",
+            "ssh://git@github.com/acme/app.git",
+        ] {
+            assert_eq!(
+                r(u),
+                GhRepo {
+                    arg: "acme/app".into(),
+                    owner: "acme".into()
+                },
+                "{u}"
+            );
+        }
+        assert_eq!(r("git@ghe.corp:acme/app.git").arg, "ghe.corp/acme/app");
+        assert_eq!(
+            r("https://u@GHE.corp:8443/acme/app").arg,
+            "ghe.corp/acme/app"
+        );
+        assert_eq!(r("file:///tmp/remotes/app.git").arg, "remotes/app");
     }
 
     #[test]
     fn parse_bad_json_errors() {
-        assert!(parse_pr_list("", "main").is_err());
-        assert!(parse_pr_list("not json", "main").is_err());
-        assert!(parse_pr_list("{}", "main").is_err());
-        assert!(parse_pr_list(r#"[{"url":"u","baseRefName":"main"}]"#, "main").is_err());
+        assert!(parse_pr_list("", &h("main")).is_err());
+        assert!(parse_pr_list("not json", &h("main")).is_err());
+        assert!(parse_pr_list("{}", &h("main")).is_err());
+        assert!(parse_pr_list(r#"[{"url":"u","baseRefName":"main"}]"#, &h("main")).is_err());
     }
 
     #[test]
@@ -361,25 +478,28 @@ where
 }
 
 /// The fields `lookup_pr` asks gh for.
-pub const PR_FIELDS: &str =
-    "number,url,state,isDraft,statusCheckRollup,headRefOid,baseRefName,isCrossRepository";
+pub const PR_FIELDS: &str = "number,url,state,isDraft,statusCheckRollup,headRefOid,baseRefName,headRefName,isCrossRepository,headRepositoryOwner";
 
-/// The newest PR from `branch` of this repo into `base` (gh resolves the repo from `dir`'s origin).
+/// How many PRs a lookup asks gh for. gh's `--head` also matches forks' branches of the same name,
+/// so this is generous and the head is checked after the list comes back.
+const LIST_LIMIT: &str = "100";
+
+/// The newest PR from `branch` of `repo` into `base`; gh is pinned to `repo`, not `dir`'s origin.
 /// `Ok(None)`: no PR, or no gh. `Err`: gh failed or printed something unparseable.
-pub fn lookup_pr(dir: &Path, branch: &str, base: &str) -> Result<Option<Pr>> {
+pub fn lookup_pr(dir: &Path, repo: &GhRepo, branch: &str, base: &str) -> Result<Option<Pr>> {
     let args = [
-        "pr", "list", "--head", branch, "--base", base, "--state", "all", "--limit", "20",
-        "--json", PR_FIELDS,
+        "pr", "list", "--head", branch, "--base", base, "--state", "all", "--limit", LIST_LIMIT,
+        "--json", PR_FIELDS, "--repo", &repo.arg,
     ];
     match run(dir, args)? {
-        Some(json) => parse_pr_list(&json, base),
+        Some(json) => parse_pr_list(&json, &repo.head(branch, base)),
         None => Ok(None),
     }
 }
 
 /// [`lookup_pr`], except a gh failure warns once per process and gives `Ok(None)`.
-pub fn pr_for_branch(dir: &Path, branch: &str, base: &str) -> Result<Option<Pr>> {
-    lookup_pr(dir, branch, base).or_else(|e| {
+pub fn pr_for_branch(dir: &Path, repo: &GhRepo, branch: &str, base: &str) -> Result<Option<Pr>> {
+    lookup_pr(dir, repo, branch, base).or_else(|e| {
         warn_once(&e);
         Ok(None)
     })
@@ -482,11 +602,16 @@ pub struct OpenPr {
     pub draft: bool,
 }
 
-/// The first PR in `gh pr list --json number,url,body,isDraft` output; `[]` is `None`.
-pub fn parse_open_pr(json: &str) -> Result<Option<OpenPr>> {
+/// The fields `pr_open_for` asks gh for.
+const OPEN_FIELDS: &str =
+    "number,url,body,isDraft,baseRefName,headRefName,isCrossRepository,headRepositoryOwner";
+
+/// The first PR in `gh pr list --json <OPEN_FIELDS>` output that is verifiably `head`: its base and
+/// head branch match and it says it is not from a fork. `[]`, or nothing verified, is `None`.
+pub fn parse_open_pr(json: &str, head: &Head) -> Result<Option<OpenPr>> {
     let list: Vec<Value> = serde_json::from_str(json)
         .context("could not parse `gh pr list --json` output; check that gh is up to date")?;
-    let Some(item) = list.first() else {
+    let Some(item) = list.iter().find(|i| head.matches(i, true)) else {
         return Ok(None);
     };
     Ok(Some(OpenPr {
@@ -510,26 +635,31 @@ pub fn authed(dir: &Path) -> bool {
     matches!(run(dir, ["auth", "status"]), Ok(Some(_)))
 }
 
-/// The open PR whose head is `branch` (gh resolves the repo from `dir`'s origin).
-pub fn pr_open_for(dir: &Path, branch: &str) -> Result<Option<OpenPr>> {
+/// The open PR from `branch` of `repo` into `base`, verified by [`parse_open_pr`].
+pub fn pr_open_for(dir: &Path, repo: &GhRepo, branch: &str, base: &str) -> Result<Option<OpenPr>> {
     let args = [
         "pr",
         "list",
         "--head",
         branch,
+        "--base",
+        base,
         "--state",
         "open",
         "--json",
-        "number,url,body,isDraft",
+        OPEN_FIELDS,
         "--limit",
-        "1",
+        LIST_LIMIT,
+        "--repo",
+        &repo.arg,
     ];
-    parse_open_pr(&need(dir, &args)?)
+    parse_open_pr(&need(dir, &args)?, &repo.head(branch, base))
 }
 
-/// `gh pr create`; the new PR's number and URL, read from the last URL gh prints.
+/// `gh pr create` in `repo`; the new PR's number and URL, read from the last URL gh prints.
 pub fn pr_create(
     dir: &Path,
+    repo: &GhRepo,
     branch: &str,
     base: &str,
     title: &str,
@@ -542,6 +672,7 @@ pub fn pr_create(
     if draft {
         args.push("--draft");
     }
+    args.extend(["--repo", &repo.arg]);
     let out = need(dir, &args)?;
     let url = last_url_line(&out).with_context(|| {
         format!(
@@ -555,35 +686,88 @@ pub fn pr_create(
     Ok((n, url))
 }
 
-/// Replace PR `n`'s body.
-pub fn pr_edit_body(dir: &Path, n: u64, body: &str) -> Result<()> {
-    need(dir, &["pr", "edit", &n.to_string(), "--body", body]).map(drop)
+/// Replace PR `n`'s body in `repo`.
+pub fn pr_edit_body(dir: &Path, repo: &GhRepo, n: u64, body: &str) -> Result<()> {
+    let n = n.to_string();
+    need(
+        dir,
+        &["pr", "edit", &n, "--body", body, "--repo", &repo.arg],
+    )
+    .map(drop)
 }
 
-/// Mark draft PR `n` ready for review.
-pub fn pr_ready(dir: &Path, n: u64) -> Result<()> {
-    need(dir, &["pr", "ready", &n.to_string()]).map(drop)
+/// Mark draft PR `n` of `repo` ready for review.
+pub fn pr_ready(dir: &Path, repo: &GhRepo, n: u64) -> Result<()> {
+    need(dir, &["pr", "ready", &n.to_string(), "--repo", &repo.arg]).map(drop)
 }
 
 #[cfg(test)]
 mod pr_tests {
     use super::*;
 
+    fn h() -> Head<'static> {
+        Head {
+            owner: "acme",
+            branch: "fix-x",
+            base: "main",
+        }
+    }
+
+    /// A same-repo PR from fix-x into main, with `extra` fields merged over it.
+    fn item(n: u64, extra: &str) -> String {
+        let mut v: Value = serde_json::from_str(&format!(
+            r#"{{"number":{n},"url":"u{n}","body":"b{n}","isDraft":true,"baseRefName":"main",
+            "headRefName":"fix-x","isCrossRepository":false,"headRepositoryOwner":{{"login":"acme"}}}}"#
+        ))
+        .unwrap();
+        let extra: Value = serde_json::from_str(&format!("{{{extra}}}")).unwrap();
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v.to_string()
+    }
+
+    fn num(items: &[String]) -> Option<u64> {
+        parse_open_pr(&format!("[{}]", items.join(",")), &h())
+            .unwrap()
+            .map(|p| p.number)
+    }
+
     #[test]
     fn parse_open_pr_cases() {
-        assert_eq!(parse_open_pr("[]").unwrap(), None);
+        assert_eq!(parse_open_pr("[]", &h()).unwrap(), None);
         assert_eq!(
-            parse_open_pr(r#"[{"number":4,"url":"u","body":"b\nx","isDraft":true}]"#).unwrap(),
+            parse_open_pr(&format!("[{}]", item(4, r#""body":"b\nx""#)), &h()).unwrap(),
             Some(OpenPr {
                 number: 4,
-                url: "u".into(),
+                url: "u4".into(),
                 body: "b\nx".into(),
                 draft: true,
             })
         );
-        let bare = parse_open_pr(r#"[{"number":5}]"#).unwrap().unwrap();
-        assert_eq!((bare.body.as_str(), bare.draft), ("", false));
-        assert!(parse_open_pr("nope").is_err());
-        assert!(parse_open_pr(r#"[{"url":"u"}]"#).is_err());
+        assert!(parse_open_pr("nope", &h()).is_err());
+        assert!(parse_open_pr(&format!("[{}]", item(0, r#""number":null"#)), &h()).is_err());
+    }
+
+    /// A fork's PR, another head or base, or one that doesn't say where it comes from, is never
+    /// picked, even when gh lists it first.
+    #[test]
+    fn parse_open_pr_verifies_the_head() {
+        let ours = item(9, "");
+        for bad in [
+            item(1, r#""isCrossRepository":true"#),
+            item(2, r#""headRepositoryOwner":{"login":"mallory"}"#),
+            item(3, r#""headRefName":"fix-x-2""#),
+            item(4, r#""baseRefName":"release""#),
+            item(5, r#""isCrossRepository":null"#),
+            item(6, r#""headRefName":null"#),
+        ] {
+            assert_eq!(num(std::slice::from_ref(&bad)), None, "{bad}");
+            assert_eq!(num(&[bad.clone(), ours.clone()]), Some(9), "{bad}");
+        }
+        assert_eq!(
+            num(&[item(7, r#""headRepositoryOwner":{"login":"ACME"}"#)]),
+            Some(7)
+        );
     }
 }

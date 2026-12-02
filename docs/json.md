@@ -260,6 +260,18 @@ entries are learnings, else `null`.
 without `--archive` it is `projectash recall --archive <query>`; with it, `projectash log --project <p>`
 for the first archived project hit, else `projectash log`.
 
+### `triage`
+
+```json
+{
+  "prompt": "# Triage the projectash brain at ~/projectash\n\nYou are maintaining this brain: …",
+  "next": "open /Users/me/projectash in your agent tool and paste this"
+}
+```
+
+`prompt` is the text view's prompt, unchanged (it is written for an agent, so its brain path stays
+contracted). `next` is the text view's `→` line with the brain's absolute path.
+
 ## M4
 
 ## M5
@@ -313,7 +325,8 @@ budget; `unpushed` counts brain commits not on its upstream (0 without one).
 
 Prints the object of the view it picks: in a project's workspace `{"project", "next"}` as `status`; in a
 space's root or `work/main` a `board` holding only that space; elsewhere the located instance's `board`;
-with no instance located, `boards` as `board --all`.
+with no instance located, `boards` as `board --all`. With nothing set up (no registered instance) it is
+`{"boards": [], "next": "projectash setup"}`.
 
 ### `resume`
 

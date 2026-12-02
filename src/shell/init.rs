@@ -3,7 +3,16 @@
 
 use crate::cli::ShellKind;
 
-/// The `<name>` shell function: `<name> cd ARGS` cds into `projectash path ARGS`, anything else runs projectash.
+/// `^[_A-Za-z][_A-Za-z0-9]*$`: a name every supported shell takes verbatim as a function name.
+/// `function` and `wiring` splice the name in unquoted, so callers check it with this first.
+pub fn valid_shortcut(name: &str) -> bool {
+    let mut cs = name.chars();
+    cs.next()
+        .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+        && cs.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+/// The `<name>` shell function:`<name> cd ARGS` cds into `projectash path ARGS`, anything else runs projectash.
 /// zsh first loads compinit if needed: the clap script that follows calls `compdef`.
 pub fn function(kind: ShellKind, name: &str) -> String {
     let posix = format!(
@@ -52,6 +61,16 @@ mod tests {
         insta::assert_snapshot!(wiring(ShellKind::Zsh, "pa"), @"compdef pa=projectash");
         insta::assert_snapshot!(wiring(ShellKind::Bash, "pa"), @"complete -o bashdefault -o default -F _projectash pa");
         insta::assert_snapshot!(wiring(ShellKind::Fish, "pa"), @"complete -c pa -w projectash");
+    }
+
+    #[test]
+    fn shortcut_names() {
+        for ok in ["pa", "_x", "P2", "a_b_9"] {
+            assert!(valid_shortcut(ok), "{ok}");
+        }
+        for bad in ["", "9a", "p-a", "pa;rm -rf ~", "$(x)", "a b", "pä", "a\nb"] {
+            assert!(!valid_shortcut(bad), "{bad:?}");
+        }
     }
 
     #[test]
