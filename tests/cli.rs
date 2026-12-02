@@ -3,6 +3,7 @@ mod common;
 mod cli {
     mod blueprint;
     mod core;
+    mod guide;
     mod maint;
     mod memory;
     mod multi;
