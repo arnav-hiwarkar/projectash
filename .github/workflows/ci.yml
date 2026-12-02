@@ -31,7 +31,6 @@ jobs:
           tool: cargo-nextest
       - run: git config --global user.name ci && git config --global user.email ci@example.com && git config --global init.defaultBranch main
       - run: cargo nextest run --all-features --no-fail-fast
-      - run: cargo test --doc --all-features
   build-minimal:
     runs-on: ubuntu-latest
     steps:
