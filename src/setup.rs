@@ -6,6 +6,7 @@ use crate::cli::{RepoCreateArgs, RepoImportArgs, SetupArgs};
 use crate::error;
 use crate::locate::App;
 
+mod import;
 mod plan;
 #[allow(unused_imports)] // until the setup and repo import wiring calls them
 pub use plan::{
@@ -17,8 +18,8 @@ pub fn setup(_app: &App, _a: &SetupArgs) -> Result<()> {
     error::todo("setup")
 }
 
-pub fn repo_import(_app: &App, _a: &RepoImportArgs) -> Result<()> {
-    error::todo("repo import")
+pub fn repo_import(app: &App, a: &RepoImportArgs) -> Result<()> {
+    import::run(app, a)
 }
 
 pub fn repo_create(_app: &App, _a: &RepoCreateArgs) -> Result<()> {

@@ -1,0 +1,230 @@
+//! repo import DIR (SPEC §9.2).
+
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use crate::common::Env;
+
+fn brain(env: &Env) -> PathBuf {
+    env.home.join("projectash")
+}
+
+fn space_toml(env: &Env) -> String {
+    fs::read_to_string(brain(env).join("spaces/demo/space.toml")).unwrap()
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// `old/<name>`: a working clone of a fresh remote `<name>`.
+fn clone_into(env: &Env, old: &Path, name: &str) {
+    let url = env.remote(name);
+    env.git(old, &["clone", "-q", &url, name]);
+}
+
+/// A folder of existing clones: alpha and beta with origins, `local` without, plus memory files.
+fn old_folder(env: &Env) -> PathBuf {
+    let old = env.root.join("old");
+    fs::create_dir_all(&old).unwrap();
+    clone_into(env, &old, "alpha");
+    clone_into(env, &old, "beta");
+    env.git(&old, &["init", "-q", "local"]);
+    write(&old.join("AGENTS.md"), "# agents\n");
+    write(&old.join("CLAUDE.md"), "# claude\n");
+    write(&old.join("notes/deep/x.md"), "note\n");
+    write(&old.join(".claude/memo.md"), "memo\n");
+    write(&old.join(".claude/settings.json"), "{}\n");
+    write(&old.join("notes/todo.txt"), "not md\n");
+    write(&old.join("README.md"), "not memory\n");
+    write(&old.join("alpha/notes/inside.md"), "inside a repo\n");
+    old
+}
+
+/// Every path under `dir` with its kind, size, mtime, mode and (for files) its bytes, sorted.
+fn snapshot(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, out: &mut Vec<String>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            let p = e.path();
+            let m = fs::symlink_metadata(&p).unwrap();
+            let head = format!(
+                "{} size={} mtime={}.{} mode={:o}",
+                p.display(),
+                m.len(),
+                m.mtime(),
+                m.mtime_nsec(),
+                m.mode()
+            );
+            if m.is_dir() {
+                out.push(format!("{head} dir"));
+                walk(&p, out);
+            } else if m.file_type().is_symlink() {
+                out.push(format!(
+                    "{head} -> {}",
+                    fs::read_link(&p).unwrap().display()
+                ));
+            } else {
+                out.push(format!("{head} {:?}", fs::read(&p).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, &mut out);
+    out.sort();
+    out
+}
+
+fn import(env: &Env, args: &[&str]) -> String {
+    let mut all = vec!["-s", "demo", "repo", "import"];
+    all.extend(args);
+    env.run(&all)
+}
+
+#[test]
+fn import_registers_repos_and_memory() {
+    let env = Env::new();
+    let code = env.space("demo", &[]);
+    let old = old_folder(&env);
+    let before = snapshot(&old);
+
+    let o = import(&env, &[&old.display().to_string()]);
+    assert_eq!(
+        o,
+        "registered: alpha, beta\nskipped: local (no origin remote)\n\
+         4 memory files waiting for triage\n→ projectash triage\n"
+    );
+    assert_eq!(snapshot(&old), before, "the imported folder changed");
+
+    let toml = space_toml(&env);
+    assert!(
+        toml.contains("[repos.alpha]") && toml.contains("[repos.beta]"),
+        "{toml}"
+    );
+    assert!(!toml.contains("[repos.local]"), "{toml}");
+    assert!(toml.contains("default = \"main\""), "{toml}");
+    for r in ["alpha", "beta"] {
+        let m = code.join(format!("repos/{r}.git"));
+        assert_eq!(env.git(&m, &["rev-parse", "--is-bare-repository"]), "true");
+        assert!(
+            !env.git(&m, &["rev-parse", "refs/remotes/origin/main"])
+                .is_empty()
+        );
+    }
+
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let imported = brain(&env).join(format!("spaces/demo/imported/{today}"));
+    assert_eq!(
+        fs::read_to_string(imported.join("AGENTS.md")).unwrap(),
+        "# agents\n"
+    );
+    assert_eq!(
+        fs::read_to_string(imported.join("CLAUDE.md")).unwrap(),
+        "# claude\n"
+    );
+    assert_eq!(
+        fs::read_to_string(imported.join("notes/deep/x.md")).unwrap(),
+        "note\n"
+    );
+    assert_eq!(
+        fs::read_to_string(imported.join(".claude/memo.md")).unwrap(),
+        "memo\n"
+    );
+    for absent in [
+        ".claude/settings.json",
+        "notes/todo.txt",
+        "README.md",
+        "alpha",
+    ] {
+        assert!(!imported.join(absent).exists(), "{absent} was imported");
+    }
+
+    let inbox = fs::read_to_string(brain(&env).join("inbox.md")).unwrap();
+    let line = format!(
+        "- [{today}] to=space:demo from=import · 4 files from {} in spaces/demo/imported/{today}/; \
+         file them into layers",
+        old.display()
+    );
+    assert!(inbox.lines().any(|l| l == line), "{inbox}");
+
+    assert_eq!(
+        env.git(&brain(&env), &["log", "-1", "--format=%s"]),
+        format!("repo(demo): import 2 from {}", old.display())
+    );
+    assert_eq!(env.git(&brain(&env), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn import_skips_no_origin() {
+    let env = Env::new();
+    env.space("demo", &[]);
+    let old = env.root.join("old");
+    fs::create_dir_all(&old).unwrap();
+    env.git(&old, &["init", "-q", "solo"]);
+    fs::create_dir_all(old.join("plain")).unwrap();
+
+    let o = import(&env, &[&old.display().to_string()]);
+    assert_eq!(o, "skipped: solo (no origin remote)\n→ projectash main\n");
+    assert!(!space_toml(&env).contains("[repos.solo]"));
+}
+
+#[test]
+fn import_skips_registered() {
+    let env = Env::new();
+    env.space("demo", &[("alpha", &[])]);
+    let old = env.root.join("old");
+    fs::create_dir_all(&old).unwrap();
+    env.git(
+        &old,
+        &[
+            "clone",
+            "-q",
+            &format!("file://{}", env.root.join("remotes/alpha.git").display()),
+        ],
+    );
+    clone_into(&env, &old, "beta");
+
+    let o = import(&env, &[&old.display().to_string(), "--no-memory"]);
+    assert_eq!(
+        o,
+        "registered: beta\nskipped: alpha (already registered)\n→ projectash main\n"
+    );
+}
+
+#[test]
+fn import_no_memory_flag() {
+    let env = Env::new();
+    env.space("demo", &[]);
+    let old = old_folder(&env);
+    let before = snapshot(&old);
+
+    let o = import(&env, &[&old.display().to_string(), "--no-memory"]);
+    assert_eq!(
+        o,
+        "registered: alpha, beta\nskipped: local (no origin remote)\n→ projectash main\n"
+    );
+    assert!(!brain(&env).join("spaces/demo/imported").exists());
+    let inbox = fs::read_to_string(brain(&env).join("inbox.md")).unwrap();
+    assert!(!inbox.contains("from=import"), "{inbox}");
+    assert_eq!(snapshot(&old), before);
+}
+
+#[test]
+fn import_uses_reference_then_dissociates() {
+    let env = Env::new();
+    let code = env.space("demo", &[]);
+    let old = env.root.join("old");
+    fs::create_dir_all(&old).unwrap();
+    clone_into(&env, &old, "alpha");
+    let head = env.git(&old.join("alpha"), &["rev-parse", "HEAD"]);
+
+    import(&env, &[&old.display().to_string()]);
+    let mirror = code.join("repos/alpha.git");
+    assert!(!mirror.join("objects/info/alternates").exists());
+    // Self-contained: the mirror stays whole once the old clone is gone.
+    fs::rename(&old, env.root.join("gone")).unwrap();
+    env.git(&mirror, &["fsck", "--connectivity-only"]);
+    assert_eq!(env.git(&mirror, &["cat-file", "-t", &head]), "commit");
+}
