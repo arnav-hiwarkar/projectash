@@ -15,6 +15,7 @@ tui = []
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "58cc5b81edbfaaea017e72936f219cb3be603657" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
