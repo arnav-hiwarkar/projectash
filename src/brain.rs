@@ -6,6 +6,9 @@ pub use layer::{Doc, Layer, LayerId, Workflow};
 mod inbox;
 #[allow(unused_imports)] // until learn/done/triage/board/doctor call them
 pub use inbox::{InboxEntry, inbox, inbox_line, over_budget, parse_inbox, parse_line};
+mod layers;
+#[allow(unused_imports)] // used once the context packet lands
+pub use layers::layers;
 
 use std::path::{Path, PathBuf};
 
