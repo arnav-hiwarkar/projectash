@@ -1,0 +1,7 @@
+kind = "project"
+description = "Small fix, usually in one repo"
+repos = []            # always included; REPO… on the command line adds more
+ask_repos = true      # interactive runs with no REPO ask which repos to use
+deps = false          # true also adds each repo's deps
+branch = "{{name}}"
+open = true           # launch the agent tool when agents.open is set

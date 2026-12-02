@@ -1,0 +1,7 @@
+kind = "project"
+description = "Answer a question about the code; no branch work expected"
+repos = []
+ask_repos = true
+deps = false
+branch = "{{name}}"
+open = true
