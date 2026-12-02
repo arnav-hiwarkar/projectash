@@ -41,4 +41,8 @@ for f in sys.argv[1:] or files():
     if left == 0:
         subprocess.run(["git", "add", f], check=True)
     print(f"{f}: {'resolved' if left == 0 else f'{left} hunk(s) need a human'}")
+if not remaining:
+    # keep-both can leave `mod` lines out of rustfmt's order; let rustfmt settle it
+    subprocess.run(["cargo", "fmt"], check=False)
+    subprocess.run(["git", "add", "-u"], check=False)
 sys.exit(1 if remaining else 0)
