@@ -17,6 +17,17 @@ static FILES: &[(&str, &str)] = &[
     ("blueprints/default/space.toml", include_str!("builtin/blueprints/default/space.toml")),
 
     // M2 project blueprints
+    ("blueprints/fix/blueprint.toml", include_str!("builtin/blueprints/fix/blueprint.toml")),
+    ("blueprints/fix/notes.md", include_str!("builtin/blueprints/fix/notes.md")),
+    ("blueprints/fix/rules.md", include_str!("builtin/blueprints/fix/rules.md")),
+    ("blueprints/feature/blueprint.toml", include_str!("builtin/blueprints/feature/blueprint.toml")),
+    ("blueprints/feature/notes.md", include_str!("builtin/blueprints/feature/notes.md")),
+    ("blueprints/review/blueprint.toml", include_str!("builtin/blueprints/review/blueprint.toml")),
+    ("blueprints/review/notes.md", include_str!("builtin/blueprints/review/notes.md")),
+    ("blueprints/review/rules.md", include_str!("builtin/blueprints/review/rules.md")),
+    ("blueprints/explore/blueprint.toml", include_str!("builtin/blueprints/explore/blueprint.toml")),
+    ("blueprints/explore/notes.md", include_str!("builtin/blueprints/explore/notes.md")),
+    ("blueprints/explore/rules.md", include_str!("builtin/blueprints/explore/rules.md")),
 
     // M3 memory
 
