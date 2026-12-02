@@ -275,6 +275,8 @@ pub struct RepoRmArgs {
 
 #[derive(Args, Debug)]
 pub struct RepoImportArgs {
+    /// Folder holding existing clones (its own id: `dir` is the global -C)
+    #[arg(id = "import_dir", value_name = "DIR")]
     pub dir: String,
     /// Don't copy agent memory files
     #[arg(long)]

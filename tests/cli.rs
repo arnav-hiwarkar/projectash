@@ -4,6 +4,7 @@ mod cli {
     mod blueprint;
     mod core;
     mod guide;
+    mod import;
     mod maint;
     mod memory;
     mod multi;
