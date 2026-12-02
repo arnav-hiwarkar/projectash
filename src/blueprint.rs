@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow};
 
 use crate::cli::BlueprintSaveArgs;
+use crate::config::Name;
 use crate::locate::{App, Instance, Space};
 use crate::lock::BrainLock;
 use crate::{brain, builtin, error};
@@ -44,6 +46,63 @@ impl Blueprint {
             files,
             toml,
         })
+    }
+}
+
+/// Project fields of a `kind = "project"` blueprint (SPEC §9.3). Missing keys → defaults.
+impl Blueprint {
+    fn flag(&self, key: &str) -> bool {
+        self.toml
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// Repos always included; each must be a valid name.
+    pub fn repos(&self) -> Result<Vec<Name>> {
+        let Some(v) = self.toml.get("repos") else {
+            return Ok(Vec::new());
+        };
+        let arr = v.as_array().ok_or_else(|| {
+            anyhow!(
+                "blueprint '{}': repos must be a list of repo names, e.g. repos = [\"api\"]",
+                self.name
+            )
+        })?;
+        arr.iter()
+            .map(|r| {
+                r.as_str()
+                    .ok_or_else(|| "not a string".to_string())
+                    .and_then(Name::from_str)
+                    .map_err(|e| {
+                        anyhow!(
+                            "blueprint '{}': bad entry in repos: {e}; fix its blueprint.toml",
+                            self.name
+                        )
+                    })
+            })
+            .collect()
+    }
+
+    pub fn ask_repos(&self) -> bool {
+        self.flag("ask_repos")
+    }
+
+    pub fn deps(&self) -> bool {
+        self.flag("deps")
+    }
+
+    /// Branch template, default `{{name}}`.
+    pub fn branch(&self) -> String {
+        self.toml
+            .get("branch")
+            .and_then(|v| v.as_str())
+            .unwrap_or("{{name}}")
+            .to_string()
+    }
+
+    pub fn open(&self) -> bool {
+        self.flag("open")
     }
 }
 
@@ -156,5 +215,82 @@ mod tests {
         assert_eq!(cfg.root, "~/code");
         assert_eq!(cfg.default_blueprint, "fix");
         assert!(cfg.repos.is_empty());
+    }
+
+    fn builtin(name: &str) -> Blueprint {
+        let files: Vec<(PathBuf, String)> = builtin::dir(&format!("blueprints/{name}"))
+            .map(|(r, t)| (PathBuf::from(r), t.to_string()))
+            .collect();
+        Blueprint::parse(name, files).unwrap()
+    }
+
+    #[test]
+    fn project_builtins_found() {
+        for name in ["fix", "feature", "review", "explore"] {
+            let bp = builtin(name);
+            assert_eq!(bp.kind, "project", "{name}");
+            assert!(bp.repos().unwrap().is_empty(), "{name}");
+            assert_eq!(bp.branch(), "{{name}}", "{name}");
+            assert!(bp.files.iter().any(|(p, _)| p == Path::new("notes.md")));
+        }
+    }
+
+    #[test]
+    fn fix_opens() {
+        let bp = builtin("fix");
+        assert!(bp.open());
+        assert!(bp.ask_repos());
+        assert!(!bp.deps());
+    }
+
+    #[test]
+    fn feature_deps_and_ask() {
+        let bp = builtin("feature");
+        assert!(bp.deps());
+        assert!(bp.ask_repos());
+        let review = builtin("review");
+        assert!(!review.ask_repos() && !review.open());
+    }
+
+    #[test]
+    fn accessor_defaults() {
+        let bp = Blueprint {
+            name: "t".into(),
+            kind: "project".into(),
+            description: String::new(),
+            files: Vec::new(),
+            toml: toml::Table::new(),
+        };
+        assert!(bp.repos().unwrap().is_empty());
+        assert!(!bp.ask_repos() && !bp.deps() && !bp.open());
+        assert_eq!(bp.branch(), "{{name}}");
+        let bad = Blueprint {
+            toml: toml::from_str("repos = [\"Bad Name\"]").unwrap(),
+            ..bp.clone()
+        };
+        assert!(
+            bad.repos()
+                .unwrap_err()
+                .to_string()
+                .contains("blueprint 't'")
+        );
+        let ok = Blueprint {
+            toml: toml::from_str("repos = [\"api\", \"web\"]").unwrap(),
+            ..bp
+        };
+        let names: Vec<String> = ok.repos().unwrap().into_iter().map(String::from).collect();
+        assert_eq!(names, ["api", "web"]);
+    }
+
+    #[test]
+    fn review_notes_has_pr_vars() {
+        let bp = builtin("review");
+        let notes = bp
+            .files
+            .iter()
+            .find(|(p, _)| p == Path::new("notes.md"))
+            .map(|(_, t)| t.as_str())
+            .unwrap();
+        assert!(notes.contains("{{pr_title}}"));
     }
 }
