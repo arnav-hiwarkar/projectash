@@ -82,7 +82,8 @@ impl Fx {
                 0,
             );
         }
-        self.env.gh("pr list --head fix-x --state all", "[]", 0);
+        self.env
+            .gh("pr list --head fix-x --base main --state all", "[]", 0);
         self.env.gh("pr edit", "", 0);
         self.env.gh("pr ready", "", 0);
     }

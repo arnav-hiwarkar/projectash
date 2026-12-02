@@ -184,8 +184,11 @@ pub fn pr(app: &App, a: &PrArgs) -> Result<()> {
             status,
             d.url.clone(),
         ]);
-        let pr = gh::pr_for_branch(&x.path, &x.branch)?;
-        cache.push((gh::cache_key(&space.mirror(&x.repo), &x.branch), pr));
+        let pr = gh::pr_for_branch(&x.path, &x.branch, &x.base)?;
+        cache.push((
+            gh::cache_key(&space.mirror(&x.repo), &x.branch, &x.base),
+            pr,
+        ));
     }
     gh::store(&cache)?;
     for line in out::table(&rows) {

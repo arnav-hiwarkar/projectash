@@ -91,6 +91,22 @@ pub fn config(user_path: &Path) -> Result<ConfigLock> {
     })
 }
 
+/// Held around a read-merge-write of the PR cache.
+#[derive(Debug)]
+pub struct PrCacheLock {
+    _file: File,
+    pub path: PathBuf,
+}
+
+/// `prs.lock` next to the PR cache file `cache` (`<state>/prs.json`).
+pub fn pr_cache(cache: &Path) -> Result<PrCacheLock> {
+    let path = cache.with_file_name("prs.lock");
+    Ok(PrCacheLock {
+        _file: take(&path)?,
+        path,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -143,7 +143,7 @@ fn sync_reports_merged_projects() {
     let code = env.space("demo", &[("app", &[])]);
     let ws = hand_workspace(&env, &code, "demo", "b", &["app"]);
     commit(&env, &ws.join("app"), "b.txt", "b\n");
-    env.git(&ws.join("app"), &["push", "-q", "origin", "HEAD:main"]);
+    crate::common::ws::merge_pr(&env, &code, &ws.join("app"), "app");
     let (c, out, err) = sync(&env);
     assert_eq!(c, 0, "{out}\n{err}");
     assert!(out.contains("merged: b → projectash done b"), "{out}");

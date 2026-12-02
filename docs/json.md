@@ -120,7 +120,9 @@ the same name from an earlier origin wins.
         "behind": 0,
         "unpushed": null,
         "local_only": 0,
+        "in_review_ref": false,
         "dirty": 0,
+        "blockers": [],
         "diverged": false,
         "merged": false,
         "op": null,
@@ -146,10 +148,15 @@ the same name from an earlier origin wins.
 Project (`ProjectSummary` in src/model.rs): `notes_updated` is `null` without notes.md; `update_paused` is the
 repo an `update` stopped on, else `null`; `inbox` counts inbox entries for this project.
 
-Repo (`RepoState`): `branch` is `null` on a detached HEAD; `unpushed` is `null` when there is no
-`origin/<branch>`; `local_only` counts commits on no origin ref; `dirty` counts changed files; `op` is
-`rebase`, `merge`, `cherry-pick` or `null`; `pr` is `null` without a PR. PR `state`: `open`, `draft`,
-`merged`, `closed`. `checks`: `passing`, `failing`, `pending`, `none`.
+Repo (`RepoState`): `branch` is the branch checked out, `null` on a detached HEAD; `unpushed` and
+`diverged` compare it with its own `origin/<branch>` (`unpushed` is `null` when detached or when there is
+none); `local_only` counts commits on HEAD on no origin ref; `in_review_ref` (review projects only) says
+HEAD is in the project's own `refs/projectash/pr/<n>`; `dirty` counts changed, staged and untracked files
+whatever git config says; `blockers` lists work a removal would lose that `dirty` can't show (files marked
+assume-unchanged or skip-worktree, submodules that are dirty or hold commits not on their remote); `merged`
+is display only (SPEC §7.7); `op` is `rebase`, `merge`, `cherry-pick` or `null`; `pr` is `null` without a
+PR for this branch into `base`. PR `state`: `open`, `draft`, `merged`, `closed`. `checks`: `passing`,
+`failing`, `pending`, `none`.
 
 ### `ls`
 

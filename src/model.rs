@@ -12,6 +12,10 @@ use crate::locate::{App, Instance, Space};
 use crate::workspace::Project;
 use crate::{brain, gh, git};
 
+mod safety;
+#[allow(unused_imports)] // done, drop and gc call these (SPEC §7.6)
+pub use safety::{Cleanup, delete_merged_branch, is_safe_to_remove, preserve, recheck};
+
 /// A git operation left in progress in a worktree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -61,12 +65,19 @@ pub struct RepoState {
     pub base: String,
     pub ahead: u32,
     pub behind: u32,
-    /// `None` = no `origin/<branch>`.
+    /// `None` = detached, or no `origin/<branch>` for the branch checked out.
     pub unpushed: Option<u32>,
-    /// Commits on HEAD not on any origin ref or `refs/projectash/pr/*`.
+    /// Commits on HEAD not on any origin ref.
     pub local_only: u32,
+    /// Review projects only: HEAD is contained in this project's own `refs/projectash/pr/<n>`.
+    pub in_review_ref: bool,
+    /// Changed, staged and untracked files (submodules included), whatever the user's git config hides.
     pub dirty: u32,
+    /// Work a removal would lose that `dirty` misses: index entries marked assume-unchanged or
+    /// skip-worktree, and initialized submodules that are dirty or hold commits not on their remote.
+    pub blockers: Vec<String>,
     pub diverged: bool,
+    /// Display and UX only (SPEC §7.7): never authorizes deleting a ref.
     pub merged: bool,
     pub op: Option<GitOp>,
     pub pr: Option<Pr>,
@@ -145,7 +156,9 @@ mod tests {
                 behind: 0,
                 unpushed: None,
                 local_only: 2,
+                in_review_ref: false,
                 dirty: 1,
+                blockers: Vec::new(),
                 diverged: false,
                 merged: false,
                 op: Some(GitOp::CherryPick),
@@ -196,44 +209,13 @@ impl GitOp {
     }
 }
 
-/// The branch has work of its own: commits ahead of its base, or a reflog showing it moved after it
-/// was created (one entry = just created). A fresh branch has no work, so it never counts as merged.
-pub fn has_work(ahead: u32, reflog_entries: u32) -> bool {
-    ahead > 0 || reflog_entries > 1
-}
-
-/// SPEC §7.7. gh's merged PR is evidence only when its head commit is the local tip (commits added
-/// after the merge make it unmerged). Otherwise the branch must have work and be contained in its
-/// base (`ahead == 0`: merge or fast-forward) or have every commit there as a patch (`cherry_clean`:
-/// rebase merge). Squash merges are caught by the PR alone.
-pub fn merged_rule(
-    pr: Option<&Pr>,
-    tip: &str,
-    has_work: bool,
-    ahead: u32,
-    cherry_clean: bool,
-) -> bool {
-    let by_pr =
-        pr.is_some_and(|p| p.state == PrState::Merged && !tip.is_empty() && p.head_oid == tip);
-    by_pr || (has_work && (ahead == 0 || cherry_clean))
-}
-
-/// The one rule done, drop and gc share (SPEC §7.6): the worktree is clean, no git operation is in
-/// progress, and the branch is merged or every commit on it already exists on origin (or a review
-/// ref). `Err` lists the reasons. A missing worktree is safe: there is nothing in it, and its branch
-/// is kept unless merged.
-pub fn is_safe_to_remove(s: &RepoState) -> Result<(), Vec<String>> {
-    let mut why = Vec::new();
-    if s.dirty > 0 {
-        why.push(format!("{} dirty files", s.dirty));
-    }
-    if let Some(op) = s.op {
-        why.push(format!("{} in progress", op.name()));
-    }
-    if !s.merged && s.local_only > 0 {
-        why.push(format!("{} commits exist only here", s.local_only));
-    }
-    if why.is_empty() { Ok(()) } else { Err(why) }
+/// SPEC §7.7, display and UX only (the status badge, whether `done` needs --force): it never
+/// authorizes deleting a ref. Merged when the tip reached its base through a merge (`merged_in`), or
+/// gh's PR for this exact head branch and base is merged with its head commit at the local tip
+/// (commits added after the merge make it unmerged).
+pub fn merged_rule(pr: Option<&Pr>, tip: &str, merged_in: bool) -> bool {
+    merged_in
+        || pr.is_some_and(|p| p.state == PrState::Merged && !tip.is_empty() && p.head_oid == tip)
 }
 
 /// The project's branch in `repo`: project.toml's per-repo branch, else its top-level branch, else
@@ -269,20 +251,21 @@ type Gathered = (RepoState, Option<DateTime<Utc>>);
 
 fn gather_repo(space: &Space, p: &Project, repo: &Name, pr: Option<Pr>) -> Result<Gathered> {
     let path = p.ws.join(&**repo);
-    let b = branch_of(p, repo);
     let base = base_of(space, p, repo);
     let mut s = RepoState {
         repo: repo.clone(),
         path: path.clone(),
         present: false,
-        branch: Some(b.clone()),
+        branch: Some(branch_of(p, repo)),
         tip: String::new(),
         base: base.clone(),
         ahead: 0,
         behind: 0,
         unpushed: None,
         local_only: 0,
+        in_review_ref: false,
         dirty: 0,
+        blockers: Vec::new(),
         diverged: false,
         merged: false,
         op: None,
@@ -292,21 +275,9 @@ fn gather_repo(space: &Space, p: &Project, repo: &Name, pr: Option<Pr>) -> Resul
         return Ok((s, None));
     };
     s.present = true;
-
-    let st = git::run(
-        &path,
-        ["status", "--porcelain=v2", "--branch", "--no-ahead-behind"],
-    )?;
-    for line in st.lines() {
-        if let Some(oid) = line.strip_prefix("# branch.oid ") {
-            s.tip = if oid == "(initial)" { "" } else { oid }.to_string();
-        } else if let Some(head) = line.strip_prefix("# branch.head ") {
-            s.branch = (head != "(detached)").then(|| head.to_string());
-        } else if !line.starts_with('#') && !line.is_empty() {
-            s.dirty += 1;
-        }
-    }
-    s.op = op_in(&git_dir);
+    let scan = safety::scan(&path, &git_dir)?;
+    (s.tip, s.branch, s.dirty, s.op, s.blockers) =
+        (scan.tip, scan.branch, scan.dirty, scan.op, scan.blockers);
     if s.tip.is_empty() {
         return Ok((s, None));
     }
@@ -322,34 +293,26 @@ fn gather_repo(space: &Space, p: &Project, repo: &Name, pr: Option<Pr>) -> Resul
     (s.behind, s.ahead) = (behind, ahead);
     let local = git::run(
         &path,
-        [
-            "rev-list",
-            "--count",
-            "HEAD",
-            "--not",
-            "--remotes=origin",
-            "--glob=refs/projectash/pr/*",
-        ],
+        ["rev-list", "--count", "HEAD", "--not", "--remotes=origin"],
     )?;
     s.local_only = local
         .parse()
         .with_context(|| format!("git rev-list --count printed '{local}'"))?;
-    if let Some((theirs, ours)) = left_right(&path, &format!("refs/remotes/origin/{b}"))? {
+    // SPEC §7.6: only a review project's own PR ref, never another project's (or a stale) one.
+    if let Some(n) = p.cfg.repos.get(repo).and_then(|r| r.pr) {
+        let pr_ref = format!("refs/projectash/pr/{n}");
+        s.in_review_ref = git::ok(&path, ["merge-base", "--is-ancestor", "HEAD", &pr_ref])?;
+    }
+    // Against the branch actually checked out; a detached HEAD has no remote branch.
+    if let Some(b) = &s.branch
+        && let Some((theirs, ours)) = left_right(&path, &format!("refs/remotes/origin/{b}"))?
+    {
         s.unpushed = Some(ours);
         s.diverged = theirs > 0 && ours > 0;
     }
-
-    s.merged = merged_rule(s.pr.as_ref(), &s.tip, false, 0, false) || {
-        // Only spawn what can change the answer: the reflog matters only when nothing is ahead, and
-        // `git cherry` only when the base moved since the branch forked (else no patch can be in it).
-        let reflog = if ahead == 0 {
-            reflog_entries(&path, &b)?
-        } else {
-            0
-        };
-        let cherry_clean = ahead > 0 && behind > 0 && cherry_clean(&path, &base_ref)?;
-        merged_rule(None, &s.tip, has_work(ahead, reflog), ahead, cherry_clean)
-    };
+    // Spawn only when it can change the answer: a tip with commits ahead isn't in its base.
+    let merged_in = ahead == 0 && !on_first_parent_line(&path, &s.tip, &base_ref)?;
+    s.merged = merged_rule(s.pr.as_ref(), &s.tip, merged_in);
     Ok((s, last_activity(&path, &git_dir)?))
 }
 
@@ -425,19 +388,27 @@ fn left_right(dir: &Path, rf: &str) -> Result<Option<(u32, u32)>> {
     }
 }
 
-fn reflog_entries(dir: &Path, branch: &str) -> Result<u32> {
-    let rf = format!("refs/heads/{branch}");
-    let out = git::raw(dir, ["log", "-g", "--format=%h", rf.as_str(), "--"])?;
-    if !out.status.success() {
-        return Ok(0);
-    }
-    Ok(out.stdout.iter().filter(|c| **c == b'\n').count() as u32)
-}
-
-/// `git cherry <base> HEAD` lists no `+` line: every commit on the branch has an equivalent patch in base.
-fn cherry_clean(dir: &Path, base_ref: &str) -> Result<bool> {
-    let out = git::run(dir, ["cherry", base_ref, "HEAD"])?;
-    Ok(!out.lines().any(|l| l.starts_with('+')))
+/// Whether `tip` (an ancestor of `base_ref`) lies on `base_ref`'s first-parent line: the branch
+/// never had commits of its own beyond base (fresh, or fast-forwarded into it), so it shows "no
+/// changes" rather than merged. A tip merged with a merge commit sits off that line. One spawn:
+/// walk the line down to the first commit `tip` reaches; that commit is `tip`'s child on the line,
+/// or the line passed `tip` by.
+fn on_first_parent_line(dir: &Path, tip: &str, base_ref: &str) -> Result<bool> {
+    let not_tip = format!("^{tip}");
+    let out = git::run(
+        dir,
+        [
+            "rev-list",
+            "--first-parent",
+            "--parents",
+            base_ref,
+            not_tip.as_str(),
+        ],
+    )?;
+    Ok(match out.lines().last() {
+        None => true,
+        Some(l) => l.split(' ').nth(1) == Some(tip),
+    })
 }
 
 /// The brain a space belongs to (`<brain>/spaces/<s>`), so gathering never needs `app.loc()`.
@@ -526,12 +497,13 @@ fn gather(
     }
     let results = git::par_map(&jobs, |(_, p, r)| {
         let b = branch_of(p, r);
-        let key = gh::cache_key(&space.mirror(r), &b);
+        let base = base_of(space, p, r);
+        let key = gh::cache_key(&space.mirror(r), &b, &base);
         let mut fresh = None;
         let pr = if net {
             let dir = p.ws.join(&***r);
             let dir = if dir.is_dir() { dir } else { space.mirror(r) };
-            match gh::lookup_pr(&dir, &b) {
+            match gh::lookup_pr(&dir, &b, &base) {
                 Ok(pr) => {
                     fresh = Some((key, pr.clone()));
                     pr
@@ -617,122 +589,24 @@ mod gather_tests {
         let merged_at_tip = pr(PrState::Merged, "tip");
         let merged_older = pr(PrState::Merged, "old");
         let open_at_tip = pr(PrState::Open, "tip");
-        // (pr, tip, has_work, ahead, cherry_clean) → merged
+        // (pr, tip, merged_in) → merged
         let cases = [
-            // gh: PR merged at the local tip (squash merges land here).
-            (Some(&merged_at_tip), "tip", false, 3, false, true),
+            // gh: PR merged at the local tip (squash and rebase merges land here).
+            (Some(&merged_at_tip), "tip", false, true),
             // gh: merged at an older tip; commits added since → not merged.
-            (Some(&merged_older), "tip", true, 3, false, false),
+            (Some(&merged_older), "tip", false, false),
             // an open PR is no evidence.
-            (Some(&open_at_tip), "tip", true, 3, false, false),
+            (Some(&open_at_tip), "tip", false, false),
             // an empty tip never matches an empty head.
-            (Some(&pr(PrState::Merged, "")), "", false, 0, false, false),
-            // ancestor of base: merge or fast-forward.
-            (None, "tip", true, 0, false, true),
-            // rebase merge: every patch is in base.
-            (None, "tip", true, 2, true, true),
-            // work that isn't in base.
-            (None, "tip", true, 2, false, false),
-            // fresh branch: nothing ahead, never moved.
-            (None, "tip", false, 0, false, false),
-            (None, "tip", false, 0, true, false),
+            (Some(&pr(PrState::Merged, "")), "", false, false),
+            // merged into base with a merge commit.
+            (None, "tip", true, true),
+            // nothing: a fresh branch, or work that isn't in base.
+            (None, "tip", false, false),
         ];
-        for (i, (pr, tip, work, ahead, cherry, want)) in cases.into_iter().enumerate() {
-            assert_eq!(merged_rule(pr, tip, work, ahead, cherry), want, "case {i}");
+        for (i, (pr, tip, merged_in, want)) in cases.into_iter().enumerate() {
+            assert_eq!(merged_rule(pr, tip, merged_in), want, "case {i}");
         }
-    }
-
-    #[test]
-    fn has_work_cases() {
-        assert!(!has_work(0, 0));
-        assert!(!has_work(0, 1));
-        assert!(has_work(0, 2));
-        assert!(has_work(1, 0));
-        assert!(has_work(3, 1));
-    }
-
-    fn state() -> RepoState {
-        RepoState {
-            repo: "app".parse().unwrap(),
-            path: PathBuf::from("/code/work/fix-x/app"),
-            present: true,
-            branch: Some("fix-x".into()),
-            tip: "abc".into(),
-            base: "main".into(),
-            ahead: 0,
-            behind: 0,
-            unpushed: None,
-            local_only: 0,
-            dirty: 0,
-            diverged: false,
-            merged: false,
-            op: None,
-            pr: None,
-        }
-    }
-
-    #[test]
-    fn is_safe_to_remove_table() {
-        assert_eq!(is_safe_to_remove(&state()), Ok(()));
-        let dirty = RepoState {
-            dirty: 2,
-            ..state()
-        };
-        assert_eq!(
-            is_safe_to_remove(&dirty),
-            Err(vec!["2 dirty files".to_string()])
-        );
-        let op = RepoState {
-            op: Some(GitOp::CherryPick),
-            ..state()
-        };
-        assert_eq!(
-            is_safe_to_remove(&op),
-            Err(vec!["cherry-pick in progress".to_string()])
-        );
-        let local = RepoState {
-            ahead: 1,
-            local_only: 1,
-            ..state()
-        };
-        assert_eq!(
-            is_safe_to_remove(&local),
-            Err(vec!["1 commits exist only here".to_string()])
-        );
-        // Merged overrides local_only (a rebase or squash merge leaves the local commits unique).
-        let merged = RepoState {
-            merged: true,
-            ..local.clone()
-        };
-        assert_eq!(is_safe_to_remove(&merged), Ok(()));
-        // Merged never overrides dirt or an op in progress; every reason is listed.
-        let all = RepoState {
-            dirty: 1,
-            op: Some(GitOp::Rebase),
-            local_only: 4,
-            ..state()
-        };
-        assert_eq!(
-            is_safe_to_remove(&all),
-            Err(vec![
-                "1 dirty files".to_string(),
-                "rebase in progress".to_string(),
-                "4 commits exist only here".to_string(),
-            ])
-        );
-        let merged_dirty = RepoState {
-            merged: true,
-            dirty: 1,
-            ..state()
-        };
-        assert!(is_safe_to_remove(&merged_dirty).is_err());
-        // A missing worktree has nothing to lose.
-        let missing = RepoState {
-            present: false,
-            tip: String::new(),
-            ..state()
-        };
-        assert_eq!(is_safe_to_remove(&missing), Ok(()));
     }
 }
 

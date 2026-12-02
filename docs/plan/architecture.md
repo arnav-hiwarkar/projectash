@@ -74,19 +74,26 @@ pub fn resolve(g: &Globals, cwd: &Path, user: &UserConfig, env_instance: Option<
 pub enum GitOp { Rebase, Merge, CherryPick }   pub enum PrState { Open, Draft, Merged, Closed }   pub enum Checks { Passing, Failing, Pending, None }
 pub struct Pr { pub number: u64, pub url: String, pub state: PrState, pub checks: Checks, pub head_oid: String }
 pub struct RepoState { pub repo: Name, pub path: PathBuf, pub present: bool, pub branch: Option<String> /*None=detached*/,
-    pub tip: String, pub base: String, pub ahead: u32, pub behind: u32, pub unpushed: Option<u32> /*None=no origin/<branch>*/,
-    pub local_only: u32 /*commits on HEAD not on any origin ref or refs/projectash/pr/* */,
-    pub dirty: u32, pub diverged: bool, pub merged: bool, pub op: Option<GitOp>, pub pr: Option<Pr> }
+    pub tip: String, pub base: String, pub ahead: u32, pub behind: u32, pub unpushed: Option<u32> /*None=detached or no origin/<branch>*/,
+    pub local_only: u32 /*commits on HEAD not on any origin ref*/, pub in_review_ref: bool /*review project: HEAD in its own pr ref*/,
+    pub dirty: u32, pub blockers: Vec<String> /*hidden index entries, submodule work*/, pub diverged: bool,
+    pub merged: bool /*display only*/, pub op: Option<GitOp>, pub pr: Option<Pr> }
 pub struct ProjectSummary { pub space: Name, pub name: Name, pub blueprint: String, pub created: NaiveDate,
     pub touched: DateTime<Utc>, pub notes_updated: Option<DateTime<Utc>>, pub repos: Vec<RepoState>,
     pub issues: Vec<String>, pub inbox: u32, pub update_paused: Option<Name>, pub stale: bool, pub merged: bool }
-pub fn is_safe_to_remove(s: &RepoState) -> Result<(), Vec<String>>; // the one rule used by done, drop and gc
+// model/safety.rs (SPEC §7.6), called in this order by done and drop; gc --apply uses only the last:
+pub enum Cleanup { Done, Drop }
+pub fn is_safe_to_remove(s: &RepoState, by: Cleanup) -> Result<(), Vec<String>>; // the one check; review exception for Done only
+pub fn recheck(s: &RepoState) -> Result<()>;                // after hooks: tip/branch/dirty/op/blockers unchanged, else exit 3
+pub fn preserve(mirror: &Path, project: &Name, repo: &Name, path: &Path) -> Result<Option<String>>; // archive refs, before removal
+pub fn delete_merged_branch(mirror: &Path, project: &Name, repo: &Name, branch: &str, base: &str) -> Result<bool>; // after a fetch
 // M6: SpaceSummary { name, root, synced: Option<DateTime<Utc>>, repos: u32, projects: Vec<ProjectSummary> }
 //     BrainHealth { root, inbox: u32, inbox_oldest: Option<NaiveDate>, import_batches: u32, over_budget: Vec<PathBuf>, unpushed: u32 }
 //     Board { instance: Name, spaces: Vec<SpaceSummary>, brain: BrainHealth }
 ```
-- `merged`: the PR is merged *and* its `head_oid == tip`, or (the branch has work and is an ancestor of `origin/<base>`, or
-  `git cherry` shows no `+`). Safe to remove: clean, no op in progress, and (`merged` or `local_only == 0`). No evidence means unsafe.
+- `merged` (display and UX only): the PR for this branch and base is merged *and* its `head_oid == tip`, or the tip reached
+  `origin/<base>` through a merge commit. Safe to remove: clean (strictly), nothing hidden, no op in progress, and (`merged` or
+  `local_only == 0`, or `Done` with `in_review_ref`). Branches are deleted only by ancestry (`delete_merged_branch`).
 - All model types derive `Serialize` (enums `kebab-case`). Gather fns take explicit targets (`&Instance`, `&Space`,
   `&Project`), never `app.loc()`, because the TUI gathers for whatever it highlights. Views are pure renderers, and `--json` serializes the same structs.
 - TUI (M8, SPEC §11.6): it reads through these gather fns. Every action runs `current_exe()` with the exact argv shown in its

@@ -39,15 +39,9 @@ fn row<'a>(out: &'a str, first: &str) -> Vec<&'a str> {
 
 fn pr_json(state: &str, head: &str) -> String {
     format!(
-        r#"[{{"number":88,"url":"https://github.com/o/app/pull/88","state":"{state}","isDraft":false,
+        r#"[{{"number":88,"url":"https://github.com/o/app/pull/88","state":"{state}","isDraft":false,"baseRefName":"main",
         "statusCheckRollup":[{{"conclusion":"SUCCESS","status":"COMPLETED"}}],"headRefOid":"{head}"}}]"#
     )
-}
-
-/// Push the worktree's HEAD to the remote's main, as a merge (fast-forward) on GitHub would.
-fn merge_to_main(env: &Env, code: &Path, dir: &Path, repo: &str) {
-    env.git(dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
-    ws::fetch(env, code, repo);
 }
 
 #[test]
@@ -94,7 +88,7 @@ fn status_shows_pr_from_gh() {
     let calls = env.gh_calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert!(
-        calls[0].starts_with("pr list --head fix-x --state all --limit 1 --json "),
+        calls[0].starts_with("pr list --head fix-x --base main --state all --limit 20 --json "),
         "{calls:?}"
     );
 }
@@ -159,7 +153,7 @@ fn merged_by_merge() {
     let (env, code, ws) = setup(&["app"]);
     let app = ws.join("app");
     ws::commit(&env, &app, "a.txt", "1");
-    merge_to_main(&env, &code, &app, "app");
+    ws::merge_pr(&env, &code, &app, "app");
     let v = json_of(&env, &ws, &["--no-fetch"]);
     let r = &v["project"]["repos"][0];
     assert_eq!(
@@ -170,8 +164,9 @@ fn merged_by_merge() {
     assert_eq!(v["next"], "projectash done fix-x");
 }
 
+/// A rebase merge leaves no ancestry, and `git cherry` is no evidence (SPEC §22): merged only by the PR.
 #[test]
-fn merged_by_rebase() {
+fn merged_by_rebase_needs_the_pr() {
     let (env, code, ws) = setup(&["app"]);
     let app = ws.join("app");
     ws::commit(&env, &app, "feature.txt", "f\n");
@@ -193,9 +188,13 @@ fn merged_by_rebase() {
         (r["ahead"].as_u64(), r["behind"].as_u64()),
         (Some(1), Some(2))
     );
-    // The local commit exists nowhere on origin, but its patch is in main.
+    // The local commit exists nowhere on origin; its patch in main proves nothing.
     assert_eq!(r["local_only"], 1);
-    assert_eq!(r["merged"], true, "{v:#}");
+    assert_eq!(r["merged"], false, "{v:#}");
+    let tip = r["tip"].as_str().unwrap().to_string();
+    env.gh("pr list", &pr_json("MERGED", &tip), 0);
+    let v = json_of(&env, &ws, &[]);
+    assert_eq!(v["project"]["repos"][0]["merged"], true, "{v:#}");
     assert_eq!(v["next"], "projectash done fix-x");
 }
 
@@ -257,24 +256,6 @@ fn status_no_fetch_uses_cache() {
     assert!(env.home.join(".local/state/projectash/prs.json").is_file());
 }
 
-#[test]
-fn local_only_ignores_review_refs() {
-    let (env, code, ws) = setup(&["app"]);
-    let tip = ws::commit(&env, &ws.join("app"), "a.txt", "1");
-    let v = json_of(&env, &ws, &["--no-fetch"]);
-    assert_eq!(v["project"]["repos"][0]["local_only"], 1);
-    env.git(
-        &code.join("repos/app.git"),
-        &["update-ref", "refs/projectash/pr/7", &tip],
-    );
-    let v = json_of(&env, &ws, &["--no-fetch"]);
-    let r = &v["project"]["repos"][0];
-    assert_eq!(
-        (r["ahead"].as_u64(), r["local_only"].as_u64()),
-        (Some(1), Some(0))
-    );
-}
-
 fn set_stale_days(env: &Env, days: u32) {
     let file = ws::brain(env).join("projectash.toml");
     let text = fs::read_to_string(&file).unwrap();
@@ -297,7 +278,7 @@ fn ls_columns_names_archived_stale() {
     let (env, code, _ws) = setup(&["app"]);
     let done = hand_workspace(&env, &code, "demo", "done-y", &["app"]);
     ws::commit(&env, &done.join("app"), "d.txt", "1");
-    merge_to_main(&env, &code, &done.join("app"), "app");
+    ws::merge_pr(&env, &code, &done.join("app"), "app");
     let archive = ws::brain(&env).join("spaces/demo/projects/_archive");
     fs::create_dir_all(archive.join("2026-01-02-gone")).unwrap();
     fs::create_dir_all(archive.join("2026-03-04-later")).unwrap();
@@ -319,9 +300,10 @@ fn ls_columns_names_archived_stale() {
     let d = row(&out, "done-y");
     assert_eq!(d[..6], ["done-y", "fix", "1", "0", "clean", "✓"], "{out}");
     assert!(out.contains("→ done"), "{out}");
+    // A fresh branch has no changes; it is never "merged" (SPEC §7.7).
     assert_eq!(
-        row(&out, "fix-x")[..6],
-        ["fix-x", "fix", "1", "0", "clean", "—"]
+        row(&out, "fix-x")[..7],
+        ["fix-x", "fix", "1", "0", "clean", "no", "changes"]
     );
     assert!(out.ends_with("→ projectash done done-y\n"), "{out}");
 

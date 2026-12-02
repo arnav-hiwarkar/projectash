@@ -13,10 +13,10 @@ gc.rs: the `gc` handler and its gathering. tests/cli/gc.rs (new) + its line in t
 
 ## Behaviour
 M7.md §3 exactly: `merged` / `stale` from `model::projects(app, space, false)`; `branches`: per mirror, local `refs/heads/*` not
-checked out in any worktree (`git worktree list --porcelain -z`) and `branch_safe` (ancestor of `origin/<default>`, or no
-commits outside origin), plus `refs/projectash/pr/*` whose project no longer exists; `disk`: `dir_size` per workspace and per
+checked out in any worktree (`git worktree list --porcelain -z`) whose tip is an ancestor of `origin/<base>` (ancestry only;
+SPEC §7.6, §22), plus `refs/projectash/pr/*` whose project no longer exists; `disk`: `dir_size` per workspace and per
 mirror, and `big_children` ≥ 100 MB inside repo worktrees. Print `render`, `→ next`. `--apply`: `git worktree prune`,
-`git branch -D` the listed branches, `update-ref -d` the stale review refs, `git gc --auto` per mirror; print what was done.
+`model::delete_merged_branch` for each listed branch (never `git branch -D`; never an archive ref), `update-ref -d` the stale review refs, `git gc --auto` per mirror; print what was done.
 `--json`: `{"gc": GcReport, "next"}`.
 
 ## Tests (tests/cli/gc.rs)
