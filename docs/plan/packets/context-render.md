@@ -21,7 +21,7 @@ src/context.rs (new). main.rs gets `mod context;`.
   pub workflows: Vec<WinningWorkflow> }` with `pub struct WinningWorkflow { pub wf: Workflow, pub layer: LayerId,
   pub overrides: Vec<LayerId> }`.
 - `pub fn render(input: &ContextInput) -> Rendered`: §10.2 order; `## Rules` general → specific, `## Learnings` specific →
-  general, `### Global` / `### Space: s` / `### Repo: r` / `### Project`; embedded files go through `md::demote(text, 3)`; empty
+  general, `### Global` / `### Space: s` / `### Repo: r` / `### Project`; embedded files go through `md::demote(text, 2)`; empty
   `##` sections omitted; workflows from all layers, the more specific layer winning a name clash, listed by name as
   `` - `name`: description (skill: <skills_dir>/<name>) ``. The project layer's learnings Doc already holds only the body of
   notes.md's `## Learnings` (the layers gatherer extracts it); embed it as is.

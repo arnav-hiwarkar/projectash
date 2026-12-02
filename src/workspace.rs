@@ -1,6 +1,10 @@
 //! Projects and workspaces (SPEC §7.2-§7.6, §10.2). Owner: M2.
 
 mod cmdline;
+mod refresh;
+
+#[allow(unused_imports)] // until packet worktree (new/open/add) calls it
+pub use refresh::refresh;
 
 use std::path::PathBuf;
 
@@ -73,8 +77,8 @@ pub fn overview(_app: &App) -> Result<()> {
     error::todo("main")
 }
 
-pub fn path(_app: &App, _a: &PathArgs) -> Result<()> {
-    error::todo("path")
+pub fn path(app: &App, a: &PathArgs) -> Result<()> {
+    refresh::path(app, a)
 }
 
 pub fn rename(_app: &App, _a: &RenameArgs) -> Result<()> {
@@ -85,8 +89,8 @@ pub fn done(_app: &App, _a: &DoneArgs) -> Result<()> {
     error::todo("done")
 }
 
-pub fn context(_app: &App, _a: &ContextArgs) -> Result<()> {
-    error::todo("context")
+pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
+    refresh::context(app, a)
 }
 
 #[cfg(test)]

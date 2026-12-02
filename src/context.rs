@@ -229,7 +229,7 @@ fn push_section(out: &mut Vec<String>, heading: &str, parts: Vec<String>) {
 /// `### <layer>` followed by the file, its title dropped and headings demoted under it.
 /// `None` when nothing but a title is left.
 fn embed(id: &LayerId, doc: &Doc) -> Option<String> {
-    let body = md::demote(&doc.text, 3);
+    let body = md::demote(&doc.text, 2);
     let body = body.trim();
     (!body.is_empty()).then(|| format!("### {}\n{}\n", id.heading(), body))
 }
@@ -619,8 +619,8 @@ mod tests {
     #[test]
     fn embedded_headings_demoted() {
         let t = render(&full_input()).text;
-        assert!(t.contains("##### Testing\n"));
-        assert!(t.contains("##### Git\n"));
+        assert!(t.contains("#### Testing\n"));
+        assert!(t.contains("#### Git\n"));
         assert!(!t.contains("Global rules"));
         assert!(!t.contains("# effectcraft\n"));
         let mut input = full_input();
@@ -632,7 +632,7 @@ mod tests {
             ..layer(LayerId::Global)
         }];
         let t = render(&input).text;
-        assert!(t.contains("### Global\n#### Second\n###### Deep\n```md\n## fenced\n```\n"));
+        assert!(t.contains("### Global\n### Second\n###### Deep\n```md\n## fenced\n```\n"));
     }
 
     #[test]

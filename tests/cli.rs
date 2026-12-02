@@ -2,6 +2,7 @@ mod common;
 
 mod cli {
     mod blueprint;
+    mod context;
     mod core;
     mod guide;
     mod maint;

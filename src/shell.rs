@@ -7,7 +7,6 @@ use clap::CommandFactory;
 
 use crate::cli::{Cli, CompletionsArgs, GuideArgs, ShellInitArgs, ShellKind};
 use crate::config::{self, WorkspaceToml};
-use crate::error;
 use crate::locate::App;
 
 mod guide;
