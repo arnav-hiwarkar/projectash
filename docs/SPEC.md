@@ -492,8 +492,8 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 - Project notes: `.projectash/notes.md`. Keep Status, Decisions and Next steps current before you finish.
 - Learned something a future session needs? `projectash learn --to <scope> "<one line>"` (scopes: project · repo:<name> · space · global; use the narrowest true one).
 - Looking for past knowledge? `projectash recall "<words>"`.
-- Code belongs in another repo (shared code → craft-libs)? `projectash add <repo>`, then put it there.
-  Repos in this space: craft-libs, effectcraft, filmcraft, vectorcraft, …
+- Code belongs in another repo? `projectash add <repo>`, then put it there.
+  Repos in this space: craft-libs, effectcraft, filmcraft, vectorcraft.
 - Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.
 - Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`.
 
@@ -506,6 +506,8 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 ## Workflows
 - `wrap-up`: end-of-session notes and learnings (skill: .claude/skills/wrap-up)
 - …
+
+The overview (work/main) is titled `# main · <space> (overview)`, shows branches as `(detached)`, adds `Read-only overview: real changes belong in a project: projectash new NAME REPO`, and drops the resume, notes, project-scope and add bullets.
 
 Budget: if the render exceeds budget.context_kb, replace global learnings, then space learnings, with their path and their ## headings. Rules and repo/project learnings are always inlined.
 
