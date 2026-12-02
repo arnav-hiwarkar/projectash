@@ -9,6 +9,7 @@ use crate::config::{self, WorkspaceToml};
 use crate::error;
 use crate::locate::App;
 
+mod guide;
 mod init;
 #[allow(unused_imports)] // until the shell packet prints them
 pub use init::{function, wiring};
@@ -41,6 +42,6 @@ pub fn completions(_app: &App, _a: &CompletionsArgs) -> Result<()> {
     error::todo("completions")
 }
 
-pub fn guide(_app: &App, _a: &GuideArgs) -> Result<()> {
-    error::todo("guide")
+pub fn guide(app: &App, a: &GuideArgs) -> Result<()> {
+    guide::run(app, a)
 }

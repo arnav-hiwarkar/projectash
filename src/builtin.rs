@@ -34,6 +34,12 @@ static FILES: &[(&str, &str)] = &[
     // M4 repo blueprints
 
     // M6 guides
+    ("guides/concepts.md", include_str!("builtin/guides/concepts.md")),
+    ("guides/worktrees.md", include_str!("builtin/guides/worktrees.md")),
+    ("guides/memory.md", include_str!("builtin/guides/memory.md")),
+    ("guides/blueprints.md", include_str!("builtin/guides/blueprints.md")),
+    ("guides/agents.md", include_str!("builtin/guides/agents.md")),
+    ("guides/views.md", include_str!("builtin/guides/views.md")),
 ];
 
 pub fn get(path: &str) -> Option<&'static str> {
