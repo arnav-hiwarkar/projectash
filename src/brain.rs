@@ -27,7 +27,12 @@ pub fn commit(_lock: &BrainLock, inst: &Instance, msg: &str) -> Result<bool> {
     if !inst.cfg.git.autocommit {
         return Ok(false);
     }
-    let git_dir = inst.root.join(".git");
+    commit_all(inst, msg)
+}
+
+/// Refuse while the brain has a rebase or merge in progress.
+fn check_no_op_in_progress(root: &Path) -> Result<()> {
+    let git_dir = root.join(".git");
     for (marker, op) in [
         ("rebase-merge", "rebase"),
         ("rebase-apply", "rebase"),
@@ -35,18 +40,102 @@ pub fn commit(_lock: &BrainLock, inst: &Instance, msg: &str) -> Result<bool> {
     ] {
         if git_dir.join(marker).exists() {
             bail!(
-                "the brain {} has a {op} in progress; finish it (git -C {} {op} --continue) or abort it, then retry",
-                paths::contract(&inst.root),
-                inst.root.display()
+                "the brain has a {op} in progress; finish it in {} (git status), then: projectash save",
+                paths::contract(root)
             );
         }
     }
+    Ok(())
+}
+
+/// The in-progress check, `git add -A`, then commit if anything is staged.
+fn commit_all(inst: &Instance, msg: &str) -> Result<bool> {
+    check_no_op_in_progress(&inst.root)?;
     git::run(&inst.root, ["add", "-A"])?;
     if git::ok(&inst.root, ["diff", "--cached", "--quiet"])? {
         return Ok(false);
     }
     git::run(&inst.root, ["commit", "-q", "-m", msg])?;
     Ok(true)
+}
+
+/// What `save` did.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Saved {
+    pub committed: bool,
+    pub pushed: bool,
+}
+
+/// Commit everything (`save: <msg>`, regardless of autocommit); with git.push and a remote, rebase onto
+/// it and push (SPEC §10.8). A rebase conflict is left in place for the user to resolve.
+pub fn save(app: &App, inst: &Instance, msg: Option<&str>) -> Result<Saved> {
+    let _lock = lock::brain(&inst.root)?;
+    let root = &inst.root;
+    let committed = commit_all(inst, &format!("save: {}", msg.unwrap_or("projectash save")))?;
+    let has_origin = git::run(root, ["remote"])?.lines().any(|r| r == "origin");
+    if !inst.cfg.git.push || !has_origin {
+        return Ok(Saved {
+            committed,
+            pushed: false,
+        });
+    }
+    app.out.step("pushing brain…");
+    let upstream = git::ok(
+        root,
+        [
+            "rev-parse",
+            "--verify",
+            "-q",
+            "--symbolic-full-name",
+            "@{u}",
+        ],
+    )?;
+    if upstream {
+        rebase(inst, &["pull", "-q", "--rebase"])?;
+        if git::count(root, "@{u}..HEAD")? == 0 {
+            return Ok(Saved {
+                committed,
+                pushed: false,
+            });
+        }
+        git::run(root, ["push", "-q"])?;
+    } else {
+        // First publish: build on whatever the remote already holds.
+        git::run(root, ["fetch", "-q", "origin"])?;
+        let branch = git::run(root, ["symbolic-ref", "--short", "HEAD"])?;
+        let theirs = format!("origin/{branch}");
+        if git::rev(root, &theirs)?.is_some() {
+            rebase(inst, &["rebase", "-q", theirs.as_str()])?;
+        }
+        git::run(root, ["push", "-q", "-u", "origin", "HEAD"])?;
+    }
+    Ok(Saved {
+        committed,
+        pushed: true,
+    })
+}
+
+/// Run a rebasing git command; on a conflict, name the files and how to finish.
+fn rebase(inst: &Instance, args: &[&str]) -> Result<()> {
+    let root = &inst.root;
+    let Err(e) = git::run(root, args) else {
+        return Ok(());
+    };
+    let git_dir = root.join(".git");
+    if !git_dir.join("rebase-merge").exists() && !git_dir.join("rebase-apply").exists() {
+        return Err(e);
+    }
+    let files = git::run(root, ["diff", "--name-only", "--diff-filter=U"])?;
+    let files: Vec<&str> = files.lines().collect();
+    bail!(
+        "the brain's rebase onto origin stopped on conflicts in: {}; resolve them in {}, then: git rebase --continue && projectash save",
+        if files.is_empty() {
+            "(see git status)".into()
+        } else {
+            files.join(", ")
+        },
+        paths::contract(root)
+    )
 }
 
 /// Read-modify-write of the user config under its lock, against a fresh read.
@@ -309,8 +398,17 @@ pub fn instance_add(app: &App, a: &InstanceAddArgs) -> Result<()> {
     Ok(())
 }
 
-pub fn save(_app: &App, _a: &SaveArgs) -> Result<()> {
-    error::todo("save")
+pub fn save_cmd(app: &App, a: &SaveArgs) -> Result<()> {
+    let s = save(app, app.instance()?, a.message.as_deref())?;
+    match (s.committed, s.pushed) {
+        (false, false) => app.out.say("nothing to save"),
+        (true, _) => app.out.say("saved brain (committed)"),
+        (false, true) => {}
+    }
+    if s.pushed {
+        app.out.say("pushed to origin");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

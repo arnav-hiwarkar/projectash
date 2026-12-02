@@ -113,7 +113,7 @@ fn dispatch(app: &App, cmd: Option<Cmd>) -> Result<()> {
         Cmd::Note(a) => memory::note(app, &a),
         Cmd::Triage(a) => memory::triage(app, &a),
         Cmd::Context(a) => workspace::context(app, &a),
-        Cmd::Save(a) => brain::save(app, &a),
+        Cmd::Save(a) => brain::save_cmd(app, &a),
         Cmd::Status => views::status(app),
         Cmd::Ls(a) => views::ls(app, &a),
         Cmd::Board(a) => views::board(app, &a),

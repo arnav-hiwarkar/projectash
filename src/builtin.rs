@@ -12,6 +12,9 @@ static FILES: &[(&str, &str)] = &[
     ("brain/projectash.toml", include_str!("builtin/brain/projectash.toml")),
 
     // M1 space blueprints
+    ("blueprints/default/blueprint.toml", include_str!("builtin/blueprints/default/blueprint.toml")),
+    ("blueprints/default/rules.md", include_str!("builtin/blueprints/default/rules.md")),
+    ("blueprints/default/space.toml", include_str!("builtin/blueprints/default/space.toml")),
 
     // M2 project blueprints
 
