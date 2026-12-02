@@ -269,6 +269,51 @@ fn refresh_removes_stale_skill_links_keeps_real_files() {
 }
 
 #[test]
+fn skills_dirs_never_escape_workspace() {
+    let fx = setup();
+    fx.skill("global", "review", "review");
+    let abs = fx.env.root.join("abs-skills");
+    let cfg = fx.brain.join("projectash.toml");
+    let text = fs::read_to_string(&cfg).unwrap().replace(
+        "skills_dirs = [\".claude/skills\"]",
+        &format!(
+            "skills_dirs = [\"../escape\", \"{}\", \".agents/skills\", \".claude/skills\"]",
+            abs.display()
+        ),
+    );
+    fs::write(&cfg, text).unwrap();
+    let outside = fx.env.root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(&fx.ws).unwrap();
+    std::os::unix::fs::symlink(&outside, fx.ws.join(".agents")).unwrap();
+
+    let out = fx
+        .env
+        .cmd()
+        .args(["-C", &fx.ws.display().to_string(), "context"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    for entry in ["../escape", &abs.display().to_string(), ".agents/skills"] {
+        assert!(
+            err.contains(&format!("agents.skills_dirs entry '{entry}'")),
+            "{err}"
+        );
+    }
+    assert!(!fx.code.join("work/escape").exists());
+    assert!(!outside.join("skills").exists());
+    assert!(!abs.exists());
+    assert!(
+        fx.ws
+            .join(".claude/skills/review")
+            .symlink_metadata()
+            .is_ok()
+    );
+    assert!(fx.agents().contains("(skill: .claude/skills/review)"));
+}
+
+#[test]
 fn context_print_writes_nothing() {
     let fx = setup();
     let out = fx.context(&["--print"]);

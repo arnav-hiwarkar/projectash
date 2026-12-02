@@ -75,7 +75,7 @@ are no longer wanted. Never delete real files: warn and skip.
   sentence; `## Working with projectash` (§10.2 bullets as a const; the ask-before list is `push, pr, done, drop, repo create,
   setup`); `## Rules` (general → specific); `## Learnings` (specific → general); `## Workflows` (`- \`name\`: description
   (skill: <dir>/<name>)`). Headings: `### Global`, `### Space: s`, `### Repo: r`, `### Project`. Omit empty `##` sections.
-- Embedding a file: drop a first-line `# ` title and demote the other ATX headings by two levels (max six), so a file's `##` sits right under `### <layer>`, skipping fenced code.
+- Embedding a file: drop a first-line `# ` title and demote the other ATX headings by two levels (max six; a later `# ` counts as `##`), so a file's `##` sits right under `### <layer>` and nothing climbs above `####`, skipping fenced code. A fence left open at the end of the file is closed with the same marker.
   Project learnings = the body of notes.md's `## Learnings`.
 - Workflows: global + space + the project's repos + project. The more specific layer wins a clash, and the report records it.
   Frontmatter `name:`/`description:` sit between leading `---` lines; name defaults to the folder name.

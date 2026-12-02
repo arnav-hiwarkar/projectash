@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 
@@ -43,9 +43,46 @@ pub fn refresh(app: &App, inst: &Instance, space: &Space, p: &Project) -> Result
         .map(|w| (w.wf.name.as_str(), w.wf.dir.as_path()))
         .collect();
     for dir in &inst.cfg.agents.skills_dirs {
-        skills(app, inst, &p.ws.join(dir), &wanted)?;
+        let at = p.ws.join(dir);
+        if !plain_relative(dir) || !inside(&p.ws, &at) {
+            app.out.warn(&format!(
+                "agents.skills_dirs entry '{dir}' is not a relative path inside the workspace; skipped \
+                 (fix it in {})",
+                paths::contract(&inst.root.join("projectash.toml"))
+            ));
+            continue;
+        }
+        skills(app, inst, &at, &wanted)?;
     }
     Ok(())
+}
+
+/// A non-empty relative path without `..`: the only shape an `agents.skills_dirs` entry may have.
+fn plain_relative(entry: &str) -> bool {
+    !entry.is_empty()
+        && Path::new(entry)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// `dir`'s deepest existing ancestor (itself included), resolved through symlinks, lies under `ws`.
+/// A dangling symlink on the way counts as outside.
+fn inside(ws: &Path, dir: &Path) -> bool {
+    let Ok(root) = ws.canonicalize() else {
+        return false;
+    };
+    let mut probe = dir;
+    loop {
+        if probe.symlink_metadata().is_ok() {
+            return probe
+                .canonicalize()
+                .is_ok_and(|real| real.starts_with(&root));
+        }
+        match probe.parent() {
+            Some(up) => probe = up,
+            None => return false,
+        }
+    }
 }
 
 /// Gather the layers and repo rows of `p` and render its AGENTS.md.
@@ -71,7 +108,8 @@ fn render(inst: &Instance, space: &Space, p: &Project) -> Result<Rendered> {
         .cfg
         .agents
         .skills_dirs
-        .first()
+        .iter()
+        .find(|d| plain_relative(d) && inside(&p.ws, &p.ws.join(d)))
         .cloned()
         .unwrap_or_else(|| ".claude/skills".into());
     Ok(context::render(&ContextInput {
@@ -262,5 +300,25 @@ mod tests {
         assert_eq!(kb(1), "1 KB");
         assert_eq!(kb(1024), "1 KB");
         assert_eq!(kb(1025), "2 KB");
+    }
+
+    #[test]
+    fn skills_dir_entries_confined() {
+        for ok in [".claude/skills", "./skills", "a/b"] {
+            assert!(plain_relative(ok), "{ok}");
+        }
+        for bad in ["", "/etc/skills", "../x", "a/../../b", ".claude/.."] {
+            assert!(!plain_relative(bad), "{bad}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(inside(&ws, &ws.join(".claude/skills")));
+        std::os::unix::fs::symlink(&outside, ws.join(".agents")).unwrap();
+        assert!(!inside(&ws, &ws.join(".agents/skills")));
+        std::os::unix::fs::symlink(tmp.path().join("nowhere"), ws.join(".dangling")).unwrap();
+        assert!(!inside(&ws, &ws.join(".dangling/skills")));
     }
 }

@@ -227,9 +227,13 @@ fn push_section(out: &mut Vec<String>, heading: &str, parts: Vec<String>) {
 }
 
 /// `### <layer>` followed by the file, its title dropped and headings demoted under it.
-/// `None` when nothing but a title is left.
+/// `None` when nothing but a title is left. A fence left open at the end of the file is closed here,
+/// so it can't swallow the rest of the render.
 fn embed(id: &LayerId, doc: &Doc) -> Option<String> {
-    let body = md::demote(&doc.text, 2);
+    let mut body = md::demote(&doc.text, 2);
+    if let Some(close) = md::unclosed_fence(&doc.text) {
+        body = format!("{}\n{close}", body.trim_end());
+    }
     let body = body.trim();
     (!body.is_empty()).then(|| format!("### {}\n{}\n", id.heading(), body))
 }
@@ -430,7 +434,7 @@ mod tests {
             Layer {
                 rules: doc(
                     &format!("{b}/spaces/artcraft/projects/hardware-encoding/rules.md"),
-                    "- Target macOS 14+ only (VideoToolbox).\n",
+                    "- Target macOS 14+ only (VideoToolbox).\n\n# Bench\n````sh\ncargo bench\n```\n",
                 ),
                 learnings: doc(
                     &format!("{b}/spaces/artcraft/projects/hardware-encoding/notes.md"),
@@ -632,7 +636,22 @@ mod tests {
             ..layer(LayerId::Global)
         }];
         let t = render(&input).text;
-        assert!(t.contains("### Global\n### Second\n###### Deep\n```md\n## fenced\n```\n"));
+        assert!(t.contains("### Global\n#### Second\n###### Deep\n```md\n## fenced\n```\n"));
+    }
+
+    #[test]
+    fn unclosed_fence_closed_at_layer_end() {
+        let t = render(&full_input()).text;
+        assert!(
+            t.contains("#### Bench\n````sh\ncargo bench\n```\n````\n"),
+            "{t}"
+        );
+        assert_eq!(
+            md::h2_headings(&t).last().map(String::as_str),
+            Some("Workflows")
+        );
+        let learn = md::section_body(&t, "Learnings").unwrap();
+        assert!(learn.contains("### Project\n"), "{learn}");
     }
 
     #[test]

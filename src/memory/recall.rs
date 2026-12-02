@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 
 use crate::cli::Scope;
+use crate::md;
 use crate::out;
 
 /// One brain file to search, with its layer label.
@@ -76,28 +77,24 @@ fn cut(line: &str) -> String {
 
 /// 0-based indexes of the lines that hit in one file: line hits, then section heading hits.
 fn hit_lines(src: &Source, words: &[String]) -> Vec<usize> {
-    let lower: Vec<String> = src.text.lines().map(str::to_lowercase).collect();
     if src.description_only {
-        return (0..lower.len())
-            .filter(|&i| {
-                lower[i].trim_start().starts_with("description:") && has_all(&lower[i], words)
-            })
+        return description_line(&src.text)
+            .filter(|(_, v)| has_all(&v.to_lowercase(), words))
+            .map(|(i, _)| i)
+            .into_iter()
             .collect();
     }
+    let lower: Vec<String> = src.text.lines().map(str::to_lowercase).collect();
     let mut hits: Vec<usize> = (0..lower.len())
         .filter(|&i| has_all(&lower[i], words))
         .collect();
     // Sections: a heading up to the next heading of any level. Fenced lines never start one.
-    let mut fenced = false;
-    let mut starts = Vec::new();
-    for (i, l) in src.text.lines().enumerate() {
-        let t = l.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
-            fenced = !fenced;
-        } else if !fenced && is_heading(l) {
-            starts.push(i);
-        }
-    }
+    let starts: Vec<usize> = md::scan(&src.text)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (l, markdown))| *markdown && is_heading(l))
+        .map(|(i, _)| i)
+        .collect();
     for (k, &start) in starts.iter().enumerate() {
         let end = starts.get(k + 1).copied().unwrap_or(lower.len());
         if has_all(&lower[start..end].join("\n"), words) {
@@ -105,6 +102,26 @@ fn hit_lines(src: &Source, words: &[String]) -> Vec<usize> {
         }
     }
     hits
+}
+
+/// 0-based line and value of `description:` in a leading, closed `---` frontmatter block.
+fn description_line(doc: &str) -> Option<(usize, &str)> {
+    let mut lines = doc.lines().enumerate();
+    if lines.next().map(|(_, l)| l.trim_end()) != Some("---") {
+        return None;
+    }
+    let mut found = None;
+    for (i, line) in lines {
+        if line.trim_end() == "---" {
+            return found;
+        }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim() == "description"
+        {
+            found = Some((i, v));
+        }
+    }
+    None
 }
 
 /// Lines (or section headings) holding every query word, most specific layer first, at most `n`.
@@ -285,6 +302,32 @@ mod tests {
         assert_eq!(lines(&hits), [("workflows/wrap-up/SKILL.md", 3)]);
         // "wrap" is on the heading and section, but those cannot hit.
         assert_eq!(lines(&search(&s, &q("session end"), None, 30)), []);
+    }
+
+    #[test]
+    fn description_only_reads_frontmatter_value() {
+        let skill = "---\nname: ship\ndescription: Ship a release\n---\n# Ship\ndescription: deploy to prod\n";
+        let s = [Source {
+            description_only: true,
+            ..src("global", "workflows/ship/SKILL.md", skill)
+        }];
+        assert_eq!(
+            lines(&search(&s, &q("release"), None, 30)),
+            [("workflows/ship/SKILL.md", 3)]
+        );
+        // A body line that looks like the key, and the key itself, never hit.
+        assert_eq!(lines(&search(&s, &q("deploy"), None, 30)), []);
+        assert_eq!(lines(&search(&s, &q("description"), None, 30)), []);
+    }
+
+    #[test]
+    fn longer_fence_hides_inner_marker() {
+        let text = "````md\n```\n## fenced cargo\n````\n## Real\n- cargo";
+        let hits = search(&[src("global", "rules.md", text)], &q("cargo"), None, 30);
+        assert_eq!(
+            lines(&hits),
+            [("rules.md", 3), ("rules.md", 5), ("rules.md", 6)]
+        );
     }
 
     #[test]

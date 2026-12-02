@@ -1,6 +1,10 @@
 //! Text of linked PRs (SPEC §8.3): the managed block, swapping it into a body, title and first body.
 //! Pure: strings in, strings out.
 
+use anyhow::{Result, bail};
+
+use crate::md;
+
 pub const BEGIN: &str = "<!-- projectash:begin -->";
 pub const END: &str = "<!-- projectash:end -->";
 
@@ -20,16 +24,36 @@ pub fn block(project: &str, chain: &[(String, Option<u64>)]) -> String {
     )
 }
 
-/// `body` with its managed block (BEGIN through END, inclusive) replaced by `block`. Without a
-/// well-ordered block, `block` is prepended. Text outside the block is kept byte for byte.
-pub fn with_block(body: &str, block: &str) -> String {
-    if let Some(start) = body.find(BEGIN)
-        && let Some(rel) = body[start..].find(END)
-    {
-        let end = start + rel + END.len();
-        return format!("{}{block}{}", &body[..start], &body[end..]);
+/// `body` with its managed block (BEGIN through END, inclusive) replaced by `block`. Markers count
+/// only as standalone lines outside code fences. Without any, `block` is prepended. Text outside the
+/// block is kept byte for byte. More than one marker of a kind, or END before BEGIN, is an error: the
+/// caller must leave the body alone.
+pub fn with_block(body: &str, block: &str) -> Result<String> {
+    let mut fence = md::Fence::default();
+    let (mut begins, mut ends) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    for line in body.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let text = line.trim_end_matches(['\n', '\r']);
+        if !fence.is_markdown(text) {
+            continue;
+        }
+        let lead = text.len() - text.trim_start().len();
+        match text.trim() {
+            BEGIN => begins.push(start + lead),
+            END => ends.push(start + lead + END.len()),
+            _ => {}
+        }
     }
-    format!("{block}\n\n{body}")
+    match (begins.as_slice(), ends.as_slice()) {
+        ([], []) => Ok(format!("{block}\n\n{body}")),
+        ([b], [e]) if b < e => Ok(format!("{}{block}{}", &body[..*b], &body[*e..])),
+        _ => bail!(
+            "the PR body has a broken or repeated projectash block; leave one {BEGIN} … {END} pair \
+             (each on its own line) or none, then run projectash pr again"
+        ),
+    }
 }
 
 /// PR title: the notes' first `# ` heading, unless it is missing or equals the project name; then
@@ -75,7 +99,7 @@ mod tests {
         let new = block("hw", &chain(&[("o/a", Some(7))]));
         let body = format!("intro\r\n{old}\n\ntail  \n- x");
         assert_eq!(
-            with_block(&body, &new),
+            with_block(&body, &new).unwrap(),
             format!("intro\r\n{new}\n\ntail  \n- x")
         );
     }
@@ -83,21 +107,46 @@ mod tests {
     #[test]
     fn with_block_prepends_when_absent() {
         let b = block("hw", &chain(&[("o/a", Some(1))]));
-        assert_eq!(with_block("hello", &b), format!("{b}\n\nhello"));
+        assert_eq!(with_block("hello", &b).unwrap(), format!("{b}\n\nhello"));
     }
 
     #[test]
-    fn with_block_end_before_begin_prepends() {
+    fn with_block_ambiguous_errors() {
         let b = block("hw", &chain(&[("o/a", Some(1))]));
-        let body = format!("{END}\nmid\n{BEGIN}");
-        assert_eq!(with_block(&body, &b), format!("{b}\n\n{body}"));
+        for body in [
+            format!("{END}\nmid\n{BEGIN}"),
+            format!("{b}\n\n{b}"),
+            format!("{BEGIN}\nno end"),
+            format!("no begin\n{END}"),
+        ] {
+            assert!(with_block(&body, &b).is_err(), "{body}");
+        }
+    }
+
+    #[test]
+    fn with_block_ignores_inline_and_fenced_markers() {
+        let old = block("hw", &chain(&[("o/a", None)]));
+        let new = block("hw", &chain(&[("o/a", Some(7))]));
+        let prose = format!(
+            "Docs: the block starts at `{BEGIN}` and ends at `{END}`.\n```\n{BEGIN}\n```\n"
+        );
+        let body = format!("{prose}\n{old}\n\ntail");
+        assert_eq!(
+            with_block(&body, &new).unwrap(),
+            format!("{prose}\n{new}\n\ntail")
+        );
+        let inline_only = format!("see `{BEGIN}` … `{END}`");
+        assert_eq!(
+            with_block(&inline_only, &new).unwrap(),
+            format!("{new}\n\n{inline_only}")
+        );
     }
 
     #[test]
     fn with_block_idempotent() {
         let b = block("hw", &chain(&[("o/a", Some(1)), ("o/b", Some(2))]));
-        let once = with_block("hello", &b);
-        assert_eq!(with_block(&once, &b), once);
+        let once = with_block("hello", &b).unwrap();
+        assert_eq!(with_block(&once, &b).unwrap(), once);
     }
 
     #[test]

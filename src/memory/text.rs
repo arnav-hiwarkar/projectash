@@ -30,7 +30,26 @@ pub fn looks_secret(text: &str) -> bool {
         return true;
     }
     let words: Vec<&str> = text
-        .split(|c: char| c.is_whitespace() || matches!(c, '=' | ':' | ',' | ';' | '"' | '\''))
+        .split(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '=' | ':'
+                        | ','
+                        | ';'
+                        | '"'
+                        | '\''
+                        | '`'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '<'
+                        | '>'
+                )
+        })
         .filter(|w| !w.is_empty())
         .collect();
     if words
@@ -118,6 +137,24 @@ mod tests {
         }
         let e = check_secret(&cases[0]).unwrap_err().to_string();
         assert_eq!(e, "that looks like a credential; rephrase without it");
+    }
+
+    #[test]
+    fn prefix_inside_markdown_punctuation() {
+        let tok = format!("ghp_{}", "A1b2".repeat(9));
+        for c in [
+            format!("use `{tok}` here"),
+            format!("set it to \"{tok}\""),
+            format!("set it to '{tok}'"),
+            format!("see ({tok})"),
+            format!("[{tok}]"),
+            format!("```{tok}```"),
+            format!("token `{MIXED40}`"),
+        ] {
+            assert!(looks_secret(&c), "should flag: {c}");
+            assert!(check_secret(&c).is_err());
+        }
+        assert!(!looks_secret("rename `xghp_thing` before merging"));
     }
 
     #[test]

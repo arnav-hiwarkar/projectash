@@ -54,21 +54,31 @@ pub fn render_boards(bs: &[Board], now: DateTime<Utc>, o: &Out) -> Vec<String> {
     lines
 }
 
-/// The `→` command for a board, in priority order (M6.md §2).
-pub fn next_for_board(b: &Board) -> String {
+/// The `→` command for a board, in priority order (M6.md §2). Project commands name their space with
+/// `-s`; with `many_instances` (`board --all` showing more than one) every command also names `-i`.
+pub fn next_for_board(b: &Board, many_instances: bool) -> String {
+    let inst = if many_instances {
+        format!(" -i {}", b.instance)
+    } else {
+        String::new()
+    };
     let h = &b.brain;
     if h.inbox > 0 || h.import_batches > 0 || !h.over_budget.is_empty() {
-        return "projectash triage".into();
+        return format!("projectash triage{inst}");
     }
-    let projects = || b.spaces.iter().flat_map(|s| &s.projects);
-    if let Some(p) = projects().find(|p| p.merged) {
-        return format!("projectash done {}", p.name);
+    let projects = || {
+        b.spaces
+            .iter()
+            .flat_map(|s| s.projects.iter().map(move |p| (s, p)))
+    };
+    if let Some((s, p)) = projects().find(|(_, p)| p.merged) {
+        return format!("projectash done {} -s {}{inst}", p.name, s.name);
     }
     if h.unpushed > 0 {
-        return "projectash save".into();
+        return format!("projectash save{inst}");
     }
-    match projects().max_by_key(|p| p.touched) {
-        Some(p) => format!("projectash open {}", p.name),
+    match projects().max_by_key(|(_, p)| p.touched) {
+        Some((s, p)) => format!("projectash open {} -s {}{inst}", p.name, s.name),
         None => "projectash new NAME REPO".into(),
     }
 }
@@ -423,33 +433,50 @@ mod tests {
     #[test]
     fn next_for_board_priority_table() {
         let full = sample();
-        assert_eq!(next_for_board(&full), "projectash triage");
+        assert_eq!(next_for_board(&full, false), "projectash triage");
+        assert_eq!(next_for_board(&full, true), "projectash triage -i main");
 
         let mut b = full.clone();
         b.brain.inbox = 0;
         assert_eq!(
-            next_for_board(&b),
+            next_for_board(&b, false),
             "projectash triage",
             "imports and budget still count"
         );
         b.brain.import_batches = 0;
         assert_eq!(
-            next_for_board(&b),
+            next_for_board(&b, false),
             "projectash triage",
             "over budget still counts"
         );
         b.brain.over_budget.clear();
-        assert_eq!(next_for_board(&b), "projectash done blur-edge");
+        assert_eq!(
+            next_for_board(&b, false),
+            "projectash done blur-edge -s artcraft"
+        );
+        assert_eq!(
+            next_for_board(&b, true),
+            "projectash done blur-edge -s artcraft -i main"
+        );
 
         b.spaces[0].projects.retain(|p| !p.merged);
-        assert_eq!(next_for_board(&b), "projectash save");
+        assert_eq!(next_for_board(&b, false), "projectash save");
+        assert_eq!(next_for_board(&b, true), "projectash save -i main");
 
         b.brain.unpushed = 0;
-        assert_eq!(next_for_board(&b), "projectash open hardware-encoding");
+        assert_eq!(
+            next_for_board(&b, false),
+            "projectash open hardware-encoding -s artcraft"
+        );
+        b.spaces[1].projects[0].touched = now();
+        assert_eq!(
+            next_for_board(&b, true),
+            "projectash open site-redesign -s personal -i main"
+        );
 
         for s in &mut b.spaces {
             s.projects.clear();
         }
-        assert_eq!(next_for_board(&b), "projectash new NAME REPO");
+        assert_eq!(next_for_board(&b, false), "projectash new NAME REPO");
     }
 }
