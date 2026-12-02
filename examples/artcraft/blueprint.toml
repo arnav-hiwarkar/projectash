@@ -6,6 +6,7 @@
 #   projectash sync
 #   projectash new plugin-system effectcraft --blueprint suite-feature
 #
-# The hook runs only after you trust it (projectash asks the first time, or see `projectash doctor`).
+# The hook runs only after you trust it: projectash asks the first time it runs in a terminal; elsewhere
+# it is skipped with a warning until you run `projectash doctor --fix` in a terminal and say yes.
 kind = "space"
 description = "artCraft suite: craft apps on craft-libs, local-libs hook, suite-feature blueprint"

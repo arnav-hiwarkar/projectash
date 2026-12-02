@@ -18,6 +18,8 @@ workspaces to use it in. It never calls an LLM: agents do the thinking, projecta
 ## Where things live
 ```
 ~/projectash/                         the brain (git): source of truth
+  projectash.toml                     instance settings: [agents] open, [budget], [views]…
+  inbox.md                            learnings waiting for triage
   global/{rules,learnings}.md         every workspace sees these
   spaces/<s>/space.toml               root, owner, repos, deps, hooks
   spaces/<s>/repos/<r>/               knowledge about one repo
@@ -26,12 +28,19 @@ workspaces to use it in. It never calls an LLM: agents do the thinking, projecta
   repos/<r>.git                       bare mirrors; never work here
   work/main/                          every repo at origin/<default>, for reading
   work/<p>/                           a project workspace: open this folder
+    AGENTS.md, CLAUDE.md              generated context (CLAUDE.md is a symlink)
+    .projectash/notes.md              symlink to the project's notes in the brain
 ```
 
 ## Three rules
 - The brain is the source of truth; workspaces are disposable. `projectash open <p>` rebuilds one.
 - Open the workspace folder in your agent tool, never one repo inside it.
-- Projectash writes only to the brain and to workspace roots, never to a repo's own files.
+- Projectash writes only to the brain, mirrors and workspace roots, never to a repo's tracked files.
+
+## Finding the project
+Commands work out the instance, space and project from the current directory (a workspace, a space root
+or the brain). Elsewhere pass the project NAME where the command takes one, `-s SPACE`, or
+`-C <workspace>` (like git's `-C`). Read commands take `--json`.
 
 ## First commands
 ```sh
