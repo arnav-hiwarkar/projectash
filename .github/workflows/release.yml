@@ -7,6 +7,12 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Optional macOS signing + notarization: skipped unless these repository secrets exist.
+  #   MACOS_CERT_P12        base64 of a "Developer ID Application" certificate exported as .p12
+  #   MACOS_CERT_PASSWORD   password of that .p12
+  #   MACOS_SIGN_IDENTITY   e.g. "Developer ID Application: Your Name (TEAMID)"
+  #   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   (app-specific password) for notarytool
+  HAS_MACOS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' }}
 jobs:
   build:
     strategy:
@@ -36,6 +42,32 @@ jobs:
           fi
       - run: cargo fetch --locked
       - run: ${{ matrix.cargo }} build --release --locked --target ${{ matrix.target }}
+      - name: Sign and notarize (macOS, optional)
+        if: runner.os == 'macOS' && env.HAS_MACOS_SIGNING == 'true'
+        shell: bash
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/projectash"
+          kc="$RUNNER_TEMP/signing.keychain-db"; kcpw="$(openssl rand -hex 16)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpw" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" login.keychain-db
+          codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$bin"
+          codesign --verify --strict --verbose=2 "$bin"
+          ditto -c -k --keepParent "$bin" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
       - name: Package
         shell: bash
         run: |

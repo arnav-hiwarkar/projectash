@@ -46,6 +46,14 @@ eval "$(projectash shell-init zsh)"    # or bash; fish: projectash shell-init fi
 
 Requires `git`; `gh` is used for PRs and reviews when present.
 
+
+### macOS: signing and Gatekeeper
+
+Release binaries are ad-hoc signed (enough for Apple Silicon). `install.sh` downloads with `curl`, which doesn't
+set the quarantine flag, so they run as is. If you download a tarball in a browser, clear the flag once:
+`xattr -d com.apple.quarantine ~/.local/bin/projectash`. Releases are signed with a Developer ID and notarized
+automatically once the repository has the `MACOS_*`/`APPLE_*` secrets listed in `.github/workflows/release.yml`.
+
 ## The one-minute tour
 
 ```sh
