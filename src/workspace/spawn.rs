@@ -445,22 +445,22 @@ fn create_one(
 
 /// Launch `with`, else `agents.open`, on the workspace: quote-aware split, `{path}` replaced or the path
 /// appended, run directly and waited for. Without an opener, print the path and how to set one.
-pub fn launch(app: &App, inst: &Instance, p: &Project, with: Option<&str>) -> Result<()> {
+pub fn launch(app: &App, inst: &Instance, ws: &Path, with: Option<&str>) -> Result<()> {
     let cmd = with.unwrap_or(inst.cfg.agents.open.as_str());
     if cmd.trim().is_empty() {
-        println!("{}", p.ws.display());
+        println!("{}", ws.display());
         app.out.next(&format!(
             "set agents.open in {}, or pass --with CMD",
             paths::contract(&inst.root.join("projectash.toml"))
         ));
         return Ok(());
     }
-    let argv = cmdline::with_path(cmdline::split(cmd)?, &p.ws.display().to_string());
+    let argv = cmdline::with_path(cmdline::split(cmd)?, &ws.display().to_string());
     let (prog, args) = argv
         .split_first()
         .ok_or_else(|| anyhow!("empty opener command"))?;
     app.out
-        .step(&format!("opening {} with {prog}…", paths::contract(&p.ws)));
+        .step(&format!("opening {} with {prog}…", paths::contract(ws)));
     let status = std::process::Command::new(prog)
         .args(args)
         .status()
@@ -546,7 +546,7 @@ pub fn new(app: &App, a: &NewArgs) -> Result<()> {
     let p = spawn(app, inst, space, &spec)?;
     let opener = !inst.cfg.agents.open.trim().is_empty();
     if a.open || (spec.blueprint.open() && app.ask.interactive && opener) {
-        return launch(app, inst, &p, None);
+        return launch(app, inst, &p.ws, None);
     }
     if opener {
         app.out.next(&format!("projectash open {}", p.name));
@@ -560,7 +560,7 @@ pub fn new(app: &App, a: &NewArgs) -> Result<()> {
 pub fn open(app: &App, a: &OpenArgs) -> Result<()> {
     let name = app.project_name(a.name.as_ref())?;
     if &*name == "main" {
-        return error::todo("open main");
+        return super::open_overview(app, a.with.as_deref());
     }
     let inst = app.instance()?;
     let space = app.space()?;
@@ -604,7 +604,7 @@ pub fn open(app: &App, a: &OpenArgs) -> Result<()> {
     }
     let repos: Vec<Name> = p.cfg.repos.keys().cloned().collect();
     hooks::run(app, &space, Event::AfterWorkspace, &p.ws, &p.name, &repos);
-    launch(app, inst, &p, a.with.as_deref())
+    launch(app, inst, &p.ws, a.with.as_deref())
 }
 
 /// `add REPO… [--deps] [--reuse-branch]`: grow the current project.

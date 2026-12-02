@@ -12,6 +12,7 @@ mod cli {
     mod maint;
     mod memory;
     mod multi;
+    mod overview;
     mod playbook;
     mod recall;
     mod resume;
