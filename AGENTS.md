@@ -50,9 +50,13 @@ and the 10-minute watchdog:
   Delete your clone when your PR merges. Agents working in the main checkout use the shared dir (set by an
   untracked .cargo/config.toml at the repo root).
 - Load average over 14 or free+inactive memory under 3 GB: the orchestrator starts no new builds until it drops.
-- Iterate with `cargo check` and targeted tests (`cargo test --test cli <filter>` or `cargo test --lib <filter>`).
-- Before handing back, run once: `cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features`.
-- `cargo build --no-default-features` and the macOS+Linux matrix run on GitHub Actions; never build release locally.
+- Split compute by size. On this Mac, only cheap and incremental work: `cargo fmt`, `cargo check --all-targets`,
+  and the tests for the area you touched (`cargo test --test cli <filter>` / `cargo test --lib <filter>`, under ~1 min).
+- Everything heavier runs on GitHub Actions (PRs only, Linux): clippy -D warnings, the full nextest suite, the
+  `--no-default-features` build. Push early, open the PR, then wait for it with `gh pr checks <n> --watch` and fix
+  what fails. Never run release builds or the full suite locally unless CI is down.
+- A one-off heavy job (e.g. timing a release binary, a long stress test) goes in a PR-triggered or
+  `workflow_dispatch` step, not on this machine.
 
 ## Parallel work
 Work is cut into packets (docs/plan/queue.md): each names its owned files, the shared-file edits it may make,
