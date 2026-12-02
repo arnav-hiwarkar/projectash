@@ -1,0 +1,730 @@
+//! Worktree lifecycle (SPEC §7.2, §9.3, §14): `new`, `open`, `add`, and the `spawn` / `create` steps that
+//! fork and review reuse. Locks: brain first (re-read space.toml after taking it), then the workspace lock;
+//! worktrees are created and the workspace refreshed under both; the after_workspace hook runs after both
+//! are released.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::Local;
+
+use super::{Project, cmdline, refresh};
+use crate::blueprint::{self, Blueprint};
+use crate::cli::{AddArgs, NewArgs, OpenArgs};
+use crate::config::{self, Name, ProjectConfig, ProjectRepo};
+use crate::hooks::{self, Event};
+use crate::locate::{App, Instance, Space};
+use crate::lock::{self, BrainLock};
+use crate::multi::with_deps;
+use crate::space::plural;
+use crate::sync::fetch_if_stale;
+use crate::{brain, error, git, out, paths};
+
+/// Where a repo's new branch starts when neither a local nor an origin branch of that name exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// `origin/<base>` (new, add, open of an ordinary project).
+    Base,
+    /// A revision in the mirror, e.g. the parent's branch (fork).
+    At(String),
+    /// `refs/pull/<n>/head` from origin, fetched to `refs/projectash/pr/<n>` (review).
+    Pr(u64),
+    /// Rebuild of a fork: the branch must already exist, locally or on origin.
+    Existing,
+}
+
+/// Everything `spawn` needs to make a project (steps 3–6 of `new`, SPEC §7.2).
+#[derive(Debug, Clone)]
+pub struct NewSpec {
+    pub name: Name,
+    /// In creation order; deps already added.
+    pub repos: Vec<Name>,
+    pub blueprint: Blueprint,
+    /// Unprefixed branch; None → the blueprint's branch template.
+    pub branch: Option<String>,
+    /// Remote branch per repo; missing → the repo's default.
+    pub bases: BTreeMap<Name, String>,
+    /// Missing → `Start::Base`.
+    pub starts: BTreeMap<Name, Start>,
+    pub forked_from: Option<Name>,
+    /// Extra blueprint variables (review: pr, pr_title, pr_author, pr_url).
+    pub extra_vars: Vec<(String, String)>,
+    pub reuse_branch: bool,
+}
+
+/// What `create` did for one repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Made {
+    /// New branch from this start point (`origin/main`, a rev, `pull/7`).
+    New(String),
+    /// New local branch tracking `origin/<branch>`.
+    Tracking,
+    /// The existing local branch was checked out.
+    Reused,
+    /// `<ws>/<repo>` already existed and was left alone.
+    Existed,
+}
+
+impl Made {
+    pub fn describe(&self, branch: &str) -> String {
+        match self {
+            Made::New(from) => format!("new from {from}"),
+            Made::Tracking => format!("tracking origin/{branch}"),
+            Made::Reused => "reused local branch".into(),
+            Made::Existed => "already there".into(),
+        }
+    }
+}
+
+fn names(v: &[Name]) -> String {
+    if v.is_empty() {
+        return "none".into();
+    }
+    v.iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn unknown_repo(space: &Space, r: &Name) -> anyhow::Error {
+    let known: Vec<Name> = space.cfg.repos.keys().cloned().collect();
+    error::usage(format!(
+        "unknown repo '{r}' in space {} (known: {}) → projectash repo ls",
+        space.name,
+        names(&known)
+    ))
+}
+
+/// `main` is reserved; a project dir or workspace folder that exists is taken.
+fn check_free(space: &Space, name: &Name) -> Result<()> {
+    if &**name == "main" {
+        return Err(error::usage(
+            "'main' is the overview workspace; pick another project name (or run projectash main)",
+        ));
+    }
+    if space.project_dir(name).exists() {
+        return Err(error::usage(format!(
+            "project '{name}' already exists in space {} → projectash open {name}",
+            space.name
+        )));
+    }
+    let ws = space.workspace(name);
+    if ws.symlink_metadata().is_ok() {
+        return Err(error::usage(format!(
+            "{} already exists; move it away or pick another name",
+            paths::contract(&ws)
+        )));
+    }
+    Ok(())
+}
+
+/// `<prefix><branch>`, checked with `git check-ref-format --branch`.
+fn full_branch(space: &Space, branch: &str) -> Result<String> {
+    let b = format!("{}{branch}", space.cfg.branch_prefix);
+    let ok =
+        !branch.is_empty() && git::ok(&space.dir, ["check-ref-format", "--branch", b.as_str()])?;
+    if !ok {
+        return Err(error::usage(format!(
+            "'{b}' is not a valid branch name; pass --branch NAME"
+        )));
+    }
+    Ok(b)
+}
+
+/// After the fetch, `origin/<base>` must exist. A repo without a mirror is left to `create`, which reports it.
+fn check_base(space: &Space, r: &Name, base: &str) -> Result<()> {
+    let mirror = space.mirror(r);
+    if !mirror.exists() {
+        return Ok(());
+    }
+    if git::rev(&mirror, &format!("refs/remotes/origin/{base}"))?.is_none() {
+        bail!(
+            "{r}: no branch origin/{base} in {}; check the name, or fetch it → projectash sync",
+            paths::contract(&mirror)
+        );
+    }
+    Ok(())
+}
+
+/// Refuse a branch that already exists locally in the mirror (SPEC §7.2), unless reusing.
+fn check_collision(space: &Space, r: &Name, branch: &str, reuse: bool) -> Result<()> {
+    let mirror = space.mirror(r);
+    if reuse || !mirror.exists() {
+        return Ok(());
+    }
+    if git::rev(&mirror, &format!("refs/heads/{branch}"))?.is_some() {
+        return Err(collision(branch, &mirror));
+    }
+    Ok(())
+}
+
+fn collision(branch: &str, mirror: &Path) -> anyhow::Error {
+    error::safety(format!(
+        "branch {branch} already exists in {}; pass --reuse-branch or choose --branch",
+        paths::contract(mirror)
+    ))
+}
+
+/// Take the brain lock and re-read space.toml.
+fn lock_space(inst: &Instance, space: &Space) -> Result<(BrainLock, Space)> {
+    let l = lock::brain(&inst.root)?;
+    let space = inst.space(&space.name)?;
+    Ok((l, space))
+}
+
+/// Make project `spec.name` in `space`: resolve and record each repo's base and branch, write the
+/// project folder from the blueprint, create the worktrees, refresh the workspace and commit the brain.
+/// Prints a row per repo and the workspace path. Any failed repo → Err after the rows (nothing is rolled
+/// back; `open` repairs). Runs the after_workspace hook on success.
+pub fn spawn(app: &App, inst: &Instance, space: &Space, spec: &NewSpec) -> Result<Project> {
+    fetch_if_stale(app, space, &spec.repos)?;
+    let (l, space) = lock_space(inst, space)?;
+    let space = &space;
+    check_free(space, &spec.name)?;
+    // Re-read under the lock: a concurrent `repo rm` may have removed one.
+    for r in &spec.repos {
+        if !space.cfg.repos.contains_key(r) {
+            return Err(unknown_repo(space, r));
+        }
+    }
+
+    let date = Local::now().date_naive();
+    let date_s = date.format("%Y-%m-%d").to_string();
+    let repo_list = names(&spec.repos);
+    let mut vars: Vec<(&str, &str)> = vec![
+        ("name", &*spec.name),
+        ("space", &*space.name),
+        ("date", date_s.as_str()),
+        ("repos", repo_list.as_str()),
+        ("owner", space.cfg.owner.as_str()),
+    ];
+    vars.extend(
+        spec.extra_vars
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str())),
+    );
+    let short = match &spec.branch {
+        Some(b) => b.clone(),
+        None => blueprint::substitute(&spec.blueprint.branch(), &vars),
+    };
+    let branch = full_branch(space, &short)?;
+
+    let mut repos = BTreeMap::new();
+    let mut plan = Vec::new();
+    for r in &spec.repos {
+        let base = match spec.bases.get(r) {
+            Some(b) => b.clone(),
+            None => space
+                .cfg
+                .repos
+                .get(r)
+                .ok_or_else(|| unknown_repo(space, r))?
+                .default
+                .clone(),
+        };
+        check_base(space, r, &base)?;
+        check_collision(space, r, &branch, spec.reuse_branch)?;
+        let start = spec.starts.get(r).cloned().unwrap_or(Start::Base);
+        let pr = match start {
+            Start::Pr(n) => Some(n),
+            _ => None,
+        };
+        repos.insert(
+            r.clone(),
+            ProjectRepo {
+                base,
+                branch: branch.clone(),
+                pr,
+            },
+        );
+        plan.push((r.clone(), start));
+    }
+
+    let cfg = ProjectConfig {
+        name: spec.name.clone(),
+        created: date,
+        blueprint: spec.blueprint.name.clone(),
+        branch: short,
+        forked_from: spec.forked_from.clone(),
+        issues: Vec::new(),
+        repos,
+    };
+    let p = Project {
+        name: spec.name.clone(),
+        dir: space.project_dir(&spec.name),
+        ws: space.workspace(&spec.name),
+        cfg,
+    };
+    let ws_lock = lock::workspace(&space.name, &p.name)?;
+    let text = toml::to_string(&p.cfg).context("cannot serialize project.toml")?;
+    brain::write(&l, &p.dir.join("project.toml"), &text)?;
+    vars.push(("branch", branch.as_str()));
+    blueprint::apply(&l, &spec.blueprint, &p.dir, &vars)?;
+    let notes = p.dir.join("notes.md");
+    if !notes.exists() {
+        brain::write(&l, &notes, &format!("# {}\n", p.name))?;
+    }
+    let results = create(app, space, &p, &plan, spec.reuse_branch);
+    refresh(app, inst, space, &p)?;
+    brain::commit(
+        &l,
+        inst,
+        &format!(
+            "new({}): {}, {}",
+            p.name,
+            spec.blueprint.name,
+            plural(spec.repos.len(), "repo")
+        ),
+    )?;
+    drop(ws_lock);
+    drop(l);
+
+    let failed = report(app, &p, &results, true);
+    app.out
+        .say(&format!("workspace {}", paths::contract(&p.ws)));
+    if failed > 0 {
+        app.out.next(&format!(
+            "fix the errors above, then: projectash open {}",
+            p.name
+        ));
+        bail!("{} failed", plural(failed, "repo"));
+    }
+    hooks::run(
+        app,
+        space,
+        Event::AfterWorkspace,
+        &p.ws,
+        &p.name,
+        &spec.repos,
+    );
+    Ok(p)
+}
+
+/// One row per repo (`app  fix-x  new from origin/main`); with `all = false`, repos that already existed
+/// are not listed. Returns the number of failures.
+fn report(app: &App, p: &Project, results: &[(Name, Result<Made>)], all: bool) -> usize {
+    let mut rows = Vec::new();
+    let mut failed = 0;
+    for (r, res) in results {
+        let branch = p.cfg.repos.get(r).map_or("", |x| x.branch.as_str());
+        let what = match res {
+            Ok(Made::Existed) if !all => continue,
+            Ok(m) => m.describe(branch),
+            Err(e) => {
+                failed += 1;
+                format!("failed: {}", git::first_line(e))
+            }
+        };
+        rows.push(vec![r.to_string(), branch.to_string(), what]);
+    }
+    for line in out::table(&rows) {
+        app.out.say(&line);
+    }
+    failed
+}
+
+/// Create the worktree of each repo in `<ws>/<repo>`, sequentially, from its branch in project.toml
+/// (SPEC §7.2 step 3). A folder that already exists is never touched. The caller holds the brain lock
+/// (and the workspace lock).
+pub fn create(
+    app: &App,
+    space: &Space,
+    p: &Project,
+    repos: &[(Name, Start)],
+    reuse_branch: bool,
+) -> Vec<(Name, Result<Made>)> {
+    repos
+        .iter()
+        .map(|(r, start)| (r.clone(), create_one(app, space, p, r, start, reuse_branch)))
+        .collect()
+}
+
+fn create_one(
+    app: &App,
+    space: &Space,
+    p: &Project,
+    r: &Name,
+    start: &Start,
+    reuse_branch: bool,
+) -> Result<Made> {
+    let path = p.ws.join(&**r);
+    if path.symlink_metadata().is_ok() {
+        return Ok(Made::Existed);
+    }
+    let mirror = space.mirror(r);
+    if !mirror.exists() {
+        bail!(
+            "no mirror at {} → projectash sync",
+            paths::contract(&mirror)
+        );
+    }
+    let pr_cfg = p
+        .cfg
+        .repos
+        .get(r)
+        .ok_or_else(|| anyhow!("{r} is not in {}'s project.toml", p.name))?;
+    let b = pr_cfg.branch.as_str();
+    if b.is_empty() {
+        bail!(
+            "no branch recorded for {r} in {}; set [repos.{r}] branch",
+            paths::contract(&p.dir.join("project.toml"))
+        );
+    }
+    git::run(&mirror, ["worktree", "prune"])?;
+    std::fs::create_dir_all(&p.ws).with_context(|| format!("cannot create {}", p.ws.display()))?;
+    let path_s = path.as_os_str();
+    let made = if git::rev(&mirror, &format!("refs/heads/{b}"))?.is_some() {
+        if !reuse_branch {
+            return Err(collision(b, &mirror));
+        }
+        git::run(
+            &mirror,
+            ["worktree".as_ref(), "add".as_ref(), path_s, b.as_ref()],
+        )?;
+        Made::Reused
+    } else if git::rev(&mirror, &format!("refs/remotes/origin/{b}"))?.is_some() {
+        let upstream = format!("origin/{b}");
+        git::run(
+            &mirror,
+            [
+                "worktree".as_ref(),
+                "add".as_ref(),
+                "--track".as_ref(),
+                "-b".as_ref(),
+                b.as_ref(),
+                path_s,
+                upstream.as_ref(),
+            ],
+        )?;
+        Made::Tracking
+    } else {
+        let (from, shown) = match start {
+            Start::Base => {
+                let o = format!("origin/{}", pr_cfg.base);
+                (format!("refs/remotes/{o}"), o)
+            }
+            Start::At(rev) => (rev.clone(), rev.clone()),
+            Start::Pr(n) => {
+                // Only when the branch must be made: a rebuild reuses the local branch, offline too.
+                app.out.step(&format!("fetching PR #{n} of {r}…"));
+                let to = format!("refs/projectash/pr/{n}");
+                let spec = format!("+refs/pull/{n}/head:{to}");
+                git::run(&mirror, ["fetch", "-q", "origin", spec.as_str()])?;
+                (to, format!("pull/{n}"))
+            }
+            Start::Existing => bail!(
+                "missing source for {r}: branch {b} is neither local nor on origin; restore it, or remove {r} from {}",
+                paths::contract(&p.dir.join("project.toml"))
+            ),
+        };
+        git::run(
+            &mirror,
+            [
+                "worktree".as_ref(),
+                "add".as_ref(),
+                "--no-track".as_ref(),
+                "-b".as_ref(),
+                b.as_ref(),
+                path_s,
+                from.as_ref(),
+            ],
+        )?;
+        git::run(&mirror, ["config", &format!("branch.{b}.remote"), "origin"])?;
+        let merge = format!("refs/heads/{b}");
+        git::run(&mirror, ["config", &format!("branch.{b}.merge"), &merge])?;
+        Made::New(shown)
+    };
+    let submodules = space.cfg.repos.get(r).is_none_or(|c| c.submodules);
+    if submodules && path.join(".gitmodules").is_file() {
+        app.out.step(&format!("initialising submodules of {r}…"));
+        git::run(&path, ["submodule", "update", "--init", "--recursive"])?;
+    }
+    Ok(made)
+}
+
+/// Launch `with`, else `agents.open`, on the workspace: quote-aware split, `{path}` replaced or the path
+/// appended, run directly and waited for. Without an opener, print the path and how to set one.
+pub fn launch(app: &App, inst: &Instance, p: &Project, with: Option<&str>) -> Result<()> {
+    let cmd = with.unwrap_or(inst.cfg.agents.open.as_str());
+    if cmd.trim().is_empty() {
+        println!("{}", p.ws.display());
+        app.out.next(&format!(
+            "set agents.open in {}, or pass --with CMD",
+            paths::contract(&inst.root.join("projectash.toml"))
+        ));
+        return Ok(());
+    }
+    let argv = cmdline::with_path(cmdline::split(cmd)?, &p.ws.display().to_string());
+    let (prog, args) = argv
+        .split_first()
+        .ok_or_else(|| anyhow!("empty opener command"))?;
+    app.out
+        .step(&format!("opening {} with {prog}…", paths::contract(&p.ws)));
+    let status = std::process::Command::new(prog)
+        .args(args)
+        .status()
+        .with_context(|| format!("cannot run '{prog}'; fix agents.open or pass --with CMD"))?;
+    if !status.success() {
+        app.out.warn(&format!("'{cmd}' exited with {status}"));
+    }
+    app.out.next("projectash status");
+    Ok(())
+}
+
+// ---- Handlers ----
+
+/// `new [NAME] [REPO…] [--blueprint B] [--deps] [--branch BR] [--base REF] [--open] [--reuse-branch]`.
+pub fn new(app: &App, a: &NewArgs) -> Result<()> {
+    let inst = app.instance()?;
+    let space = app.space()?;
+    let bp_name = a
+        .blueprint
+        .as_deref()
+        .unwrap_or(&space.cfg.default_blueprint);
+    let bp = blueprint::find(inst, Some(space), bp_name)?;
+    if bp.kind != "project" {
+        return Err(error::usage(format!(
+            "blueprint '{bp_name}' is a {} blueprint; this needs a project blueprint",
+            bp.kind
+        )));
+    }
+    let name: Name = match &a.name {
+        Some(n) => n.clone(),
+        None => app
+            .ask
+            .text("project name", None, "NAME")?
+            .parse()
+            .map_err(error::usage)?,
+    };
+    check_free(space, &name)?;
+
+    let mut repos: Vec<Name> = Vec::new();
+    for r in bp.repos()?.into_iter().chain(a.repos.iter().cloned()) {
+        if !space.cfg.repos.contains_key(&r) {
+            return Err(unknown_repo(space, &r));
+        }
+        if !repos.contains(&r) {
+            repos.push(r);
+        }
+    }
+    if a.repos.is_empty() && app.ask.interactive && (repos.is_empty() || bp.ask_repos()) {
+        let rest: Vec<String> = space
+            .cfg
+            .repos
+            .keys()
+            .filter(|r| !repos.contains(r))
+            .map(|r| r.to_string())
+            .collect();
+        if !rest.is_empty() {
+            for r in app.ask.pick_many("repos", &rest, "REPO…")? {
+                repos.push(r.parse().map_err(error::usage)?);
+            }
+        }
+    }
+    if repos.is_empty() {
+        return Err(error::usage("no repos; pass REPO…"));
+    }
+    if a.deps || bp.deps() {
+        repos = with_deps(&space.cfg.repos, &repos);
+    }
+    let bases = match &a.base {
+        Some(b) => repos.iter().map(|r| (r.clone(), b.clone())).collect(),
+        None => BTreeMap::new(),
+    };
+    let spec = NewSpec {
+        name,
+        repos,
+        blueprint: bp,
+        branch: a.branch.clone(),
+        bases,
+        starts: BTreeMap::new(),
+        forked_from: None,
+        extra_vars: Vec::new(),
+        reuse_branch: a.reuse_branch,
+    };
+    let p = spawn(app, inst, space, &spec)?;
+    let opener = !inst.cfg.agents.open.trim().is_empty();
+    if a.open || (spec.blueprint.open() && app.ask.interactive && opener) {
+        return launch(app, inst, &p, None);
+    }
+    if opener {
+        app.out.next(&format!("projectash open {}", p.name));
+    } else {
+        app.out.next(&format!("cd $(projectash path {})", p.name));
+    }
+    Ok(())
+}
+
+/// `open [NAME] [--with CMD]`: rebuild missing worktrees from project.toml, refresh, launch.
+pub fn open(app: &App, a: &OpenArgs) -> Result<()> {
+    let name = app.project_name(a.name.as_ref())?;
+    if &*name == "main" {
+        return error::todo("open main");
+    }
+    let inst = app.instance()?;
+    let space = app.space()?;
+    let p = Project::load(space, &name)?;
+    let missing: Vec<Name> = p
+        .cfg
+        .repos
+        .keys()
+        .filter(|r| p.ws.join(&***r).symlink_metadata().is_err())
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        fetch_if_stale(app, space, &missing)?;
+    }
+    let (l, space) = lock_space(inst, space)?;
+    let p = Project::load(&space, &name)?;
+    let ws_lock = lock::workspace(&space.name, &p.name)?;
+    let plan: Vec<(Name, Start)> = p
+        .cfg
+        .repos
+        .iter()
+        .map(|(r, x)| {
+            let start = match (x.pr, &p.cfg.forked_from) {
+                (Some(n), _) => Start::Pr(n),
+                (None, Some(_)) => Start::Existing,
+                (None, None) => Start::Base,
+            };
+            (r.clone(), start)
+        })
+        .collect();
+    let results = create(app, &space, &p, &plan, true);
+    refresh(app, inst, &space, &p)?;
+    drop(ws_lock);
+    drop(l);
+    let failed = report(app, &p, &results, false);
+    if failed > 0 {
+        app.out.next(&format!(
+            "fix the errors above, then: projectash open {name}"
+        ));
+        bail!("{} failed", plural(failed, "repo"));
+    }
+    let repos: Vec<Name> = p.cfg.repos.keys().cloned().collect();
+    hooks::run(app, &space, Event::AfterWorkspace, &p.ws, &p.name, &repos);
+    launch(app, inst, &p, a.with.as_deref())
+}
+
+/// `add REPO… [--deps] [--reuse-branch]`: grow the current project.
+pub fn add(app: &App, a: &AddArgs) -> Result<()> {
+    let name = app.project_name(None)?;
+    let inst = app.instance()?;
+    let space = app.space()?;
+    let p = Project::load(space, &name)?;
+    for r in &a.repos {
+        if !space.cfg.repos.contains_key(r) {
+            return Err(unknown_repo(space, r));
+        }
+    }
+    let wanted = if a.deps {
+        with_deps(&space.cfg.repos, &a.repos)
+    } else {
+        a.repos.clone()
+    };
+    let mut fresh: Vec<Name> = Vec::new();
+    for r in wanted {
+        if p.cfg.repos.contains_key(&r) {
+            app.out.say(&format!("{r} is already in {name}"));
+        } else if !fresh.contains(&r) {
+            fresh.push(r);
+        }
+    }
+    if fresh.is_empty() {
+        app.out.next("projectash status");
+        return Ok(());
+    }
+    fetch_if_stale(app, space, &fresh)?;
+
+    let (l, space) = lock_space(inst, space)?;
+    let space = &space;
+    let mut p = Project::load(space, &name)?;
+    fresh.retain(|r| !p.cfg.repos.contains_key(r));
+    let short = if p.cfg.branch.is_empty() {
+        p.name.to_string()
+    } else {
+        p.cfg.branch.clone()
+    };
+    let branch = full_branch(space, &short)?;
+    let mut rows = Vec::new();
+    for r in &fresh {
+        let cfg = space
+            .cfg
+            .repos
+            .get(r)
+            .ok_or_else(|| unknown_repo(space, r))?;
+        check_base(space, r, &cfg.default)?;
+        check_collision(space, r, &branch, a.reuse_branch)?;
+        rows.push((r.clone(), cfg.default.clone()));
+    }
+    let ws_lock = lock::workspace(&space.name, &p.name)?;
+    let file = p.dir.join("project.toml");
+    config::edit(&file, |doc| {
+        let repos = doc
+            .entry("repos")
+            .or_insert_with(|| {
+                let mut t = toml_edit::Table::new();
+                t.set_implicit(true);
+                toml_edit::Item::Table(t)
+            })
+            .as_table_mut()
+            .ok_or_else(|| {
+                anyhow!(
+                    "repos in {} is not a table; fix the file by hand",
+                    file.display()
+                )
+            })?;
+        for (r, base) in &rows {
+            let mut t = toml_edit::Table::new();
+            t["base"] = toml_edit::value(base.as_str());
+            t["branch"] = toml_edit::value(branch.as_str());
+            repos.insert(r, toml_edit::Item::Table(t));
+        }
+        Ok(())
+    })?;
+    for (r, base) in &rows {
+        p.cfg.repos.insert(
+            r.clone(),
+            ProjectRepo {
+                base: base.clone(),
+                branch: branch.clone(),
+                pr: None,
+            },
+        );
+    }
+    let plan: Vec<(Name, Start)> = fresh.iter().map(|r| (r.clone(), Start::Base)).collect();
+    let results = create(app, space, &p, &plan, a.reuse_branch);
+    refresh(app, inst, space, &p)?;
+    brain::commit(&l, inst, &format!("add({}): {}", p.name, names(&fresh)))?;
+    drop(ws_lock);
+    drop(l);
+
+    let failed = report(app, &p, &results, true);
+    if failed > 0 {
+        app.out.next(&format!(
+            "fix the errors above, then: projectash open {name}"
+        ));
+        bail!("{} failed", plural(failed, "repo"));
+    }
+    let repos: Vec<Name> = p.cfg.repos.keys().cloned().collect();
+    hooks::run(app, space, Event::AfterWorkspace, &p.ws, &p.name, &repos);
+    app.out.next("projectash status");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn made_rows() {
+        assert_eq!(
+            Made::New("origin/main".into()).describe("fix-x"),
+            "new from origin/main"
+        );
+        assert_eq!(Made::Tracking.describe("fix-x"), "tracking origin/fix-x");
+        assert_eq!(Made::Reused.describe("fix-x"), "reused local branch");
+        assert_eq!(Made::Existed.describe("fix-x"), "already there");
+    }
+}
