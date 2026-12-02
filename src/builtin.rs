@@ -33,6 +33,10 @@ static FILES: &[(&str, &str)] = &[
     ("memory/triage.md", include_str!("builtin/memory/triage.md")),
 
     // M4 repo blueprints
+    ("blueprints/basic/blueprint.toml", include_str!("builtin/blueprints/basic/blueprint.toml")),
+    ("blueprints/basic/files/.gitignore", include_str!("builtin/blueprints/basic/files/.gitignore")),
+    ("blueprints/basic/files/AGENTS.md", include_str!("builtin/blueprints/basic/files/AGENTS.md")),
+    ("blueprints/basic/files/README.md", include_str!("builtin/blueprints/basic/files/README.md")),
 
     // M6 guides
     ("guides/concepts.md", include_str!("builtin/guides/concepts.md")),

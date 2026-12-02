@@ -1,19 +1,22 @@
 //! Blueprints: lookup, substitution, apply, ls/save (SPEC §9.3). Owners: M1, M2, M4.
 
 use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Serialize;
+use toml_edit::DocumentMut;
 
 use crate::cli::BlueprintSaveArgs;
 use crate::config::Name;
 use crate::locate::{App, Instance, Space};
-use crate::lock::BrainLock;
-use crate::{brain, builtin, error};
+use crate::lock::{self, BrainLock};
+use crate::workspace::Project;
+use crate::{brain, builtin, error, paths};
 
 mod merge;
-#[allow(unused_imports)] // until bp-lookup calls them
 pub use merge::{Listed, Origin, mark_shadowed, merge_toml, render_ls};
 
 /// A blueprint folder: `blueprint.toml` (kept whole in `toml`) plus its template files.
@@ -24,6 +27,8 @@ pub struct Blueprint {
     pub description: String,
     /// Every file, relative to the blueprint folder, including blueprint.toml.
     pub files: Vec<(PathBuf, String)>,
+    /// Files (relative, as in `files`) whose exec bit `apply` must set.
+    pub exec: BTreeSet<PathBuf>,
     pub toml: toml::Table,
 }
 
@@ -48,6 +53,7 @@ impl Blueprint {
             description: field("description").to_string(),
             kind,
             files,
+            exec: BTreeSet::new(),
             toml,
         })
     }
@@ -116,19 +122,105 @@ fn builtin_names() -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Find a blueprint by name. Built-ins only for now; M4 adds the space → global → path lookup here.
-pub fn find(_inst: &Instance, _space: Option<&Space>, name: &str) -> Result<Blueprint> {
+fn builtin_bp(name: &str) -> Option<Result<Blueprint>> {
     let files: Vec<(PathBuf, String)> = builtin::dir(&format!("blueprints/{name}"))
         .map(|(rel, text)| (PathBuf::from(rel), text.to_string()))
         .collect();
-    if files.is_empty() {
-        let known: Vec<&str> = builtin_names().into_iter().collect();
-        return Err(error::usage(format!(
-            "unknown blueprint '{name}' (built-in: {}) → projectash blueprint ls",
-            known.join(", ")
-        )));
+    (!files.is_empty()).then(|| Blueprint::parse(name, files))
+}
+
+/// `name` names a folder on disk rather than a blueprint to look up.
+fn is_path(name: &str) -> bool {
+    name.contains('/') || name.starts_with('.') || name.starts_with('~')
+}
+
+/// The user blueprint folders in lookup order: the space's (if any), then global.
+fn user_dirs(inst: &Instance, space: Option<&Space>) -> Vec<(Origin, PathBuf)> {
+    let mut dirs = Vec::new();
+    if let Some(sp) = space {
+        dirs.push((Origin::Space, sp.dir.join("blueprints")));
     }
-    Blueprint::parse(name, files)
+    dirs.push((Origin::Global, inst.root.join("global/blueprints")));
+    dirs
+}
+
+type Tree = (Vec<(PathBuf, String)>, BTreeSet<PathBuf>);
+
+/// Every file under `dir`, recursively and sorted, relative to it, plus the ones with an exec bit.
+fn read_tree(dir: &Path) -> Result<Tree> {
+    fn walk(root: &Path, dir: &Path, tree: &mut Tree) -> Result<()> {
+        let rd =
+            std::fs::read_dir(dir).with_context(|| format!("cannot list {}", dir.display()))?;
+        for entry in rd {
+            let entry = entry.with_context(|| format!("cannot list {}", dir.display()))?;
+            let path = entry.path();
+            let meta = std::fs::metadata(&path)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            if meta.is_dir() {
+                walk(root, &path, tree)?;
+                continue;
+            }
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            let text = std::fs::read_to_string(&path).with_context(|| {
+                format!(
+                    "cannot read {} as UTF-8; blueprints hold text files only",
+                    path.display()
+                )
+            })?;
+            if meta.permissions().mode() & 0o111 != 0 {
+                tree.1.insert(rel.clone());
+            }
+            tree.0.push((rel, text));
+        }
+        Ok(())
+    }
+    let mut tree = (Vec::new(), BTreeSet::new());
+    walk(dir, dir, &mut tree)?;
+    tree.0.sort();
+    Ok(tree)
+}
+
+/// Load the blueprint folder `dir` as blueprint `name`.
+fn load(name: &str, dir: &Path) -> Result<Blueprint> {
+    let (files, exec) = read_tree(dir)?;
+    let mut bp =
+        Blueprint::parse(name, files).with_context(|| format!("in {}", paths::contract(dir)))?;
+    bp.exec = exec;
+    Ok(bp)
+}
+
+/// Find a blueprint (SPEC §9.3): a path when `name` has a `/` or starts with `.` or `~`; otherwise
+/// `spaces/<s>/blueprints/<name>/`, then `global/blueprints/<name>/`, then the built-ins. First match wins.
+pub fn find(inst: &Instance, space: Option<&Space>, name: &str) -> Result<Blueprint> {
+    if is_path(name) {
+        let dir = paths::expand(name)?;
+        if !dir.join("blueprint.toml").is_file() {
+            return Err(error::usage(format!(
+                "no blueprint.toml in {}; point --blueprint at a blueprint folder",
+                dir.display()
+            )));
+        }
+        let short = dir
+            .canonicalize()
+            .ok()
+            .and_then(|d| d.file_name().map(|f| f.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| name.to_string());
+        return load(&short, &dir);
+    }
+    for (_, dir) in user_dirs(inst, space) {
+        let dir = dir.join(name);
+        if dir.is_dir() {
+            return load(name, &dir);
+        }
+    }
+    if let Some(bp) = builtin_bp(name) {
+        return bp;
+    }
+    let known: Vec<&str> = builtin_names().into_iter().collect();
+    Err(error::usage(format!(
+        "unknown blueprint '{name}' (built-in: {}) → projectash blueprint ls",
+        known.join(", ")
+    )))
 }
 
 /// Replace `{{key}}` with its value. Unknown keys stay as-is; values are not rescanned.
@@ -168,16 +260,239 @@ pub fn apply(l: &BrainLock, bp: &Blueprint, dest: &Path, vars: &[(&str, &str)]) 
             continue;
         }
         brain::write(l, &dest.join(rel), &substitute(text, vars))?;
+        if bp.exec.contains(rel) {
+            set_exec(&dest.join(rel))?;
+        }
     }
     Ok(())
 }
 
-pub fn blueprint_ls(_app: &App) -> Result<()> {
-    error::todo("blueprint ls")
+fn set_exec(path: &Path) -> Result<()> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("cannot make {} executable", path.display()))
 }
 
-pub fn blueprint_save(_app: &App, _a: &BlueprintSaveArgs) -> Result<()> {
-    error::todo("blueprint save")
+/// Write space blueprint `bp` into the new space folder `dest` (SPEC §9.3). The built-in `default` goes first;
+/// any other space blueprint then merges its space.toml into that, and adds rules.md and learnings.md (both
+/// substituted with `vars`) plus workflows/, hooks/ and blueprints/ (verbatim, exec bits kept).
+pub fn apply_space(
+    l: &BrainLock,
+    bp: &Blueprint,
+    dest: &Path,
+    vars: &[(&str, &str)],
+) -> Result<()> {
+    let base = builtin_bp("default").ok_or_else(|| {
+        anyhow!("built-in blueprint 'default' is missing; reinstall projectash")
+    })??;
+    apply(l, &base, dest, vars)?;
+    if bp.files == base.files {
+        return Ok(());
+    }
+    for (rel, text) in &bp.files {
+        let top = rel.components().next().and_then(|c| c.as_os_str().to_str());
+        let nested = rel.components().count() > 1;
+        let body = match top {
+            Some("space.toml") => {
+                let file = dest.join("space.toml");
+                let current = std::fs::read_to_string(&file)
+                    .with_context(|| format!("cannot read {}", file.display()))?;
+                let mut doc: DocumentMut = current
+                    .parse()
+                    .with_context(|| format!("invalid TOML in {}", file.display()))?;
+                let overlay: DocumentMut = substitute(text, vars).parse().with_context(|| {
+                    format!(
+                        "invalid space.toml in blueprint '{}'; fix its TOML",
+                        bp.name
+                    )
+                })?;
+                merge_toml(&mut doc, &overlay);
+                doc.to_string()
+            }
+            Some("rules.md" | "learnings.md") => substitute(text, vars),
+            Some("workflows" | "hooks" | "blueprints") if nested => text.clone(),
+            _ => continue,
+        };
+        let path = dest.join(rel);
+        brain::write(l, &path, &body)?;
+        if bp.exec.contains(rel) {
+            set_exec(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every blueprint from the space, global and built-in origins (unsorted; shadowing is marked later).
+fn collect(app: &App, inst: &Instance, space: Option<&Space>) -> Result<Vec<Listed>> {
+    let listed = |bp: Blueprint, origin| Listed {
+        name: bp.name,
+        kind: bp.kind,
+        origin,
+        description: bp.description,
+    };
+    let mut items = Vec::new();
+    for (origin, dir) in user_dirs(inst, space) {
+        let rd = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("cannot list {}", dir.display())),
+        };
+        let mut names: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(String::from))
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        names.sort();
+        for name in names {
+            match load(&name, &dir.join(&name)) {
+                Ok(bp) => items.push(listed(bp, origin)),
+                Err(e) => app.out.warn(&format!("skipping blueprint '{name}': {e:#}")),
+            }
+        }
+    }
+    for name in builtin_names() {
+        if let Some(bp) = builtin_bp(name) {
+            items.push(listed(bp?, Origin::Builtin));
+        }
+    }
+    Ok(items)
+}
+
+#[derive(Serialize)]
+struct LsRow {
+    #[serde(flatten)]
+    item: Listed,
+    shadowed: bool,
+}
+
+#[derive(Serialize)]
+struct LsJson {
+    blueprints: Vec<LsRow>,
+    next: String,
+}
+
+pub fn blueprint_ls(app: &App) -> Result<()> {
+    let inst = app.instance()?;
+    let space = app.loc()?.space.as_ref();
+    let rows = mark_shadowed(collect(app, inst, space)?);
+    let next = "projectash new NAME --blueprint B";
+    if app.out.json {
+        return app.out.json(&LsJson {
+            blueprints: rows
+                .into_iter()
+                .map(|(item, shadowed)| LsRow { item, shadowed })
+                .collect(),
+            next: next.into(),
+        });
+    }
+    for line in render_ls(&rows) {
+        app.out.say(&line);
+    }
+    app.out.next(next);
+    Ok(())
+}
+
+/// notes.md cut to its heading lines (outside code fences), with the project's own `# <project>` title turned
+/// back into `# {{name}}`.
+fn headings_only(notes: &str, project: &str) -> String {
+    let title = format!("# {project}");
+    let mut fence = false;
+    let mut out: Vec<&str> = Vec::new();
+    for line in notes.lines() {
+        if line.trim_start().starts_with("```") {
+            fence = !fence;
+        } else if !fence && line.starts_with('#') {
+            let line = line.trim_end();
+            out.push(if line == title { "# {{name}}" } else { line });
+        }
+    }
+    let mut text = out.join("\n\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text
+}
+
+/// blueprint.toml of a blueprint saved from project `p` (M4 §1).
+fn saved_toml(p: &Name, repos: &[&Name], date: chrono::NaiveDate) -> String {
+    let mut doc = DocumentMut::new();
+    doc["kind"] = toml_edit::value("project");
+    doc["description"] = toml_edit::value(format!("Saved from {p} on {date}"));
+    let arr: toml_edit::Array = repos.iter().map(|r| r.to_string()).collect();
+    doc["repos"] = toml_edit::value(arr);
+    doc["ask_repos"] = toml_edit::value(true);
+    doc["deps"] = toml_edit::value(false);
+    doc["branch"] = toml_edit::value("{{name}}");
+    doc["open"] = toml_edit::value(false);
+    doc.to_string()
+}
+
+fn read_text(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
+}
+
+pub fn blueprint_save(app: &App, a: &BlueprintSaveArgs) -> Result<()> {
+    let inst = app.instance()?;
+    let space = app.space()?;
+    let pname = app.project_name(a.from.as_ref())?;
+    let project = Project::load(space, &pname)?;
+    let dest = space.dir.join("blueprints").join(&*a.name);
+    let exists = || -> Result<()> {
+        if dest.exists() {
+            bail!(
+                "blueprint '{}' already exists in space {} ({}); pick another name or remove that folder",
+                a.name,
+                space.name,
+                paths::contract(&dest)
+            );
+        }
+        Ok(())
+    };
+    exists()?;
+    let l = lock::brain(&inst.root)?;
+    exists()?;
+    let repos: Vec<&Name> = project.cfg.repos.keys().collect();
+    let today = chrono::Local::now().date_naive();
+    brain::write(
+        &l,
+        &dest.join("blueprint.toml"),
+        &saved_toml(&pname, &repos, today),
+    )?;
+    let rules = project.dir.join("rules.md");
+    if rules.is_file() {
+        brain::write(&l, &dest.join("rules.md"), &read_text(&rules)?)?;
+    }
+    let notes = project.dir.join("notes.md");
+    if notes.is_file() {
+        let text = headings_only(&read_text(&notes)?, &pname);
+        brain::write(&l, &dest.join("notes.md"), &text)?;
+    }
+    let workflows = project.dir.join("workflows");
+    if workflows.is_dir() {
+        let (files, exec) = read_tree(&workflows)?;
+        for (rel, text) in files {
+            let path = dest.join("workflows").join(&rel);
+            brain::write(&l, &path, &text)?;
+            if exec.contains(&rel) {
+                set_exec(&path)?;
+            }
+        }
+    }
+    brain::commit(
+        &l,
+        inst,
+        &format!("blueprint({}): save from {pname}", a.name),
+    )?;
+    app.out.say(&format!(
+        "saved blueprint {} from {pname} ({} repo{}) in {}",
+        a.name,
+        repos.len(),
+        if repos.len() == 1 { "" } else { "s" },
+        paths::contract(&dest)
+    ));
+    app.out
+        .next(&format!("projectash new NAME2 --blueprint {}", a.name));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -263,6 +578,7 @@ mod tests {
             kind: "project".into(),
             description: String::new(),
             files: Vec::new(),
+            exec: BTreeSet::new(),
             toml: toml::Table::new(),
         };
         assert!(bp.repos().unwrap().is_empty());
@@ -296,5 +612,74 @@ mod tests {
             .map(|(_, t)| t.as_str())
             .unwrap();
         assert!(notes.contains("{{pr_title}}"));
+    }
+
+    fn user_bp(dir: &Path, desc: &str) {
+        std::fs::create_dir_all(dir.join("workflows")).unwrap();
+        std::fs::write(
+            dir.join("blueprint.toml"),
+            format!("kind = \"project\"\ndescription = \"{desc}\"\n"),
+        )
+        .unwrap();
+        let script = dir.join("workflows/run.sh");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn find_lookup_order_space_global_builtin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inst = Instance {
+            name: "main".parse().unwrap(),
+            root: tmp.path().join("brain"),
+            cfg: toml::from_str("name = \"main\"").unwrap(),
+        };
+        let sp = Space {
+            name: "s".parse().unwrap(),
+            dir: inst.root.join("spaces/s"),
+            root: tmp.path().join("code"),
+            cfg: toml::from_str("root = \"~/code\"").unwrap(),
+        };
+        let desc = |space| find(&inst, space, "fix").unwrap().description;
+        assert_eq!(desc(Some(&sp)), builtin("fix").description);
+        user_bp(&inst.root.join("global/blueprints/fix"), "global");
+        assert_eq!(desc(Some(&sp)), "global");
+        user_bp(&sp.dir.join("blueprints/fix"), "space");
+        assert_eq!(desc(Some(&sp)), "space");
+        assert_eq!(desc(None), "global");
+        let bp = find(&inst, Some(&sp), "fix").unwrap();
+        assert!(bp.exec.contains(Path::new("workflows/run.sh")));
+        assert!(!bp.exec.contains(Path::new("blueprint.toml")));
+        let path = sp.dir.join("blueprints/fix").display().to_string();
+        assert_eq!(find(&inst, None, &path).unwrap().description, "space");
+        let e = find(&inst, None, "nope").unwrap_err();
+        assert_eq!(error::exit_code(&e), 2);
+        assert!(is_path("./x") && is_path("~/x") && is_path("a/b") && !is_path("fix"));
+    }
+
+    #[test]
+    fn headings_only_keeps_heading_lines() {
+        let notes = "# fix-login\n\nFix in web\n\n## Status\nall good\n```\n# not a heading\n```\n## Next steps  \n- x\n";
+        assert_eq!(
+            headings_only(notes, "fix-login"),
+            "# {{name}}\n\n## Status\n\n## Next steps\n"
+        );
+        assert_eq!(headings_only("plain\n", "p"), "");
+    }
+
+    #[test]
+    fn saved_toml_fields() {
+        let p: Name = "fix-login".parse().unwrap();
+        let web: Name = "web".parse().unwrap();
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        insta::assert_snapshot!(saved_toml(&p, &[&web], date), @r#"
+        kind = "project"
+        description = "Saved from fix-login on 2026-12-02"
+        repos = ["web"]
+        ask_repos = true
+        deps = false
+        branch = "{{name}}"
+        open = false
+        "#);
     }
 }

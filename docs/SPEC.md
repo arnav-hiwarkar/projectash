@@ -448,7 +448,7 @@ open = true
 
 Optional files: notes.md, rules.md, workflows/.
 
-Space blueprint (kind = "space"): files space.toml (merged; may include repos, prefix, hooks), rules.md, learnings.md, workflows/, hooks/, blueprints/. One folder recreates a whole setup.
+Space blueprint (kind = "space"): files space.toml (merged into the built-in default's, key by key; may include repos, prefix, hooks), rules.md, learnings.md, workflows/, hooks/, blueprints/. space.toml, rules.md and learnings.md are substituted; the folders are copied verbatim with exec bits kept, so nested blueprints keep their {{…}}. One folder recreates a whole setup.
 
 Repo blueprint (kind = "repo", visibility = "private"): files/… becomes the initial repo content; an optional repo.toml is merged into the space's [repos.<name>]; optional rules.md seeds the repo layer.
 
