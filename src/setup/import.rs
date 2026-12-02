@@ -50,11 +50,15 @@ pub fn run(app: &App, a: &RepoImportArgs) -> Result<()> {
         } else if reqs.iter().any(|r| r.name == name) {
             skipped.push(format!("{folder} (same name as another folder: {name})"));
         } else {
+            // A partial or shallow clone lacks objects, so it can't lend them: clone from the URL instead,
+            // and keep a partial source partial.
+            let partial = is_partial(sub);
+            let borrow = !partial && !is_shallow(sub);
             reqs.push(MirrorReq {
                 name,
                 url,
-                partial: false,
-                reference: Some(sub.clone()),
+                partial,
+                reference: borrow.then(|| sub.clone()),
             });
         }
     }
@@ -67,10 +71,30 @@ pub fn run(app: &App, a: &RepoImportArgs) -> Result<()> {
             space::plural(reqs.len(), "repo"),
             paths::contract(&space.root.join("repos"))
         ));
-        for ((name, res), req) in space::ensure_mirrors(app, space, &reqs)
-            .into_iter()
-            .zip(&reqs)
-        {
+        let out = &app.out;
+        let results = git::par_map(&reqs, |r| {
+            let mirror = space.mirror(&r.name);
+            let res = space::ensure_one(out, r, &mirror).or_else(|e| {
+                if r.reference.is_none() {
+                    return Err(e);
+                }
+                // Safety net: the old clone couldn't lend every object; clone from the URL alone.
+                out.warn(&format!(
+                    "{}: cloning with objects from the old clone failed ({}); retrying from the URL",
+                    r.name,
+                    git::first_line(&e)
+                ));
+                let plain = MirrorReq {
+                    name: r.name.clone(),
+                    url: r.url.clone(),
+                    partial: r.partial,
+                    reference: None,
+                };
+                space::ensure_one(out, &plain, &mirror)
+            });
+            (r.name.clone(), res)
+        });
+        for ((name, res), req) in results.into_iter().zip(&reqs) {
             match res {
                 Ok(default) => ok.push((
                     name,
@@ -78,7 +102,7 @@ pub fn run(app: &App, a: &RepoImportArgs) -> Result<()> {
                         url: req.url.clone(),
                         default,
                         deps: Vec::new(),
-                        partial: false,
+                        partial: req.partial,
                         submodules: true,
                     },
                 )),
@@ -169,6 +193,17 @@ fn import_dir(cwd: &Path, raw: &str) -> Result<PathBuf> {
             "{raw} is not a folder; pass the folder that holds your existing clones"
         ))),
     }
+}
+
+/// A partial clone (`--filter=…`): origin is a promisor remote or `extensions.partialClone` is set.
+fn is_partial(sub: &Path) -> bool {
+    let get = |k: &str| git::run(sub, ["config", "--get", k]).unwrap_or_default();
+    get("remote.origin.promisor") == "true" || !get("extensions.partialClone").is_empty()
+}
+
+/// A shallow clone (`--depth …`).
+fn is_shallow(sub: &Path) -> bool {
+    git::run(sub, ["rev-parse", "--is-shallow-repository"]).is_ok_and(|s| s == "true")
 }
 
 /// A clone's origin URL as the mirror should see it: a relative local path is resolved against the clone.
