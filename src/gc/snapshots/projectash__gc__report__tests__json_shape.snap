@@ -1,0 +1,31 @@
+---
+source: src/gc/report.rs
+expression: "serde_json::to_string_pretty(&r).unwrap()"
+---
+{
+  "merged": [
+    "login"
+  ],
+  "stale": [
+    "old"
+  ],
+  "branches": [
+    {
+      "mirror": "web",
+      "branch": "ash/login",
+      "reason": "merged"
+    }
+  ],
+  "disk": [
+    {
+      "path": "work/login",
+      "bytes": 4096,
+      "big": [
+        [
+          "web/target",
+          2048
+        ]
+      ]
+    }
+  ]
+}
