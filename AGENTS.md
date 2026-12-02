@@ -72,6 +72,8 @@ what it depends on, and its done predicate. Rules that keep packets independent:
   (e.g. `m2a-workspaces`, `p-context-render`, `docs-plan-m3`). Never commit to main directly.
 - Small PRs, one change each. Open them ready for review. Rebase on origin/main before pushing; never force-push main.
 - No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, PR titles or bodies.
+- After opening a PR, enable auto-merge: `gh pr merge <n> --auto --squash --delete-branch --body ''`. GitHub merges it
+  once lint, test and build-minimal pass (required checks on main).
 - The merge captain agent owns main: it rebases open PRs, resolves mechanical conflicts (Cargo.lock: take main's and
   re-run `cargo check`; builtin.rs/dispatch: keep both sides), merges green PRs in dependency order (squash), and
   if main goes red it fixes or reverts first, before anything else merges.
