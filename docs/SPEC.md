@@ -622,7 +622,7 @@ Long operations run on a worker thread with a progress line; the UI never freeze
 projectash shell-init zsh|bash|fish prints:
 a pa function (name from views.shortcut) that forwards to projectash, plus pa cd [NAME], which cds into a workspace (or the space root);
 completion for commands and flags (from clap_complete), wired to the pa function too. (Completing project and repo names is in §20.)
-Users add eval "$(projectash shell-init zsh)" to their rc file; setup offers to do it.
+Users add eval "$(projectash shell-init zsh)" to their rc file; setup prints that line (it never edits the rc file).
 completions SHELL prints the static completion script, for packagers.
 prompt prints artcraft/hardware-encoding inside a workspace (nothing anywhere else) in under 5 ms: it only walks up directories and reads one TOML, with no git calls. Works as a starship custom module.
 guide [concepts|worktrees|memory|blueprints|agents|views] prints embedded markdown guides (the same text as docs/guide/*.md). Agents can read these too.
