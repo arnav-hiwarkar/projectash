@@ -334,7 +334,7 @@ Order the project's repos topologically by deps (libs before apps). Cycles are a
 For each repo whose base moved:
 Dirty: with --autostash / update.autostash, use git's --autostash; otherwise stop with exit 3 and list the dirty files.
 Run git rebase origin/<base> (or git merge origin/<base> with --merge / strategy = "merge").
-On conflict: write .projectash/update.toml (strategy, the repo it stopped in, repos remaining, repos done) and exit 4, printing:
+On conflict: write .projectash/update.toml (strategy, autostash, the repo it stopped in as current, and the repos remaining, done, unchanged and skipped) and exit 4, printing:
 effectcraft: conflict in src/render/blur.rs
 fix it, then: pa update --continue   (or --skip this repo, or --abort)
 --continue runs git rebase --continue (or commits the merge) in the paused repo, then continues with the rest. --skip aborts that repo's rebase and moves on. --abort aborts the current repo; repos already done stay updated, and it says so.

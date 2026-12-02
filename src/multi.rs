@@ -1,7 +1,9 @@
 //! Across repos: review, fork, run, push, pr (SPEC §8). Owner: M5.
 
 mod fmt;
+mod lease;
 mod prblock;
+mod push;
 mod run;
 mod topo;
 #[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
@@ -10,6 +12,10 @@ pub use fmt::{RunResult, any_failed, fork_name, header, render_summary, review_n
 pub use prblock::{BEGIN, END, block, body, title, with_block};
 #[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
 pub use topo::{cycle_message, find_cycle, order, topo, with_deps};
+
+pub use lease::{lease_record, lease_take};
+#[allow(unused_imports)] // packet pr calls these
+pub use push::{PushAction, PushResult, push_action, push_repos};
 
 use anyhow::Result;
 
@@ -29,8 +35,8 @@ pub fn run(app: &App, a: &RunArgs) -> Result<()> {
     run::run(app, a)
 }
 
-pub fn push(_app: &App, _a: &PushArgs) -> Result<()> {
-    error::todo("push")
+pub fn push(app: &App, a: &PushArgs) -> Result<()> {
+    push::push(app, a)
 }
 
 pub fn pr(_app: &App, _a: &PrArgs) -> Result<()> {
