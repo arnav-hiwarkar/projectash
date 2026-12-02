@@ -13,6 +13,7 @@ mod cli {
     mod setup;
     mod shell;
     mod space;
+    mod starter;
     mod triage;
     mod ui;
     mod update;
