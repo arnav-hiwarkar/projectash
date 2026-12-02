@@ -31,6 +31,11 @@ static FILES: &[(&str, &str)] = &[
 
     // M3 memory
     ("memory/triage.md", include_str!("builtin/memory/triage.md")),
+    ("brain/global/workflows/extract-to-shared/SKILL.md", include_str!("builtin/workflows/extract-to-shared/SKILL.md")),
+    ("brain/global/workflows/review-pr/SKILL.md", include_str!("builtin/workflows/review-pr/SKILL.md")),
+    ("brain/global/workflows/start-session/SKILL.md", include_str!("builtin/workflows/start-session/SKILL.md")),
+    ("brain/global/workflows/triage/SKILL.md", include_str!("builtin/workflows/triage/SKILL.md")),
+    ("brain/global/workflows/wrap-up/SKILL.md", include_str!("builtin/workflows/wrap-up/SKILL.md")),
 
     // M4 repo blueprints
 

@@ -267,9 +267,64 @@ pub fn init(app: &App, a: &InitArgs) -> Result<()> {
         (None, false) => "main".parse().map_err(|e: String| anyhow!(e))?,
     };
     let complete = has_toml && is_complete_brain(&path)?;
-    if complete && let Some(n) = registered_at(&app.user, &path.canonicalize()?) {
+    // Every starter file not yet on disk, written under the lock; returns their paths relative to the brain.
+    let write_missing = |lock: &BrainLock, root: &Path| -> Result<Vec<String>> {
+        // projectash.toml first: a folder holding it is what a re-run recognises as a brain to finish.
+        let mut files: Vec<_> = builtin::dir("brain").collect();
+        files.sort_by_key(|(rel, _)| *rel != "projectash.toml");
+        let mut added = Vec::new();
+        for (rel, text) in files {
+            let rel = if rel == "gitattributes" {
+                ".gitattributes"
+            } else {
+                rel
+            };
+            let dest = root.join(rel);
+            if dest.symlink_metadata().is_err() {
+                write(lock, &dest, &text.replace("{{name}}", &name))?;
+                added.push(rel.to_string());
+            }
+        }
+        Ok(added)
+    };
+    let mut added = 0;
+    if complete {
+        // An existing brain: add starter files it lacks (e.g. workflows shipped later), never overwrite.
+        let root = path
+            .canonicalize()
+            .with_context(|| format!("cannot resolve {shown}"))?;
+        let lock = lock::brain(&root)?;
+        check_no_op_in_progress(&root)?;
+        let new = write_missing(&lock, &root)?;
+        let inst = Instance::load(name.clone(), root.clone())?;
+        if !new.is_empty() && inst.cfg.git.autocommit {
+            // Commit only the new files, leaving anything else the user has staged or changed alone.
+            git::run(
+                &root,
+                ["add", "--"]
+                    .into_iter()
+                    .chain(new.iter().map(String::as_str)),
+            )?;
+            let msg = format!("init({name}): add starter files");
+            let args = ["commit", "-q", "-m", msg.as_str(), "--"];
+            git::run(
+                &root,
+                args.into_iter().chain(new.iter().map(String::as_str)),
+            )?;
+        }
+        added = new.len();
+    }
+    let say_added = |shown: &str| {
         app.out
-            .say(&format!("brain {shown} already registered as {n}"));
+            .say(&format!("added {added} starter files to {shown}"))
+    };
+    if complete && let Some(n) = registered_at(&app.user, &path.canonicalize()?) {
+        if added > 0 {
+            say_added(&shown);
+        } else {
+            app.out
+                .say(&format!("brain {shown} already registered as {n}"));
+        }
         return Ok(());
     }
     if let Some(p) = app.user.instances.get(&name) {
@@ -288,19 +343,7 @@ pub fn init(app: &App, a: &InitArgs) -> Result<()> {
             .canonicalize()
             .with_context(|| format!("cannot resolve {shown}"))?;
         let lock = lock::brain(&root)?;
-        // projectash.toml first: a folder holding it is what a re-run recognises as a brain to finish.
-        let mut files: Vec<_> = builtin::dir("brain").collect();
-        files.sort_by_key(|(rel, _)| *rel != "projectash.toml");
-        for (rel, text) in files {
-            let dest = root.join(if rel == "gitattributes" {
-                ".gitattributes"
-            } else {
-                rel
-            });
-            if !dest.exists() {
-                write(&lock, &dest, &text.replace("{{name}}", &name))?;
-            }
-        }
+        write_missing(&lock, &root)?;
         let claude = root.join("CLAUDE.md");
         if claude.symlink_metadata().is_err() {
             // Relative, so the brain works on any machine (SPEC §16.3).
@@ -322,12 +365,17 @@ pub fn init(app: &App, a: &InitArgs) -> Result<()> {
         None => register(user, doc, &name, &root).map(|()| None),
     })?;
     match (complete, already) {
+        (true, Some(_)) if added > 0 => say_added(&shown),
         (true, Some(n)) => app
             .out
             .say(&format!("brain {shown} already registered as {n}")),
-        (true, None) => app
-            .out
-            .say(&format!("registered brain {shown} (instance {name})")),
+        (true, None) => {
+            app.out
+                .say(&format!("registered brain {shown} (instance {name})"));
+            if added > 0 {
+                say_added(&shown);
+            }
+        }
         (false, _) => app
             .out
             .say(&format!("created brain {shown} (instance {name})")),
