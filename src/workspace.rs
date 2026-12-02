@@ -1,8 +1,8 @@
 //! Projects and workspaces (SPEC §7.2-§7.6, §10.2). Owner: M2.
 
 mod cmdline;
-mod drop;
 mod done;
+mod drop;
 mod overview;
 mod refresh;
 mod spawn;

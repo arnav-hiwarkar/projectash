@@ -7,8 +7,8 @@ mod cli {
     mod core;
     mod create;
     mod doctor;
-    mod drop;
     mod done;
+    mod drop;
     mod examples;
     mod guide;
     mod import;
