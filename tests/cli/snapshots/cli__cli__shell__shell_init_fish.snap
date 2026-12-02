@@ -8,8 +8,8 @@ function __fish_projectash_global_optspecs
     string join \n i/instance= s/space= q/quiet y/yes json no-fetch C= h/help V/version
 end
 ...
+complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from repo" -f -a "import" -d 'Register existing clones and bring their memory in'
+complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from repo" -f -a "create" -d 'Spawn a brand-new GitHub repo'
+complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from blueprint" -f -a "ls" -d 'List blueprints'
 complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from blueprint" -f -a "save" -d 'Capture a project as a blueprint'
-complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from schedule" -f -a "on" -d 'Turn background sync on'
-complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from schedule" -f -a "off" -d 'Turn background sync off'
-complete -c projectash -n "__fish_projectash_using_subcommand help; and __fish_seen_subcommand_from schedule" -f -a "status" -d 'Show background sync status'
 complete -c pa -w projectash

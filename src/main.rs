@@ -23,7 +23,6 @@ mod model;
 mod multi;
 mod out;
 mod paths;
-mod schedule;
 mod setup;
 mod shell;
 mod space;
@@ -38,7 +37,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use cli::{BlueprintCmd, Cli, Cmd, InstanceCmd, RepoCmd, ScheduleCmd, SpaceCmd};
+use cli::{BlueprintCmd, Cli, Cmd, InstanceCmd, RepoCmd, SpaceCmd};
 use locate::App;
 
 fn main() -> ExitCode {
@@ -136,10 +135,5 @@ fn dispatch(app: &App, cmd: Option<Cmd>) -> Result<()> {
         Cmd::Guide(a) => shell::guide(app, &a),
         Cmd::Doctor(a) => doctor::doctor(app, &a),
         Cmd::Gc(a) => gc::gc(app, &a),
-        Cmd::Schedule(c) => match c {
-            ScheduleCmd::On(a) => schedule::schedule_on(app, &a),
-            ScheduleCmd::Off => schedule::schedule_off(app),
-            ScheduleCmd::Status => schedule::schedule_status(app),
-        },
     }
 }

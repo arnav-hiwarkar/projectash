@@ -226,7 +226,7 @@ where
 
 // ---- Mirrors (SPEC §7.1) ----
 
-const MIRROR_CONFIG: [(&str, &str); 3] = [
+pub const MIRROR_CONFIG: [(&str, &str); 3] = [
     ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
     ("fetch.prune", "true"),
     ("core.logAllRefUpdates", "true"),
