@@ -2,6 +2,7 @@
 
 mod fmt;
 mod lease;
+mod pr;
 mod prblock;
 mod push;
 mod run;
@@ -39,6 +40,6 @@ pub fn push(app: &App, a: &PushArgs) -> Result<()> {
     push::push(app, a)
 }
 
-pub fn pr(_app: &App, _a: &PrArgs) -> Result<()> {
-    error::todo("pr")
+pub fn pr(app: &App, a: &PrArgs) -> Result<()> {
+    pr::pr(app, a)
 }
