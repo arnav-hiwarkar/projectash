@@ -9,8 +9,7 @@ pub use resume::{Resume, render_resume, repo_bullet, warnings};
 #[allow(unused_imports)] // until the M3 learn/note wiring calls them
 pub use text::{check_learning, check_secret, known_in, looks_secret, normalize};
 mod recall;
-#[allow(unused_imports)] // until the recall command calls them
-pub use recall::{Hit, Source, rank, render_hits, search};
+mod recall_cmd;
 
 use anyhow::{Context, Result};
 
@@ -22,8 +21,8 @@ pub fn learn(_app: &App, _a: &LearnArgs) -> Result<()> {
     error::todo("learn")
 }
 
-pub fn recall(_app: &App, _a: &RecallArgs) -> Result<()> {
-    error::todo("recall")
+pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
+    recall_cmd::recall(app, a)
 }
 
 pub fn resume(_app: &App, _a: &ResumeArgs) -> Result<()> {
