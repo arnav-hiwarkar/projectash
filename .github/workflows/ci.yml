@@ -1,8 +1,6 @@
 name: ci
+# PRs only, Linux only. main is kept green by merging green PRs; macOS is tested locally by agents.
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['docs/**', '**.md']
   pull_request:
     paths-ignore: ['docs/**', '**.md']
 concurrency:
@@ -12,22 +10,32 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        # PRs: Linux only (macOS runners queue for minutes; agents already test on macOS locally).
-        # main: both.
-        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+  lint:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: git config --global user.name ci && git config --global user.email ci@example.com && git config --global init.defaultBranch main
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --all-features -- -D warnings
-      - run: cargo test --all-features
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - run: git config --global user.name ci && git config --global user.email ci@example.com && git config --global init.defaultBranch main
+      - run: cargo nextest run --all-features --no-fail-fast
+      - run: cargo test --doc --all-features
+  build-minimal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --no-default-features
