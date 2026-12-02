@@ -75,9 +75,10 @@ pub fn workspace(space: &Name, project: &Name) -> Result<WorkspaceLock> {
     })
 }
 
-/// `config.lock` next to the user config file. Re-read the config after taking it.
-pub fn config(user_path: &Path) -> Result<ConfigLock> {
-    let path = user_path.with_file_name("config.lock");
+/// `config.lock` next to the user config file, held around every user-config write.
+/// Re-read the config after taking it.
+pub fn config() -> Result<ConfigLock> {
+    let path = paths::config_file()?.with_file_name("config.lock");
     Ok(ConfigLock {
         _file: take(&path)?,
         path,
@@ -97,9 +98,9 @@ mod tests {
         drop(held);
         assert!(other.try_lock().is_ok());
 
-        let cfg = config(&dir.path().join("cfg/config.toml")).unwrap();
-        assert_eq!(cfg.path, dir.path().join("cfg/config.lock"));
-        let other = File::open(&cfg.path).unwrap();
+        let ws = take(&dir.path().join("locks/s-p.lock")).unwrap();
+        let other = File::open(dir.path().join("locks/s-p.lock")).unwrap();
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(ws);
     }
 }

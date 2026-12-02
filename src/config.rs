@@ -316,9 +316,14 @@ pub struct ProjectConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectRepo {
+    /// Remote branch name.
     pub base: String,
+    /// Resolved at claim time.
+    #[serde(default)]
+    pub branch: String,
+    /// The PR number, for review projects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
+    pub pr: Option<u64>,
 }
 
 /// `<workspace>/.projectash/workspace.toml` (§4.6).
@@ -403,7 +408,7 @@ mod tests {
             toml::from_str("name = \"p\"\ncreated = \"2026-12-02\"\nforked_from = \"\"\n[repos]\na = { base = \"main\" }\n")
                 .unwrap();
         assert!(p.forked_from.is_none());
-        assert!(p.repos["a"].branch.is_none());
+        assert!(p.repos["a"].pr.is_none());
 
         assert!(toml::from_str::<UserConfig>("[instances]\n\"Bad\" = \"~/x\"\n").is_err());
     }

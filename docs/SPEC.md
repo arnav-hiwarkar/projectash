@@ -578,7 +578,7 @@ hardware-encoding · artcraft · feature · 6d · notes updated 1d ago
  blur-edge                fix        1      1   clean  ✓ merged     2d   → done
  review-effectcraft-412   review     1      0   clean  —            21d  stale
 
---names prints names only (used by shell completion). --stale shows only stale or merged projects.
+--names prints names only (used by shell completion). --stale shows only stale or merged projects. ls and board never touch the network: PR state comes from a cache in $XDG_STATE_HOME/projectash/prs.json that status, sync and done refresh.
 
 11.4 board
 artcraft   ~/Projects/artCraft   synced 12m ago   8 repos
@@ -736,12 +736,12 @@ Each milestone ends green (fmt, clippy, tests, --no-default-features build) and 
 	Milestone	Contents
 M0	Skeleton	clap tree with every command (unimplemented → "not yet implemented", exit 1), config, init (brain skeleton incl. .gitattributes), instance, context detection, ask, lock, output/style helpers, prompt, test harness
 M1	Spaces & mirrors	space new/ls (built-in default blueprint), bare mirrors, repo add/ls/rm, sync (fetch, prune, state), save
-M2	Projects & worktrees	new (built-in project blueprints, prompts), open (+rebuild), add, drop, main, path, ls, status, done (+merged detection), rename, hooks (+trust), context (+explain). Start dogfooding.
+M2	Projects & worktrees	M2a: new (built-in project blueprints, prompts), open (+rebuild), add, path, context (+explain). M2b: status, ls, done (+merged detection), main, sync refresh. Start dogfooding. (drop and rename moved to M5; hooks + trust to M7.)
 M3	Memory	learn (dedupe, secret guard), note, recall, resume, triage, log, brain AGENTS.md, built-in workflows, budgets
 M4	Setup & spawning	setup (+--from), repo import, repo create, user blueprints (all kinds, path blueprints), blueprint ls/save
-M5	Across repos	update (state machine, continue/skip/abort, dependency order, diverged), push, pr (managed block), run, fork, review
+M5	Across repos	update (state machine, continue/skip/abort, dependency order, diverged), push, pr (managed block), run, fork, review, drop, rename
 M6	Views & shell	no-argument summary, board, --json everywhere (+docs/json.md), shell-init, completions, guide, name suggestions
-M7	Maintenance	doctor --fix, gc, schedule
+M7	Maintenance	hooks (+trust), doctor --fix, gc, schedule
 M8	Dashboard	ui (Projects, Inbox, Knowledge tabs; every action; CLI footer)
 M9	Ship	README from §18, guides, install script, release workflow, Homebrew tap, examples/artcraft/ space blueprint
 18. Playbooks (acceptance tests in prose)

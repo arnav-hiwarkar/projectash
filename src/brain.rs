@@ -22,9 +22,24 @@ pub fn write(_lock: &BrainLock, path: &Path, text: &str) -> Result<()> {
 }
 
 /// `git add -A`, then commit if anything is staged. No-op when git.autocommit = false.
+/// Refuses while the brain has a rebase or merge in progress.
 pub fn commit(_lock: &BrainLock, inst: &Instance, msg: &str) -> Result<bool> {
     if !inst.cfg.git.autocommit {
         return Ok(false);
+    }
+    let git_dir = inst.root.join(".git");
+    for (marker, op) in [
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("MERGE_HEAD", "merge"),
+    ] {
+        if git_dir.join(marker).exists() {
+            bail!(
+                "the brain {} has a {op} in progress; finish it (git -C {} {op} --continue) or abort it, then retry",
+                paths::contract(&inst.root),
+                inst.root.display()
+            );
+        }
     }
     git::run(&inst.root, ["add", "-A"])?;
     if git::ok(&inst.root, ["diff", "--cached", "--quiet"])? {
@@ -39,7 +54,7 @@ fn edit_user<R>(
     app: &App,
     f: impl FnOnce(&UserConfig, &mut toml_edit::DocumentMut) -> Result<R>,
 ) -> Result<R> {
-    let _lock = lock::config(&app.user_path)?;
+    let _lock = lock::config()?;
     let user: UserConfig = if app.user_path.exists() {
         config::read(&app.user_path)?
     } else {
@@ -296,4 +311,29 @@ pub fn instance_add(app: &App, a: &InstanceAddArgs) -> Result<()> {
 
 pub fn save(_app: &App, _a: &SaveArgs) -> Result<()> {
     error::todo("save")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commit_stages_everything_and_refuses_mid_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git::run(&root, ["init", "-q", "-b", "main"]).unwrap();
+        git::run(&root, ["config", "user.name", "t"]).unwrap();
+        git::run(&root, ["config", "user.email", "t@t"]).unwrap();
+        std::fs::write(root.join("projectash.toml"), "name = \"main\"\n").unwrap();
+        let inst = Instance::load("main".parse().unwrap(), root.clone()).unwrap();
+        let lock = lock::brain(&root).unwrap();
+        write(&lock, &root.join("global/rules.md"), "# Rules\n").unwrap();
+        assert!(commit(&lock, &inst, "init(main): create brain").unwrap());
+        assert!(!commit(&lock, &inst, "nothing").unwrap());
+
+        std::fs::write(root.join(".git/MERGE_HEAD"), "x\n").unwrap();
+        std::fs::write(root.join("inbox.md"), "# Inbox\n").unwrap();
+        let e = commit(&lock, &inst, "note").unwrap_err().to_string();
+        assert!(e.contains("has a merge in progress"), "{e}");
+    }
 }

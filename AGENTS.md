@@ -38,11 +38,27 @@ Integration tests (tests/) run the real binary in temp dirs: HOME, XDG_*, PROJEC
 remotes are local bare repos (file://), a stub `gh` first on PATH. Never touch the network or the real home.
 Shared helpers live in `tests/common/mod.rs`; reuse them.
 
-## Local dev on this machine (keep it light)
-Several agents share one laptop. Always build with the shared target dir and a job cap:
+## Local dev on this machine (parallel, but within limits)
+This Mac (10 cores, 24 GB, shared with other apps) runs several agents at once. Limits, enforced by the orchestrator
+and the 10-minute watchdog:
+- At most 5 implementer agents at once, each in its own git worktree and branch, owning the files its packet lists.
+- Each worktree builds in its own APFS clone of the warm shared target dir, with 3 jobs:
 
-    export CARGO_TARGET_DIR=/Users/ash/Projects/.projectash-target CARGO_BUILD_JOBS=4
+      cp -cR /Users/ash/Projects/.projectash-target /Users/ash/Projects/.projectash-target-<packet>  # once, instant
+      export CARGO_TARGET_DIR=/Users/ash/Projects/.projectash-target-<packet> CARGO_BUILD_JOBS=3
 
-- Iterate with `cargo check` and targeted tests (`cargo test --test <file>` or a name filter).
+  Delete your clone when your PR merges. Agents working in the main checkout use the shared dir (set by an
+  untracked .cargo/config.toml at the repo root).
+- Load average over 14 or free+inactive memory under 3 GB: the orchestrator starts no new builds until it drops.
+- Iterate with `cargo check` and targeted tests (`cargo test --test cli <filter>` or `cargo test --lib <filter>`).
 - Before handing back, run once: `cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features`.
-- `cargo build --no-default-features` and the macOS+Linux matrix run on GitHub Actions; don't run release builds locally.
+- `cargo build --no-default-features` and the macOS+Linux matrix run on GitHub Actions; never build release locally.
+
+## Parallel work
+Work is cut into packets (docs/plan/queue.md): each names its owned files, the shared-file edits it may make,
+what it depends on, and its done predicate. Rules that keep packets independent:
+- Pure logic (renderers, parsers, graph ordering, substitution, guards) goes in its own module with unit tests and
+  takes plain data in, so it can be built before the gathering/wiring code that feeds it exists.
+- Edit only files your packet owns. A one-line `mod x;` or dispatch line in a shared file is fine; anything bigger
+  in a shared file goes back to the orchestrator as a note in your PR.
+- Rebase on origin/main before opening the PR; the orchestrator merges in dependency order once CI is green.

@@ -27,13 +27,14 @@ fn show(args: &[OsString]) -> String {
 
 /// Repo-local variables a git hook exports. Cleared so a call made from inside a hook can't act on the
 /// caller's repo; credentials and user config stay.
-const REPO_ENV: [&str; 7] = [
+const REPO_ENV: [&str; 8] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
     "GIT_PREFIX",
 ];
 
@@ -105,7 +106,7 @@ where
 
 /// Exit status and raw stdout, so a predicate can tell "no" from "git failed" (stderr is dropped).
 /// Errors only when git can't run.
-pub fn status<I, S>(cwd: &Path, args: I) -> Result<(bool, Vec<u8>)>
+pub fn raw<I, S>(cwd: &Path, args: I) -> Result<(bool, Vec<u8>)>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -173,7 +174,7 @@ mod tests {
         assert!(e.starts_with("git rev-parse nope failed in "), "{e}");
         let h = run_input(dir.path(), ["hash-object", "--stdin"], "hi\n").unwrap();
         assert_eq!(h.len(), 40);
-        let (yes, out) = status(dir.path(), ["rev-parse", "--is-inside-work-tree"]).unwrap();
+        let (yes, out) = raw(dir.path(), ["rev-parse", "--is-inside-work-tree"]).unwrap();
         assert!(yes);
         assert_eq!(out, b"true\n");
     }
