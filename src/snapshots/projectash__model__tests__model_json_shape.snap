@@ -1,0 +1,44 @@
+---
+source: src/model.rs
+expression: "serde_json::to_string_pretty(&s).unwrap()"
+---
+{
+  "space": "artcraft",
+  "name": "fix-login",
+  "blueprint": "fix",
+  "created": "2026-02-27",
+  "touched": "2026-03-01T12:00:00Z",
+  "notes_updated": null,
+  "repos": [
+    {
+      "repo": "web",
+      "path": "/code/work/fix-login/web",
+      "present": true,
+      "branch": "ash/fix-login",
+      "tip": "abc1234",
+      "base": "main",
+      "ahead": 2,
+      "behind": 0,
+      "unpushed": null,
+      "local_only": 2,
+      "dirty": 1,
+      "diverged": false,
+      "merged": false,
+      "op": "cherry-pick",
+      "pr": {
+        "number": 7,
+        "url": "https://github.com/o/web/pull/7",
+        "state": "draft",
+        "checks": "pending",
+        "head_oid": "abc1234"
+      }
+    }
+  ],
+  "issues": [
+    "ENG-1"
+  ],
+  "inbox": 0,
+  "update_paused": "web",
+  "stale": false,
+  "merged": false
+}

@@ -1,5 +1,7 @@
 //! Views: status, ls, board and the no-argument summary (SPEC §11). Owners: M2, M6.
 
+pub mod fmt;
+
 use anyhow::{Result, bail};
 
 use crate::cli::{BoardArgs, LsArgs};
