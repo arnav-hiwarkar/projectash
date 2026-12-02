@@ -1,0 +1,111 @@
+---
+source: src/memory/resume.rs
+expression: "serde_json::to_string_pretty(&full()).unwrap()"
+---
+{
+  "project": {
+    "space": "artcraft",
+    "name": "fix-login",
+    "blueprint": "fix",
+    "created": "2026-03-07",
+    "touched": "2026-03-10T12:00:00Z",
+    "notes_updated": "2026-03-10T09:00:00Z",
+    "repos": [
+      {
+        "repo": "web",
+        "path": "/code/work/fix-login/web",
+        "present": true,
+        "branch": "ash/fix-login",
+        "tip": "abc1234",
+        "base": "main",
+        "ahead": 2,
+        "behind": 0,
+        "unpushed": null,
+        "local_only": 0,
+        "dirty": 1,
+        "diverged": false,
+        "merged": false,
+        "op": null,
+        "pr": {
+          "number": 12,
+          "url": "https://github.com/o/web/pull/12",
+          "state": "draft",
+          "checks": "passing",
+          "head_oid": "abc1234"
+        }
+      },
+      {
+        "repo": "api",
+        "path": "/code/work/fix-login/api",
+        "present": true,
+        "branch": "ash/fix-login",
+        "tip": "abc1234",
+        "base": "main",
+        "ahead": 0,
+        "behind": 3,
+        "unpushed": null,
+        "local_only": 0,
+        "dirty": 0,
+        "diverged": true,
+        "merged": false,
+        "op": "rebase",
+        "pr": {
+          "number": 13,
+          "url": "https://github.com/o/web/pull/13",
+          "state": "open",
+          "checks": "failing",
+          "head_oid": "abc1234"
+        }
+      },
+      {
+        "repo": "docs",
+        "path": "/code/work/fix-login/docs",
+        "present": false,
+        "branch": "ash/fix-login",
+        "tip": "abc1234",
+        "base": "main",
+        "ahead": 0,
+        "behind": 0,
+        "unpushed": null,
+        "local_only": 0,
+        "dirty": 0,
+        "diverged": false,
+        "merged": false,
+        "op": null,
+        "pr": null
+      }
+    ],
+    "issues": [
+      "storytold/effectcraft#301"
+    ],
+    "inbox": 0,
+    "update_paused": "api",
+    "stale": false,
+    "merged": false
+  },
+  "status": [
+    "- [2026-03-09] login form posts twice; fix in web"
+  ],
+  "next_steps": [
+    "- [2026-03-09] add a regression test",
+    "- [2026-03-10] open PR for api"
+  ],
+  "commits": {
+    "api": [
+      "wip: rebase onto main"
+    ],
+    "docs": [],
+    "web": [
+      "fix: debounce submit",
+      "test: submit once"
+    ]
+  },
+  "inbox": [
+    "- [2026-03-09] (fix-login) forms must debounce submit"
+  ],
+  "warnings": [
+    "update paused in api → projectash update --continue",
+    "api is 3 behind main → projectash update",
+    "api has diverged from its remote branch → projectash update"
+  ]
+}
