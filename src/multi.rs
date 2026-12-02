@@ -2,6 +2,7 @@
 
 mod fmt;
 mod prblock;
+mod run;
 mod topo;
 #[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
 pub use fmt::{RunResult, any_failed, fork_name, header, render_summary, review_name};
@@ -24,8 +25,8 @@ pub fn fork(_app: &App, _a: &ForkArgs) -> Result<()> {
     error::todo("fork")
 }
 
-pub fn run(_app: &App, _a: &RunArgs) -> Result<()> {
-    error::todo("run")
+pub fn run(app: &App, a: &RunArgs) -> Result<()> {
+    run::run(app, a)
 }
 
 pub fn push(_app: &App, _a: &PushArgs) -> Result<()> {
