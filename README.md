@@ -7,7 +7,7 @@ notes in one git repo of plain markdown (the *brain*), and builds disposable wor
 across 1..n repos, each with a generated `AGENTS.md`, so every agent session starts with the right context.
 It never calls an LLM: agents do the thinking, projectash is the plumbing.
 
-> **Status:** pre-1.0, under active development. `done`, `drop`, `fork`, `review` and `gc` are not
+> **Status:** pre-1.0, under active development. `done`, `fork`, `review` and `gc` are not
 > implemented yet: they print "not yet implemented" and exit 1. Everything else below works.
 > [docs/SPEC.md](docs/SPEC.md) is the design; [docs/plan/README.md](docs/plan/README.md) tracks progress.
 

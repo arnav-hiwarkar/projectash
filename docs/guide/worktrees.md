@@ -25,7 +25,7 @@ marks the PRs ready for review.
 projectash main                       # work/main: every repo detached at origin/<default>
 projectash review app 412 --open      # project review-app-412 with the PR checked out (not yet implemented)
 projectash fork                       # sibling project from this one's heads (not yet implemented)
-projectash drop libs                  # remove one repo, refusing unmerged work (not yet implemented)
+projectash drop libs                  # remove one repo, refusing unmerged work
 ```
 Two agents must never edit the same worktree. Give the second one its own project; bring a winning
 branch back with plain git: `cd app && git merge fix-x-2`.
@@ -44,7 +44,7 @@ branch back with plain git: `cd app && git merge fix-x-2`.
   reconcile by hand.
 
 ## Safety
-- `done` and `drop` (not yet implemented) refuse with exit 3 unless the worktree is clean and every
+- `done` and `drop` refuse with exit 3 unless the worktree is clean and every
   commit is on origin (or merged); `--force` overrides, and commits only a removed worktree had are kept
   under `refs/projectash/archive/`. `done` and `gc --apply` delete a local branch only when its tip is an
   ancestor of `origin/<base>`.

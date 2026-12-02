@@ -81,8 +81,6 @@ pub enum Cmd {
     Main,
     /// Print a workspace path (used by pa cd)
     Path(PathArgs),
-    /// Rename a project: brain folder, workspace folder, branches (local + --remote)
-    Rename(RenameArgs),
     /// Safe cleanup and archive
     Done(DoneArgs),
     /// Fetch every mirror, refresh main, regenerate contexts, save the brain
@@ -374,14 +372,6 @@ pub struct ForkArgs {
 #[derive(Args, Debug)]
 pub struct PathArgs {
     pub name: Option<Name>,
-}
-
-#[derive(Args, Debug)]
-pub struct RenameArgs {
-    pub new: Name,
-    /// Also rename the remote branches
-    #[arg(long)]
-    pub remote: bool,
 }
 
 #[derive(Args, Debug)]
