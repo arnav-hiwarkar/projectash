@@ -72,6 +72,7 @@ fn json_documented_top_level_keys() {
         (&["--no-fetch"], &["next", "project"]),
         (&["--no-fetch", "resume"], &["next", "resume"]),
         (&["doctor"], &["checks", "next"]),
+        (&["gc"], &["applied", "gc", "next"]),
     ];
     for (args, want) in cases {
         let v = json(&env, &ws, args);
