@@ -449,3 +449,120 @@ mod wiring_tests {
         assert!(load_at(&tmp.path().join("missing.json")).is_empty());
     }
 }
+
+// --- pr (packet: pr)
+
+/// An open PR as `projectash pr` sees it: enough to rewrite its body and mark it ready.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPr {
+    pub number: u64,
+    pub url: String,
+    pub body: String,
+    pub draft: bool,
+}
+
+/// The first PR in `gh pr list --json number,url,body,isDraft` output; `[]` is `None`.
+pub fn parse_open_pr(json: &str) -> Result<Option<OpenPr>> {
+    let list: Vec<Value> = serde_json::from_str(json)
+        .context("could not parse `gh pr list --json` output; check that gh is up to date")?;
+    let Some(item) = list.first() else {
+        return Ok(None);
+    };
+    Ok(Some(OpenPr {
+        number: item["number"]
+            .as_u64()
+            .context("`gh pr list` entry has no number; check that gh is up to date")?,
+        url: item["url"].as_str().unwrap_or_default().to_string(),
+        body: item["body"].as_str().unwrap_or_default().to_string(),
+        draft: item["isDraft"].as_bool().unwrap_or(false),
+    }))
+}
+
+/// Like [`run`], but a missing gh is an error.
+fn need(dir: &Path, args: &[&str]) -> Result<String> {
+    run(dir, args)?
+        .context("gh is not installed; install it from https://cli.github.com → gh auth login")
+}
+
+/// Whether gh is installed and signed in.
+pub fn authed(dir: &Path) -> bool {
+    matches!(run(dir, ["auth", "status"]), Ok(Some(_)))
+}
+
+/// The open PR whose head is `branch` (gh resolves the repo from `dir`'s origin).
+pub fn pr_open_for(dir: &Path, branch: &str) -> Result<Option<OpenPr>> {
+    let args = [
+        "pr",
+        "list",
+        "--head",
+        branch,
+        "--state",
+        "open",
+        "--json",
+        "number,url,body,isDraft",
+        "--limit",
+        "1",
+    ];
+    parse_open_pr(&need(dir, &args)?)
+}
+
+/// `gh pr create`; the new PR's number and URL, read from the last URL gh prints.
+pub fn pr_create(
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+    draft: bool,
+) -> Result<(u64, String)> {
+    let mut args = vec![
+        "pr", "create", "--head", branch, "--base", base, "--title", title, "--body", body,
+    ];
+    if draft {
+        args.push("--draft");
+    }
+    let out = need(dir, &args)?;
+    let url = last_url_line(&out).with_context(|| {
+        format!(
+            "gh pr create printed no PR URL in {}; check the PR on GitHub",
+            dir.display()
+        )
+    })?;
+    let n = pr_number_from_url(&url).with_context(|| {
+        format!("no PR number in {url} from gh pr create; check the PR on GitHub")
+    })?;
+    Ok((n, url))
+}
+
+/// Replace PR `n`'s body.
+pub fn pr_edit_body(dir: &Path, n: u64, body: &str) -> Result<()> {
+    need(dir, &["pr", "edit", &n.to_string(), "--body", body]).map(drop)
+}
+
+/// Mark draft PR `n` ready for review.
+pub fn pr_ready(dir: &Path, n: u64) -> Result<()> {
+    need(dir, &["pr", "ready", &n.to_string()]).map(drop)
+}
+
+#[cfg(test)]
+mod pr_tests {
+    use super::*;
+
+    #[test]
+    fn parse_open_pr_cases() {
+        assert_eq!(parse_open_pr("[]").unwrap(), None);
+        assert_eq!(
+            parse_open_pr(r#"[{"number":4,"url":"u","body":"b\nx","isDraft":true}]"#).unwrap(),
+            Some(OpenPr {
+                number: 4,
+                url: "u".into(),
+                body: "b\nx".into(),
+                draft: true,
+            })
+        );
+        let bare = parse_open_pr(r#"[{"number":5}]"#).unwrap().unwrap();
+        assert_eq!((bare.body.as_str(), bare.draft), ("", false));
+        assert!(parse_open_pr("nope").is_err());
+        assert!(parse_open_pr(r#"[{"url":"u"}]"#).is_err());
+    }
+}

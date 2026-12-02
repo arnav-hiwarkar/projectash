@@ -15,6 +15,7 @@ mod cli {
     mod multi;
     mod overview;
     mod playbook;
+    mod pr;
     mod recall;
     mod resume;
     mod setup;

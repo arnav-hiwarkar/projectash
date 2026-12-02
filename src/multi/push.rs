@@ -95,6 +95,16 @@ pub fn push_repos(
     p: &Project,
     only: &[Name],
 ) -> Result<Vec<(Name, PushResult)>> {
+    let mut out = Vec::new();
+    for r in picked(space, p, only)? {
+        let res = push_one(app, space, p, &r)?;
+        out.push((r, res));
+    }
+    Ok(out)
+}
+
+/// The project's repos (all, or `only`) in dependency order; a name not in the project is a usage error.
+pub(super) fn picked(space: &Space, p: &Project, only: &[Name]) -> Result<Vec<Name>> {
     let all: Vec<Name> = p.cfg.repos.keys().cloned().collect();
     if let Some(bad) = only.iter().find(|n| !all.contains(n)) {
         return Err(error::usage(format!(
@@ -106,16 +116,11 @@ pub fn push_repos(
                 .join(", ")
         )));
     }
-    let picked: Vec<Name> = all
+    let all: Vec<Name> = all
         .into_iter()
         .filter(|n| only.is_empty() || only.contains(n))
         .collect();
-    let mut out = Vec::new();
-    for r in topo(space, &picked)? {
-        let res = push_one(app, space, p, &r)?;
-        out.push((r, res));
-    }
-    Ok(out)
+    topo(space, &all)
 }
 
 fn push_one(app: &App, space: &Space, p: &Project, r: &Name) -> Result<PushResult> {
