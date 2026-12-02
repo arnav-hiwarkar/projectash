@@ -2,9 +2,14 @@
 //! never parse inline; the wiring (spawning gh, the on-disk cache) follows the marker at the end.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use crate::model::{Checks, Pr, PrState};
@@ -281,3 +286,166 @@ mod tests {
 }
 
 // --- wiring (packet: state)
+
+/// Whether a `gh` executable is on PATH. Checked once per process, without spawning gh (a spawn
+/// costs more than the views can spare, and `ls` must stay gh-free).
+pub fn available() -> bool {
+    static GH: OnceLock<bool> = OnceLock::new();
+    *GH.get_or_init(|| {
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|d| {
+                std::fs::metadata(d.join("gh"))
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+        })
+    })
+}
+
+/// Run gh in `dir`; its stdout. `Ok(None)` when gh is not installed; `Err` when it exits non-zero.
+pub fn run<I, S>(dir: &Path, args: I) -> Result<Option<String>>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    if !available() {
+        return Ok(None);
+    }
+    let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
+    let shown = args
+        .iter()
+        .map(|a| a.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let out = Command::new("gh")
+        .args(&args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("cannot run gh {shown}; check that gh is installed"))?;
+    if !out.status.success() {
+        bail!(
+            "gh {shown} failed in {}: {} → gh auth status",
+            dir.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
+}
+
+/// The PR for `branch` (gh resolves the repo from `dir`'s origin). `Ok(None)`: no PR, or no gh.
+/// `Err`: gh failed or printed something unparseable.
+pub fn lookup_pr(dir: &Path, branch: &str) -> Result<Option<Pr>> {
+    let args = [
+        "pr",
+        "list",
+        "--head",
+        branch,
+        "--state",
+        "all",
+        "--limit",
+        "1",
+        "--json",
+        "number,url,state,isDraft,statusCheckRollup,headRefOid",
+    ];
+    match run(dir, args)? {
+        Some(json) => parse_pr_list(&json),
+        None => Ok(None),
+    }
+}
+
+/// [`lookup_pr`], except a gh failure warns once per process and gives `Ok(None)`.
+pub fn pr_for_branch(dir: &Path, branch: &str) -> Result<Option<Pr>> {
+    lookup_pr(dir, branch).or_else(|e| {
+        warn_once(&e);
+        Ok(None)
+    })
+}
+
+/// `warning: <e>` on stderr, the first time only, so a gh outage doesn't flood a view.
+pub fn warn_once(e: &anyhow::Error) {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        eprintln!("warning: {e:#}; PR state may be out of date");
+    }
+}
+
+fn cache_path() -> Result<PathBuf> {
+    Ok(crate::paths::state_dir()?.join("prs.json"))
+}
+
+fn load_at(path: &Path) -> PrCache {
+    std::fs::read_to_string(path)
+        .map(|s| cache_from_json(&s))
+        .unwrap_or_default()
+}
+
+fn store_at(path: &Path, entries: &[(String, Option<Pr>)]) -> Result<()> {
+    let mut cache = load_at(path);
+    for (key, pr) in entries {
+        match pr {
+            Some(pr) => cache.insert(key.clone(), pr.clone()),
+            None => cache.remove(key),
+        };
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    craft_atomic::atomic_write(path, cache_to_json(&cache).as_bytes())
+        .with_context(|| format!("cannot write {}; check its permissions", path.display()))
+}
+
+/// The whole PR cache (`<state>/prs.json`); missing or unreadable → empty.
+pub fn load_cache() -> PrCache {
+    cache_path().map(|p| load_at(&p)).unwrap_or_default()
+}
+
+/// The cached PR for `branch` of `mirror`.
+pub fn cached(mirror: &Path, branch: &str) -> Option<Pr> {
+    load_cache().remove(&cache_key(mirror, branch))
+}
+
+/// Merge fresh lookups into the cache: `Some` replaces the entry, `None` (gh says no PR) removes it.
+pub fn store(entries: &[(String, Option<Pr>)]) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    store_at(&cache_path()?, entries)
+}
+
+#[cfg(test)]
+mod wiring_tests {
+    use super::*;
+
+    #[test]
+    fn checks_from_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state/prs.json");
+        let key = cache_key(Path::new("/s/repos/app.git"), "fix-x");
+        let other = cache_key(Path::new("/s/repos/lib.git"), "fix-x");
+        let pr = Pr {
+            number: 88,
+            url: "https://github.com/o/app/pull/88".into(),
+            state: PrState::Open,
+            checks: Checks::Failing,
+            head_oid: "abc".into(),
+        };
+        store_at(
+            &path,
+            &[
+                (key.clone(), Some(pr.clone())),
+                (other.clone(), Some(pr.clone())),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            load_at(&path).get(&key).map(|p| p.checks),
+            Some(Checks::Failing)
+        );
+        // A fresh "no PR" removes only that entry.
+        store_at(&path, &[(other.clone(), None)]).unwrap();
+        let cache = load_at(&path);
+        assert_eq!(cache.get(&key), Some(&pr));
+        assert!(!cache.contains_key(&other));
+        assert!(load_at(&tmp.path().join("missing.json")).is_empty());
+    }
+}

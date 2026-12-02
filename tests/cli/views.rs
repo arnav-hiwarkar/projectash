@@ -1,1 +1,449 @@
-// Integration tests for this area land with its milestone (docs/plan/architecture.md).
+//! M2b: status and ls over hand-built workspaces (tests/common/ws.rs), merged detection (SPEC §7.7).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::common::Env;
+use crate::common::ws::{self, hand_workspace};
+
+/// A space `demo` over `repos` and a project `fix-x` in it. Returns (env, code root, workspace).
+fn setup(repos: &[&str]) -> (Env, PathBuf, PathBuf) {
+    let env = Env::new();
+    let specs: Vec<(&str, &[&str])> = repos.iter().map(|r| (*r, &[][..])).collect();
+    let code = env.space("demo", &specs);
+    let ws = hand_workspace(&env, &code, "demo", "fix-x", repos);
+    (env, code, ws)
+}
+
+fn status(env: &Env, ws: &Path, extra: &[&str]) -> String {
+    let mut args = vec!["status"];
+    args.extend(extra);
+    env.run_in(ws, &args)
+}
+
+fn json_of(env: &Env, ws: &Path, extra: &[&str]) -> Value {
+    let mut args = vec!["--json"];
+    args.extend(extra);
+    serde_json::from_str(&status(env, ws, &args)).expect("status --json")
+}
+
+/// The cells of the table row for `first`.
+fn row<'a>(out: &'a str, first: &str) -> Vec<&'a str> {
+    out.lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .find(|cells| cells.first() == Some(&first))
+        .unwrap_or_else(|| panic!("no row for {first} in:\n{out}"))
+}
+
+fn pr_json(state: &str, head: &str) -> String {
+    format!(
+        r#"[{{"number":88,"url":"https://github.com/o/app/pull/88","state":"{state}","isDraft":false,
+        "statusCheckRollup":[{{"conclusion":"SUCCESS","status":"COMPLETED"}}],"headRefOid":"{head}"}}]"#
+    )
+}
+
+/// Push the worktree's HEAD to the remote's main, as a merge (fast-forward) on GitHub would.
+fn merge_to_main(env: &Env, code: &Path, dir: &Path, repo: &str) {
+    env.git(dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    ws::fetch(env, code, repo);
+}
+
+/// The status header carries ages that depend on the clock; replace them.
+fn redact_ages(s: &str) -> String {
+    let mut lines: Vec<String> = s.lines().map(String::from).collect();
+    if let Some(head) = lines.first_mut() {
+        let parts: Vec<String> = head
+            .split(" · ")
+            .enumerate()
+            .map(|(i, p)| {
+                if p.starts_with("notes updated ") {
+                    "notes updated <AGE> ago".to_string()
+                } else if i == 3 {
+                    "<AGE>".to_string()
+                } else {
+                    p.to_string()
+                }
+            })
+            .collect();
+        *head = parts.join(" · ");
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn status_clean_snapshot() {
+    let (env, _code, ws) = setup(&["app", "lib"]);
+    let out = status(&env, &ws, &["--no-fetch"]);
+    insta::assert_snapshot!(redact_ages(&env.redact(&out)));
+}
+
+#[test]
+fn status_counts_ahead_behind_dirty() {
+    let (env, code, ws) = setup(&["app"]);
+    let app = ws.join("app");
+    ws::commit(&env, &app, "a.txt", "1");
+    ws::commit(&env, &app, "b.txt", "2");
+    env.commit_to("app", "main", "other.txt", "x");
+    ws::fetch(&env, &code, "app");
+    fs::write(app.join("untracked.txt"), "u").unwrap();
+    let out = status(&env, &ws, &["--no-fetch"]);
+    assert_eq!(
+        row(&out, "app"),
+        ["app", "fix-x", "2", "1", "●", "1", "—"],
+        "{out}"
+    );
+    assert!(
+        out.contains("→ app is 1 behind main: projectash update"),
+        "{out}"
+    );
+}
+
+#[test]
+fn status_shows_pr_from_gh() {
+    let (env, _code, ws) = setup(&["app"]);
+    let tip = ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    env.gh("pr list", &pr_json("OPEN", &tip), 0);
+    let out = status(&env, &ws, &[]);
+    assert_eq!(
+        row(&out, "app"),
+        [
+            "app", "fix-x", "1", "0", "clean", "#88", "open", "✓", "checks"
+        ],
+        "{out}"
+    );
+    let calls = env.gh_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with("pr list --head fix-x --state all --limit 1 --json "),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn status_json() {
+    let (env, _code, ws) = setup(&["app"]);
+    let tip = ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    let v = json_of(&env, &ws, &["--no-fetch"]);
+    let p = &v["project"];
+    assert_eq!(p["name"], "fix-x");
+    assert_eq!(p["space"], "demo");
+    assert_eq!(p["blueprint"], "fix");
+    assert_eq!(p["merged"], false);
+    let r = &p["repos"][0];
+    assert_eq!(r["repo"], "app");
+    assert_eq!(r["present"], true);
+    assert_eq!(r["branch"], "fix-x");
+    assert_eq!(r["tip"], tip.as_str());
+    assert_eq!(r["base"], "main");
+    assert_eq!(
+        (r["ahead"].as_u64(), r["behind"].as_u64()),
+        (Some(1), Some(0))
+    );
+    assert_eq!(r["unpushed"], Value::Null);
+    assert_eq!(r["local_only"], 1);
+    assert_eq!(r["dirty"], 0);
+    assert_eq!(r["pr"], Value::Null);
+    assert_eq!(v["next"], "projectash push");
+}
+
+#[test]
+fn status_rebase_in_progress() {
+    let (env, code, ws) = setup(&["app"]);
+    let app = ws.join("app");
+    ws::commit(&env, &app, "README.md", "mine\n");
+    env.commit_to("app", "main", "README.md", "theirs\n");
+    ws::fetch(&env, &code, "app");
+    assert!(!ws::git_status(&env, &app, &["rebase", "origin/main"]));
+    let out = status(&env, &ws, &["--no-fetch"]);
+    assert!(out.contains("rebase in progress"), "{out}");
+    assert!(
+        out.contains("→ finish the rebase in app, then: projectash status"),
+        "{out}"
+    );
+    let v = json_of(&env, &ws, &["--no-fetch"]);
+    assert_eq!(v["project"]["repos"][0]["op"], "rebase");
+}
+
+#[test]
+fn status_missing_worktree_next_open() {
+    let (env, _code, ws) = setup(&["app", "lib"]);
+    fs::remove_dir_all(ws.join("lib")).unwrap();
+    let out = status(&env, &ws, &["--no-fetch"]);
+    assert!(row(&out, "lib").contains(&"missing"), "{out}");
+    assert_eq!(row(&out, "app")[4], "clean", "{out}");
+    assert!(out.contains("→ projectash open fix-x"), "{out}");
+}
+
+#[test]
+fn merged_by_merge() {
+    let (env, code, ws) = setup(&["app"]);
+    let app = ws.join("app");
+    ws::commit(&env, &app, "a.txt", "1");
+    merge_to_main(&env, &code, &app, "app");
+    let v = json_of(&env, &ws, &["--no-fetch"]);
+    let r = &v["project"]["repos"][0];
+    assert_eq!(
+        (r["ahead"].as_u64(), r["merged"].as_bool()),
+        (Some(0), Some(true))
+    );
+    assert_eq!(v["project"]["merged"], true);
+    assert_eq!(v["next"], "projectash done fix-x");
+}
+
+#[test]
+fn merged_by_rebase() {
+    let (env, code, ws) = setup(&["app"]);
+    let app = ws.join("app");
+    ws::commit(&env, &app, "feature.txt", "f\n");
+    env.git(&app, &["push", "-q", "origin", "HEAD:refs/heads/tmp"]);
+    env.commit_to("app", "main", "other.txt", "x\n");
+    // Rebase-merge on the remote: cherry-pick onto main, then delete the PR branch.
+    let url = format!("file://{}", env.root.join("remotes/app.git").display());
+    let scratch = env.root.join("rebase-merge");
+    env.git(
+        &env.root,
+        &["clone", "-q", &url, &scratch.display().to_string()],
+    );
+    env.git(&scratch, &["cherry-pick", "origin/tmp"]);
+    env.git(&scratch, &["push", "-q", "origin", "main", ":tmp"]);
+    ws::fetch(&env, &code, "app");
+    let v = json_of(&env, &ws, &["--no-fetch"]);
+    let r = &v["project"]["repos"][0];
+    assert_eq!(
+        (r["ahead"].as_u64(), r["behind"].as_u64()),
+        (Some(1), Some(2))
+    );
+    // The local commit exists nowhere on origin, but its patch is in main.
+    assert_eq!(r["local_only"], 1);
+    assert_eq!(r["merged"], true, "{v:#}");
+    assert_eq!(v["next"], "projectash done fix-x");
+}
+
+#[test]
+fn merged_by_gh_squash() {
+    let (env, _code, ws) = setup(&["app"]);
+    let tip = ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    env.gh("pr list", &pr_json("MERGED", &tip), 0);
+    let v = json_of(&env, &ws, &[]);
+    let r = &v["project"]["repos"][0];
+    assert_eq!(r["pr"]["state"], "merged");
+    assert_eq!(
+        (r["local_only"].as_u64(), r["merged"].as_bool()),
+        (Some(1), Some(true))
+    );
+    assert_eq!(v["next"], "projectash done fix-x");
+}
+
+#[test]
+fn merged_pr_with_new_local_commits_is_unsafe() {
+    let (env, _code, ws) = setup(&["app"]);
+    let app = ws.join("app");
+    let old = ws::commit(&env, &app, "a.txt", "1");
+    ws::commit(&env, &app, "b.txt", "2");
+    env.gh("pr list", &pr_json("MERGED", &old), 0);
+    let v = json_of(&env, &ws, &[]);
+    let r = &v["project"]["repos"][0];
+    assert_eq!(r["pr"]["state"], "merged");
+    // The PR merged an older tip: no evidence for the new commit, so not merged and not safe.
+    assert_eq!(r["merged"], false, "{v:#}");
+    assert_eq!(r["local_only"], 2);
+    assert_eq!(v["project"]["merged"], false);
+    assert_ne!(v["next"], "projectash done fix-x");
+}
+
+#[test]
+fn fresh_branch_not_merged() {
+    let (env, _code, ws) = setup(&["app"]);
+    let v = json_of(&env, &ws, &["--no-fetch"]);
+    let r = &v["project"]["repos"][0];
+    assert_eq!(
+        (r["ahead"].as_u64(), r["merged"].as_bool()),
+        (Some(0), Some(false))
+    );
+    assert_eq!(v["project"]["merged"], false);
+    assert_eq!(v["next"], "projectash resume");
+}
+
+#[test]
+fn status_no_fetch_uses_cache() {
+    let (env, _code, ws) = setup(&["app"]);
+    let tip = ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    env.gh("pr list", &pr_json("OPEN", &tip), 0);
+    status(&env, &ws, &[]);
+    assert_eq!(env.gh_calls().len(), 1);
+    let out = status(&env, &ws, &["--no-fetch"]);
+    assert_eq!(env.gh_calls().len(), 1, "--no-fetch called gh");
+    assert!(row(&out, "app").contains(&"#88"), "{out}");
+    assert!(env.home.join(".local/state/projectash/prs.json").is_file());
+}
+
+#[test]
+fn local_only_ignores_review_refs() {
+    let (env, code, ws) = setup(&["app"]);
+    let tip = ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    let v = json_of(&env, &ws, &["--no-fetch"]);
+    assert_eq!(v["project"]["repos"][0]["local_only"], 1);
+    env.git(
+        &code.join("repos/app.git"),
+        &["update-ref", "refs/projectash/pr/7", &tip],
+    );
+    let v = json_of(&env, &ws, &["--no-fetch"]);
+    let r = &v["project"]["repos"][0];
+    assert_eq!(
+        (r["ahead"].as_u64(), r["local_only"].as_u64()),
+        (Some(1), Some(0))
+    );
+}
+
+fn set_stale_days(env: &Env, days: u32) {
+    let file = ws::brain(env).join("projectash.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    let text = text
+        .lines()
+        .map(|l| {
+            if l.starts_with("stale_days") {
+                format!("stale_days = {days}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&file, text).unwrap();
+}
+
+#[test]
+fn ls_columns_names_archived_stale() {
+    let (env, code, _ws) = setup(&["app"]);
+    let done = hand_workspace(&env, &code, "demo", "done-y", &["app"]);
+    ws::commit(&env, &done.join("app"), "d.txt", "1");
+    merge_to_main(&env, &code, &done.join("app"), "app");
+    let archive = ws::brain(&env).join("spaces/demo/projects/_archive");
+    fs::create_dir_all(archive.join("2026-01-02-gone")).unwrap();
+    fs::create_dir_all(archive.join("2026-03-04-later")).unwrap();
+
+    let out = env.run(&["-s", "demo", "ls"]);
+    assert_eq!(
+        row(&out, "project"),
+        [
+            "project",
+            "blueprint",
+            "repos",
+            "↑",
+            "local",
+            "PRs",
+            "touched"
+        ],
+        "{out}"
+    );
+    let d = row(&out, "done-y");
+    assert_eq!(d[..6], ["done-y", "fix", "1", "0", "clean", "✓"], "{out}");
+    assert!(out.contains("→ done"), "{out}");
+    assert_eq!(
+        row(&out, "fix-x")[..6],
+        ["fix-x", "fix", "1", "0", "clean", "—"]
+    );
+    assert!(out.ends_with("→ projectash done done-y\n"), "{out}");
+
+    assert_eq!(env.run(&["-s", "demo", "ls", "--names"]), "done-y\nfix-x\n");
+    let arch = env.run(&["-s", "demo", "ls", "--archived"]);
+    assert!(
+        arch.starts_with("2026-03-04-later\n2026-01-02-gone\n"),
+        "{arch}"
+    );
+
+    // --stale keeps merged rows, and stale ones once stale_days says so.
+    let stale = env.run(&["-s", "demo", "ls", "--stale"]);
+    assert!(
+        stale.contains("done-y") && !stale.contains("fix-x"),
+        "{stale}"
+    );
+    set_stale_days(&env, 0);
+    let stale = env.run(&["-s", "demo", "ls", "--stale"]);
+    assert!(row(&stale, "fix-x").contains(&"stale"), "{stale}");
+    assert!(stale.contains("done-y"), "{stale}");
+}
+
+#[test]
+fn ls_makes_no_gh_calls() {
+    let (env, _code, ws) = setup(&["app"]);
+    let tip = ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    env.gh("pr list", &pr_json("OPEN", &tip), 0);
+    env.run(&["-s", "demo", "ls"]);
+    env.run(&["-s", "demo", "ls", "--json"]);
+    assert!(env.gh_calls().is_empty(), "{:?}", env.gh_calls());
+}
+
+#[test]
+fn ls_json() {
+    let (env, _code, ws) = setup(&["app"]);
+    ws::commit(&env, &ws.join("app"), "a.txt", "1");
+    let v: Value = serde_json::from_str(&env.run(&["-s", "demo", "ls", "--json"])).unwrap();
+    assert_eq!(v["projects"].as_array().map(Vec::len), Some(1));
+    assert_eq!(v["projects"][0]["name"], "fix-x");
+    assert_eq!(v["projects"][0]["repos"][0]["ahead"], 1);
+    assert_eq!(v["next"], "projectash open fix-x");
+}
+
+#[test]
+fn ls_names_without_gathering() {
+    let (env, _code, ws) = setup(&["app"]);
+    // Not a git checkout: gathering this repo fails, so a plain ls skips the project with a warning.
+    fs::remove_dir_all(ws.join("app")).unwrap();
+    fs::create_dir_all(ws.join("app")).unwrap();
+    assert_eq!(env.run(&["-s", "demo", "ls", "--names"]), "fix-x\n");
+    let out = env.cmd().args(["-s", "demo", "ls"]).output().unwrap();
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("skipping project fix-x"), "{err}");
+}
+
+#[test]
+fn ls_empty_next_suggests_new() {
+    let env = Env::new();
+    env.space("demo", &[("app", &[])]);
+    let out = env.run(&["-s", "demo", "ls"]);
+    assert_eq!(out, "no projects in demo\n→ projectash new NAME REPO\n");
+    let v: Value = serde_json::from_str(&env.run(&["-s", "demo", "ls", "--json"])).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"projects": [], "next": "projectash new NAME REPO"})
+    );
+}
+
+/// Median wall time of `projectash <args>` in `dir` over 7 runs.
+fn median_ms(env: &Env, dir: &Path, args: &[&str]) -> u128 {
+    let mut t: Vec<u128> = (0..7)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            env.run_in(dir, args);
+            start.elapsed().as_millis()
+        })
+        .collect();
+    t.sort();
+    t[3]
+}
+
+/// Targets: status over 5 repos without gh < 150 ms; ls over 50 projects < 300 ms.
+/// `cargo test --release --test cli perf_status_ls -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn perf_status_ls() {
+    let repos = ["r1", "r2", "r3", "r4", "r5"];
+    let (env, code, ws) = setup(&repos);
+    for r in repos {
+        ws::commit(&env, &ws.join(r), "a.txt", "1");
+    }
+    let status = median_ms(&env, &ws, &["status", "--no-fetch"]);
+    for i in 0..49 {
+        let p = format!("p{i:02}");
+        let w = hand_workspace(&env, &code, "demo", &p, &["r1"]);
+        if i % 2 == 0 {
+            ws::commit(&env, &w.join("r1"), "b.txt", "2");
+        }
+    }
+    let ls = median_ms(&env, &env.home, &["-s", "demo", "ls"]);
+    eprintln!("status (5 repos, --no-fetch): {status} ms; ls (50 projects): {ls} ms");
+}

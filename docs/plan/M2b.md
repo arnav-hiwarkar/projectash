@@ -14,7 +14,7 @@ Every project's live state (ahead, behind, dirty, PR, merged) is gathered once i
   `pub fn projects(app: &App, space: &Space, net: bool) -> Result<Vec<ProjectSummary>>`.
   Gather fns take explicit targets and never call `app.loc()` (the TUI gathers for whatever it highlights; SPEC §11.6).
   Leave a `// --- M6: Board` section at the end.
-- gh.rs: `available() -> bool` (cached `OnceLock`; `gh --version` spawns), `run(dir, args) -> Result<Option<String>>` (stdout;
+- gh.rs: `available() -> bool` (cached `OnceLock`; an executable `gh` on PATH, no spawn), `run(dir, args) -> Result<Option<String>>` (stdout;
   `Ok(None)` when gh is absent; M4/M5 build on it), `pr_for_branch(dir, branch) -> Result<Option<Pr>>` (`gh pr list --head <b>
   --state all --limit 1 --json number,url,state,isDraft,statusCheckRollup,headRefOid`; `Ok(None)` without gh;
   on gh failure, warn once and return `Ok(None)`), and a PR cache `state_dir()/prs.json` keyed `"<mirror>#<branch>"`
@@ -47,7 +47,7 @@ Every project's live state (ahead, behind, dirty, PR, merged) is gathered once i
   `Ok` only if there are none. done, drop (M5) and gc (M7) all use it.
 - `net = true`: call `gh::pr_for_branch` in parallel and `store` the results. `net = false`: use `gh::cached`. `status` uses
   net unless `--no-fetch`. `ls` never touches the network (SPEC §11.3 updated: ls/board show cached PR state).
-- ProjectSummary: `touched` = max(notes.md mtime, newest `git log -1 --format=%ct` across repos); `notes_updated` = notes mtime;
+- ProjectSummary: `touched` = max(notes.md mtime, newest worktree HEAD reflog mtime across repos, else `git log -1 --format=%ct`); `notes_updated` = notes mtime;
   `inbox` = inbox entries with `from == name`; `update_paused` = `repo` in `.projectash/update.toml` if that file exists;
   `stale` = touched older than `views.stale_days`; `merged` = at least one repo and every repo merged.
 
