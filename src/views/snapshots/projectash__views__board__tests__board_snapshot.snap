@@ -1,0 +1,12 @@
+---
+source: src/views/board.rs
+expression: "render_board(&sample(), now(), &Out::default()).join(\"\\n\")"
+---
+artcraft  /srv/Projects/artCraft  synced 12m ago  8 repos
+  hardware-encoding       feature  ↑8  ● 1    PR 1 open · 1 draft  1d
+  blur-edge               fix      ✓ merged                        2d   → done
+  review-effectcraft-412  review   stale                           21d
+personal  /srv/Projects/personal  synced 3h ago   2 repos
+  site-redesign           feature  ↑2  clean                       4d
+
+brain /srv/projectash: inbox 7 (oldest 9d) · 1 import batch · 2 files over budget · 3 commits unpushed

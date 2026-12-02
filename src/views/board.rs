@@ -1,0 +1,453 @@
+//! Pure renderer and next-command rule for `projectash board` (SPEC §11.4).
+
+use chrono::{DateTime, Utc};
+
+use crate::model::{Board, BrainHealth, PrState, ProjectSummary, SpaceSummary};
+use crate::out::{self, Out, Sym, Tone};
+use crate::paths;
+use crate::views::fmt::age;
+
+const NAME_MAX: usize = 22;
+
+/// One board: a line per space, an indented row per project (aligned across the board), then the brain line.
+pub fn render_board(b: &Board, now: DateTime<Utc>, o: &Out) -> Vec<String> {
+    let space_rows: Vec<Vec<String>> = b.spaces.iter().map(|s| space_row(s, now)).collect();
+    let space_lines = out::table(&space_rows);
+
+    let project_rows: Vec<Vec<String>> = b
+        .spaces
+        .iter()
+        .flat_map(|s| s.projects.iter().map(|p| project_row(p, now, o)))
+        .collect();
+    let mut project_lines = out::table(&project_rows).into_iter();
+
+    let mut lines = Vec::new();
+    for (s, line) in b.spaces.iter().zip(space_lines) {
+        lines.push(line);
+        for _ in &s.projects {
+            if let Some(l) = project_lines.next() {
+                lines.push(format!("  {l}"));
+            }
+        }
+    }
+    if !lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines.push(brain_line(&b.brain, now, o));
+    lines
+}
+
+/// `board --all`: one block per instance, headed by its name, blank line between blocks.
+pub fn render_boards(bs: &[Board], now: DateTime<Utc>, o: &Out) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (i, b) in bs.iter().enumerate() {
+        if i > 0 {
+            lines.push(String::new());
+        }
+        lines.push(b.instance.to_string());
+        lines.extend(
+            render_board(b, now, o)
+                .into_iter()
+                .map(|l| if l.is_empty() { l } else { format!("  {l}") }),
+        );
+    }
+    lines
+}
+
+/// The `→` command for a board, in priority order (M6.md §2).
+pub fn next_for_board(b: &Board) -> String {
+    let h = &b.brain;
+    if h.inbox > 0 || h.import_batches > 0 || !h.over_budget.is_empty() {
+        return "projectash triage".into();
+    }
+    let projects = || b.spaces.iter().flat_map(|s| &s.projects);
+    if let Some(p) = projects().find(|p| p.merged) {
+        return format!("projectash done {}", p.name);
+    }
+    if h.unpushed > 0 {
+        return "projectash save".into();
+    }
+    match projects().max_by_key(|p| p.touched) {
+        Some(p) => format!("projectash open {}", p.name),
+        None => "projectash new NAME REPO".into(),
+    }
+}
+
+fn space_row(s: &SpaceSummary, now: DateTime<Utc>) -> Vec<String> {
+    let synced = match s.synced {
+        Some(t) => format!("synced {} ago", age(t, now)),
+        None => "never synced".into(),
+    };
+    vec![
+        s.name.to_string(),
+        paths::contract(&s.root),
+        synced,
+        plural(s.repos, "repo", "repos"),
+    ]
+}
+
+fn project_row(p: &ProjectSummary, now: DateTime<Utc>, o: &Out) -> Vec<String> {
+    let (state, pr, tail) = if p.merged {
+        let s = format!("{} merged", o.sym(Sym::Ok));
+        let tail = format!("{} done", o.sym(Sym::Next));
+        (
+            o.paint(Tone::Ok, &s),
+            String::new(),
+            o.paint(Tone::Dim, &tail),
+        )
+    } else if p.stale {
+        (o.paint(Tone::Dim, "stale"), String::new(), String::new())
+    } else {
+        (work_state(p, o), pr_summary(p, o), String::new())
+    };
+    vec![
+        truncate(&p.name, o),
+        p.blueprint.clone(),
+        state,
+        pr,
+        age(p.touched, now),
+        tail,
+    ]
+}
+
+/// `↑8  ● 1`, `↑2  clean`, or `clean`.
+fn work_state(p: &ProjectSummary, o: &Out) -> String {
+    let ahead: u32 = p.repos.iter().map(|r| r.ahead).sum();
+    let dirty: u32 = p.repos.iter().map(|r| r.dirty).sum();
+    let mut parts = Vec::new();
+    if ahead > 0 {
+        parts.push(format!("{}{ahead}", o.sym(Sym::Ahead)));
+    }
+    if dirty > 0 {
+        parts.push(o.paint(Tone::Warn, &format!("{} {dirty}", o.sym(Sym::Dirty))));
+    } else {
+        parts.push("clean".into());
+    }
+    parts.join("  ")
+}
+
+/// `PR 1 open · 1 draft`, or empty when no repo has an open or draft PR.
+fn pr_summary(p: &ProjectSummary, o: &Out) -> String {
+    let count = |st: PrState| {
+        p.repos
+            .iter()
+            .filter(|r| r.pr.as_ref().is_some_and(|pr| pr.state == st))
+            .count()
+    };
+    let parts: Vec<String> = [
+        (count(PrState::Open), "open"),
+        (count(PrState::Draft), "draft"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, w)| format!("{n} {w}"))
+    .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("PR {}", parts.join(&format!(" {} ", o.sym(Sym::Dot))))
+    }
+}
+
+fn brain_line(h: &BrainHealth, now: DateTime<Utc>, o: &Out) -> String {
+    let mut parts = Vec::new();
+    if h.inbox > 0 {
+        let mut s = format!("inbox {}", h.inbox);
+        if let Some(d) = h.inbox_oldest {
+            let days = (now.date_naive() - d).num_days().max(0);
+            s.push_str(&format!(" (oldest {days}d)"));
+        }
+        parts.push(s);
+    }
+    if h.import_batches > 0 {
+        parts.push(plural(h.import_batches, "import batch", "import batches"));
+    }
+    if !h.over_budget.is_empty() {
+        let n = u32::try_from(h.over_budget.len()).unwrap_or(u32::MAX);
+        parts.push(format!("{} over budget", plural(n, "file", "files")));
+    }
+    if h.unpushed > 0 {
+        parts.push(format!(
+            "{} unpushed",
+            plural(h.unpushed, "commit", "commits")
+        ));
+    }
+    let body = if parts.is_empty() {
+        o.paint(Tone::Ok, "ok")
+    } else {
+        o.paint(Tone::Warn, &parts.join(&format!(" {} ", o.sym(Sym::Dot))))
+    };
+    format!("brain {}: {body}", paths::contract(&h.root))
+}
+
+fn plural(n: u32, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Names over 22 chars become their first 21 chars plus `…` (`~` with ASCII output).
+fn truncate(name: &str, o: &Out) -> String {
+    if name.chars().count() <= NAME_MAX {
+        return name.to_string();
+    }
+    let head: String = name.chars().take(NAME_MAX - 1).collect();
+    format!("{head}{}", if o.ascii { "~" } else { "…" })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use chrono::{Duration, NaiveDate};
+
+    use super::*;
+    use crate::config::Name;
+    use crate::model::{Checks, Pr, RepoState};
+
+    fn n(s: &str) -> Name {
+        s.parse().unwrap()
+    }
+
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-03-10T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    fn repo(ahead: u32, dirty: u32, pr: Option<PrState>) -> RepoState {
+        RepoState {
+            repo: n("web"),
+            path: PathBuf::from("/srv/work/x/web"),
+            present: true,
+            branch: Some("ash/x".into()),
+            tip: "abc1234".into(),
+            base: "main".into(),
+            ahead,
+            behind: 0,
+            unpushed: None,
+            local_only: 0,
+            dirty,
+            diverged: false,
+            merged: false,
+            op: None,
+            pr: pr.map(|state| Pr {
+                number: 1,
+                url: "https://github.com/o/web/pull/1".into(),
+                state,
+                checks: Checks::None,
+                head_oid: "abc1234".into(),
+            }),
+        }
+    }
+
+    fn project(
+        space: &str,
+        name: &str,
+        bp: &str,
+        days: i64,
+        repos: Vec<RepoState>,
+    ) -> ProjectSummary {
+        ProjectSummary {
+            space: n(space),
+            name: n(name),
+            blueprint: bp.into(),
+            created: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            touched: now() - Duration::days(days),
+            notes_updated: None,
+            repos,
+            issues: vec![],
+            inbox: 0,
+            update_paused: None,
+            stale: false,
+            merged: false,
+        }
+    }
+
+    fn healthy() -> BrainHealth {
+        BrainHealth {
+            root: PathBuf::from("/srv/projectash"),
+            inbox: 0,
+            inbox_oldest: None,
+            import_batches: 0,
+            over_budget: vec![],
+            unpushed: 0,
+        }
+    }
+
+    fn sample() -> Board {
+        let mut merged = project(
+            "artcraft",
+            "blur-edge",
+            "fix",
+            2,
+            vec![repo(1, 0, Some(PrState::Merged))],
+        );
+        merged.merged = true;
+        let mut stale = project(
+            "artcraft",
+            "review-effectcraft-412",
+            "review",
+            21,
+            vec![repo(0, 0, None)],
+        );
+        stale.stale = true;
+        Board {
+            instance: n("main"),
+            spaces: vec![
+                SpaceSummary {
+                    name: n("artcraft"),
+                    root: PathBuf::from("/srv/Projects/artCraft"),
+                    synced: Some(now() - Duration::minutes(12)),
+                    repos: 8,
+                    projects: vec![
+                        project(
+                            "artcraft",
+                            "hardware-encoding",
+                            "feature",
+                            1,
+                            vec![
+                                repo(3, 0, Some(PrState::Open)),
+                                repo(5, 1, Some(PrState::Draft)),
+                            ],
+                        ),
+                        merged,
+                        stale,
+                    ],
+                },
+                SpaceSummary {
+                    name: n("personal"),
+                    root: PathBuf::from("/srv/Projects/personal"),
+                    synced: Some(now() - Duration::hours(3)),
+                    repos: 2,
+                    projects: vec![project(
+                        "personal",
+                        "site-redesign",
+                        "feature",
+                        4,
+                        vec![repo(2, 0, None)],
+                    )],
+                },
+            ],
+            brain: BrainHealth {
+                inbox: 7,
+                inbox_oldest: NaiveDate::from_ymd_opt(2026, 3, 1),
+                import_batches: 1,
+                over_budget: vec![PathBuf::from("a.md"), PathBuf::from("b.md")],
+                unpushed: 3,
+                ..healthy()
+            },
+        }
+    }
+
+    #[test]
+    fn board_snapshot() {
+        insta::assert_snapshot!(render_board(&sample(), now(), &Out::default()).join("\n"));
+    }
+
+    #[test]
+    fn board_never_synced() {
+        let mut b = sample();
+        b.spaces[1].synced = None;
+        let lines = render_board(&b, now(), &Out::default());
+        let personal = lines.iter().find(|l| l.starts_with("personal")).unwrap();
+        assert!(personal.contains("never synced"), "{personal}");
+        assert!(!personal.contains("ago"), "{personal}");
+    }
+
+    #[test]
+    fn brain_line_parts() {
+        let o = Out::default();
+        let cases: [(fn(&mut BrainHealth), &str); 5] = [
+            (|_| {}, "ok"),
+            (
+                |h| {
+                    h.inbox = 7;
+                    h.inbox_oldest = NaiveDate::from_ymd_opt(2026, 3, 1);
+                },
+                "inbox 7 (oldest 9d)",
+            ),
+            (|h| h.import_batches = 1, "1 import batch"),
+            (
+                |h| h.over_budget = vec![PathBuf::from("a"), PathBuf::from("b")],
+                "2 files over budget",
+            ),
+            (|h| h.unpushed = 1, "1 commit unpushed"),
+        ];
+        for (set, want) in cases {
+            let mut h = healthy();
+            set(&mut h);
+            assert_eq!(
+                brain_line(&h, now(), &o),
+                format!("brain /srv/projectash: {want}")
+            );
+        }
+    }
+
+    #[test]
+    fn long_name_truncated() {
+        let o = Out::default();
+        assert_eq!(
+            truncate("review-effectcraft-412", &o),
+            "review-effectcraft-412"
+        );
+        assert_eq!(
+            truncate("review-effectcraft-4123", &o),
+            "review-effectcraft-41…"
+        );
+        let ascii = Out {
+            ascii: true,
+            ..Out::default()
+        };
+        assert_eq!(
+            truncate("review-effectcraft-4123", &ascii),
+            "review-effectcraft-41~"
+        );
+    }
+
+    #[test]
+    fn boards_all_headers() {
+        let a = sample();
+        let mut b = sample();
+        b.instance = n("work");
+        b.spaces.clear();
+        b.brain = healthy();
+        let lines = render_boards(&[a, b], now(), &Out::default());
+        assert_eq!(lines[0], "main");
+        let work = lines.iter().position(|l| l == "work").unwrap();
+        assert_eq!(lines[work - 1], "");
+        assert_eq!(lines[work + 1], "  brain /srv/projectash: ok");
+        assert_eq!(lines.len(), work + 2);
+    }
+
+    #[test]
+    fn next_for_board_priority_table() {
+        let full = sample();
+        assert_eq!(next_for_board(&full), "projectash triage");
+
+        let mut b = full.clone();
+        b.brain.inbox = 0;
+        assert_eq!(
+            next_for_board(&b),
+            "projectash triage",
+            "imports and budget still count"
+        );
+        b.brain.import_batches = 0;
+        assert_eq!(
+            next_for_board(&b),
+            "projectash triage",
+            "over budget still counts"
+        );
+        b.brain.over_budget.clear();
+        assert_eq!(next_for_board(&b), "projectash done blur-edge");
+
+        b.spaces[0].projects.retain(|p| !p.merged);
+        assert_eq!(next_for_board(&b), "projectash save");
+
+        b.brain.unpushed = 0;
+        assert_eq!(next_for_board(&b), "projectash open hardware-encoding");
+
+        for s in &mut b.spaces {
+            s.projects.clear();
+        }
+        assert_eq!(next_for_board(&b), "projectash new NAME REPO");
+    }
+}
