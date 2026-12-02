@@ -70,7 +70,8 @@ impl Fx {
 
     /// No open PR for fix-x, created PRs answer with `url` per title prefix, edits and ready succeed.
     fn github(&self, creates: &[(&str, &str)]) {
-        self.env.gh("pr list --head fix-x --state open", "[]", 0);
+        self.env
+            .gh("pr list --head fix-x --base main --state open", "[]", 0);
         self.stub_rest(creates);
     }
 
@@ -175,8 +176,8 @@ fn pr_updates_only_block() {
     let fx = setup();
     fx.commit("libs");
     fx.env.gh(
-        "pr list --head fix-x --state open",
-        r#"[{"number":7,"url":"https://github.com/o/libs/pull/7","isDraft":false,
+        "pr list --head fix-x --base main --state open",
+        r#"[{"number":7,"url":"https://github.com/o/libs/pull/7","isDraft":false,"baseRefName":"main","headRefName":"fix-x","isCrossRepository":false,
 "body":"intro text\n<!-- projectash:begin -->\nold block\n<!-- projectash:end -->\ntail text"}]"#,
         0,
     );
@@ -207,8 +208,8 @@ fn pr_ready_marks_drafts() {
         chain_line("remotes/libs#7")
     );
     fx.env.gh(
-        "pr list --head fix-x --state open",
-        &format!(r#"[{{"number":7,"url":"https://github.com/o/libs/pull/7","isDraft":true,"body":"{body}"}}]"#),
+        "pr list --head fix-x --base main --state open",
+        &format!(r#"[{{"number":7,"url":"https://github.com/o/libs/pull/7","isDraft":true,"baseRefName":"main","headRefName":"fix-x","isCrossRepository":false,"body":"{body}"}}]"#),
         0,
     );
     fx.stub_rest(&[]);
@@ -217,6 +218,48 @@ fn pr_ready_marks_drafts() {
     assert!(!calls.contains("pr edit"), "{calls}");
     assert!(calls.contains("pr ready 7"), "{calls}");
     assert!(r.stdout.contains("#7  unchanged, ready"), "{}", r.stdout);
+}
+
+/// gh lists a fork's PR from a same-named branch, and one into another base, before anything of
+/// ours: neither is touched, a new PR is opened, and every gh PR call names the registered repo.
+#[test]
+fn pr_ignores_fork_and_other_base_prs() {
+    let fx = setup();
+    fx.commit("libs");
+    fx.env
+        .gh("pr list --head fix-x --base main --state all", "[]", 0);
+    fx.env.gh(
+        "pr list --head fix-x",
+        r#"[{"number":66,"url":"https://github.com/mallory/libs/pull/66","isDraft":true,"body":"",
+"baseRefName":"main","headRefName":"fix-x","isCrossRepository":true,"headRepositoryOwner":{"login":"mallory"}},
+{"number":67,"url":"https://github.com/o/libs/pull/67","isDraft":true,"body":"",
+"baseRefName":"release","headRefName":"fix-x","isCrossRepository":false}]"#,
+        0,
+    );
+    fx.stub_rest(&[("change libs.txt", "https://github.com/o/libs/pull/8")]);
+    let r = fx.ok(&["-y", "pr", "--ready"]);
+    let calls = fx.calls();
+    for n in ["66", "67"] {
+        assert!(!calls.contains(&format!("pr edit {n}")), "{calls}");
+        assert!(!calls.contains(&format!("pr ready {n}")), "{calls}");
+    }
+    assert!(calls.contains("pr ready 8"), "{calls}");
+    assert!(
+        r.stdout.contains("libs  #8  created, ready"),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        calls.contains("pr list --head fix-x --base main --state open"),
+        "{calls}"
+    );
+    // Multi-line bodies split calls.log lines: count the pinned calls instead.
+    let pinned = calls.matches("--repo remotes/libs").count();
+    let pr_calls = ["pr list", "pr create", "pr edit", "pr ready"]
+        .iter()
+        .map(|p| calls.matches(p).count())
+        .sum::<usize>();
+    assert_eq!(pinned, pr_calls, "{calls}");
 }
 
 #[test]

@@ -5,11 +5,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
-use toml_edit::DocumentMut;
 
 use crate::blueprint::{self, Blueprint};
 use crate::cli::RepoCreateArgs;
-use crate::config::{self, Name, RepoConfig};
+use crate::config::RepoConfig;
 use crate::locate::{App, Space};
 use crate::lock;
 use crate::space::{self, MirrorReq};
@@ -49,6 +48,23 @@ pub fn run(app: &App, a: &RepoCreateArgs) -> Result<()> {
     let visibility = visibility(a, &bp)?;
     let vars = [("name", &**name), ("owner", owner.as_str())];
     let overlay = repo_toml(&bp, &vars)?;
+    // The overlay must make a valid [repos.<name>] before anything is published.
+    with_overlay(
+        RepoConfig {
+            url: String::new(),
+            default: "main".into(),
+            deps: Vec::new(),
+            partial: false,
+            submodules: true,
+        },
+        overlay.as_ref(),
+    )
+    .map_err(|e| {
+        error::usage(format!(
+            "invalid repo.toml in blueprint '{}': {e:#} → fix it (deps is a list of repo names, partial and submodules are true/false)",
+            bp.name
+        ))
+    })?;
 
     let tmp = TmpDir::new(
         paths::state_dir()?
@@ -116,10 +132,8 @@ pub fn run(app: &App, a: &RepoCreateArgs) -> Result<()> {
         partial: false,
         submodules: true,
     };
+    let cfg = with_overlay(cfg, overlay.as_ref()).with_context(finish)?;
     space::register_repo(&l, &fresh, name, &cfg).with_context(finish)?;
-    if let Some(overlay) = &overlay {
-        merge_repo_toml(&fresh, name, overlay).with_context(finish)?;
-    }
     if let Some((_, text)) = bp.files.iter().find(|(p, _)| p == Path::new("rules.md")) {
         let rules = fresh.dir.join("repos").join(&**name).join("rules.md");
         if !rules.exists() {
@@ -176,31 +190,33 @@ fn visibility(a: &RepoCreateArgs, bp: &Blueprint) -> Result<&'static str> {
 }
 
 /// The blueprint's repo.toml, substituted and parsed, if it has one.
-fn repo_toml(bp: &Blueprint, vars: &[(&str, &str)]) -> Result<Option<DocumentMut>> {
+fn repo_toml(bp: &Blueprint, vars: &[(&str, &str)]) -> Result<Option<toml::Table>> {
     let Some((_, text)) = bp.files.iter().find(|(p, _)| p == Path::new("repo.toml")) else {
         return Ok(None);
     };
     blueprint::substitute(text, vars)
-        .parse::<DocumentMut>()
+        .parse::<toml::Table>()
         .map(Some)
-        .with_context(|| format!("invalid repo.toml in blueprint '{}'; fix it", bp.name))
+        .map_err(|e| {
+            error::usage(format!(
+                "invalid repo.toml in blueprint '{}': {e} → fix it",
+                bp.name
+            ))
+        })
 }
 
-/// Merge `overlay` into `[repos.<name>]` of the space's space.toml.
-fn merge_repo_toml(space: &Space, name: &Name, overlay: &DocumentMut) -> Result<()> {
-    let mut repo = toml_edit::Table::new();
-    for (k, v) in overlay.iter() {
-        repo.insert(k, v.clone());
-    }
-    let mut repos = toml_edit::Table::new();
-    repos.insert(name, toml_edit::Item::Table(repo));
-    let mut wrapped = DocumentMut::new();
-    wrapped.insert("repos", toml_edit::Item::Table(repos));
-    let file = space.dir.join("space.toml");
-    config::edit(&file, |doc| {
-        blueprint::merge_toml(doc, &wrapped);
-        Ok(())
-    })
+/// `base` with the repo.toml overlay's keys on top, as a typed RepoConfig. The URL stays `base`'s:
+/// it is the repo gh made.
+fn with_overlay(base: RepoConfig, overlay: Option<&toml::Table>) -> Result<RepoConfig> {
+    let Some(overlay) = overlay else {
+        return Ok(base);
+    };
+    let url = base.url.clone();
+    let mut t = toml::Table::try_from(base).context("cannot encode a repo entry")?;
+    t.extend(overlay.clone());
+    let mut cfg: RepoConfig = t.try_into()?;
+    cfg.url = url;
+    Ok(cfg)
 }
 
 /// Write the blueprint's `files/**` under `dest`, substituted, exec bits kept.

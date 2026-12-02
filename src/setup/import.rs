@@ -202,7 +202,31 @@ fn list_files(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// Copy `files` (relative to `dir`) into `spaces/<s>/imported/<date>/` and add one inbox line for them.
+/// The first free batch folder under `imported`: `<date>`, then `<date>-2`, `<date>-3`, …, created
+/// empty. The caller holds the brain lock, so two imports never get the same one.
+fn new_batch(imported: &Path, date: &str) -> Result<String> {
+    std::fs::create_dir_all(imported)
+        .with_context(|| format!("cannot create {}", imported.display()))?;
+    for n in 1u32.. {
+        let name = if n == 1 {
+            date.to_string()
+        } else {
+            format!("{date}-{n}")
+        };
+        match std::fs::create_dir(imported.join(&name)) {
+            Ok(()) => return Ok(name),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("cannot create {}", imported.join(&name).display()));
+            }
+        }
+    }
+    bail!("no free batch folder in {}", imported.display())
+}
+
+/// Copy `files` (relative to `dir`) into a new batch folder `spaces/<s>/imported/<date>[-N]/`, then add
+/// one inbox line for it. A failed copy removes the batch and adds no line.
 fn copy_memory(
     l: &BrainLock,
     inst: &crate::locate::Instance,
@@ -211,13 +235,14 @@ fn copy_memory(
     files: &[PathBuf],
 ) -> Result<()> {
     let today = chrono::Local::now().date_naive();
-    let rel_dest = format!(
-        "spaces/{}/imported/{}",
-        space.name,
-        today.format("%Y-%m-%d")
-    );
+    let imported_rel = format!("spaces/{}/imported", space.name);
+    let batch = new_batch(
+        &inst.root.join(&imported_rel),
+        &today.format("%Y-%m-%d").to_string(),
+    )?;
+    let rel_dest = format!("{imported_rel}/{batch}");
     let dest = inst.root.join(&rel_dest);
-    for f in files {
+    let copied = files.iter().try_for_each(|f| {
         let src = dir.join(f);
         let bytes = std::fs::read(&src)
             .with_context(|| format!("cannot read {}; check its permissions", src.display()))?;
@@ -227,7 +252,11 @@ fn copy_memory(
                 .with_context(|| format!("cannot create {}", parent.display()))?;
         }
         craft_atomic::atomic_write(&to, &bytes)
-            .with_context(|| format!("cannot write {}", to.display()))?;
+            .with_context(|| format!("cannot write {}", to.display()))
+    });
+    if let Err(e) = copied {
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err(e);
     }
 
     let line = brain::inbox_line(&InboxEntry {

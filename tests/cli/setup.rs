@@ -197,6 +197,52 @@ fn setup_from_existing_brain() {
     assert!(out.contains("exists; not cloning"), "{out}");
 }
 
+/// The cloned brain's name (`main`) is already taken on this machine: it is registered as `main-2`
+/// (or as `-i NAME`), and the printed commands name it.
+#[test]
+fn setup_from_picks_free_instance_name() {
+    let a = Env::new();
+    let libs = a.remote("libs");
+    setup(&a, &["--repos", &libs]);
+    a.run(&["-s", "demo", "new", "feat", "libs"]);
+    let remote = a.bare("brain");
+    a.git(&brain(&a), &["push", "-q", &remote, "HEAD:refs/heads/main"]);
+
+    let b = Env::new();
+    let mine = b.home.join("mine").display().to_string();
+    b.run(&["init", &mine]);
+    let dest = brain(&b).display().to_string();
+    let out = b.run(&["setup", "-y", "--from", &remote, "--brain", &dest]);
+    assert!(out.contains("(instance main-2)"), "{out}");
+    assert!(
+        out.contains("→ projectash -i main-2 -s demo open feat"),
+        "{out}"
+    );
+    assert!(out.contains("→ projectash -i main-2 board"), "{out}");
+    let ls = b.run(&["instance", "ls"]);
+    assert!(ls.contains("main-2"), "{ls}");
+    b.run(&["-i", "main-2", "-s", "demo", "open", "feat"]);
+
+    let dest = b.home.join("work-brain").display().to_string();
+    let out = b.run(&[
+        "-i", "work", "setup", "-y", "--from", &remote, "--brain", &dest,
+    ]);
+    assert!(out.contains("(instance work)"), "{out}");
+    assert!(
+        out.contains("→ projectash -i work -s demo open feat"),
+        "{out}"
+    );
+    let dest = b.home.join("third").display().to_string();
+    let err = b.fail(
+        &[
+            "-i", "work", "setup", "-y", "--from", &remote, "--brain", &dest,
+        ],
+        2,
+    );
+    assert!(err.contains("-i NAME"), "{err}");
+    assert!(!b.home.join("third").exists(), "cloned before refusing");
+}
+
 #[test]
 fn setup_prints_global_rules_line_when_file_exists() {
     let env = Env::new();

@@ -88,9 +88,10 @@ fn status_shows_pr_from_gh() {
     let calls = env.gh_calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert!(
-        calls[0].starts_with("pr list --head fix-x --base main --state all --limit 20 --json "),
+        calls[0].starts_with("pr list --head fix-x --base main --state all --limit 100 --json "),
         "{calls:?}"
     );
+    assert!(calls[0].ends_with(" --repo remotes/app"), "{calls:?}");
 }
 
 #[test]

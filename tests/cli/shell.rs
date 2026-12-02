@@ -44,6 +44,32 @@ fn shell_init_uses_configured_shortcut() {
 }
 
 #[test]
+fn shell_init_rejects_unsafe_shortcut() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let toml = env.home.join("projectash/projectash.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    fs::write(
+        &toml,
+        text.replace("shortcut = \"pa\"", "shortcut = \"pa; touch pwned\""),
+    )
+    .unwrap();
+    for shell in ["zsh", "bash", "fish"] {
+        let out = env
+            .cmd()
+            .args(["shell-init", shell])
+            .assert()
+            .code(2)
+            .get_output()
+            .clone();
+        assert!(out.stdout.is_empty(), "{shell}: printed shell code");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("views.shortcut"), "{err}");
+        assert!(err.contains("projectash.toml"), "{err}");
+    }
+}
+
+#[test]
 fn shell_init_without_config() {
     let env = Env::new();
     for shell in ["zsh", "bash", "fish"] {

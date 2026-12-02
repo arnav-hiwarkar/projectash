@@ -372,6 +372,24 @@ pub fn edit(path: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(
         .with_context(|| format!("cannot write {}", path.display()))
 }
 
+/// [`edit`], but the edited text must still parse as `T`; if it doesn't, nothing is written.
+pub fn edit_as<T: DeserializeOwned>(
+    path: &Path,
+    f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>,
+) -> Result<()> {
+    edit(path, |doc| {
+        f(doc)?;
+        toml::from_str::<T>(&doc.to_string())
+            .map(drop)
+            .with_context(|| {
+                format!(
+                    "this change would leave {} unreadable, so it was not written",
+                    path.display()
+                )
+            })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +462,26 @@ mod tests {
         let u: UserConfig = read(&p).unwrap();
         assert_eq!(u.default.as_deref(), Some("team"));
         assert!(read::<UserConfig>(&dir.path().join("missing.toml")).is_err());
+    }
+
+    #[test]
+    fn edit_as_refuses_an_unreadable_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("space.toml");
+        let before = "root = \"~/code\"\n\n[repos.app]\nurl = \"u\"\n";
+        std::fs::write(&p, before).unwrap();
+        let err = edit_as::<SpaceConfig>(&p, |d| {
+            d["repos"]["app"]["deps"] = toml_edit::value("lib");
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("unreadable"), "{err:#}");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), before);
+        edit_as::<SpaceConfig>(&p, |d| {
+            d["repos"]["app"]["partial"] = toml_edit::value(true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(read::<SpaceConfig>(&p).unwrap().repos["app"].partial);
     }
 }

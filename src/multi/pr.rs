@@ -4,13 +4,13 @@
 use std::fs;
 use std::path::PathBuf;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use super::prblock;
 use super::push::{PushResult, picked, push_repos};
 use crate::cli::PrArgs;
 use crate::config::Name;
-use crate::gh::{self, OpenPr};
+use crate::gh::{self, GhRepo, OpenPr};
 use crate::locate::App;
 use crate::workspace::Project;
 use crate::{context, git, lock, model, out};
@@ -23,6 +23,9 @@ struct Planned {
     base: String,
     /// `owner/repo`, for the managed block.
     slug: String,
+    /// What every gh call for this repo is pinned to.
+    gh_repo: GhRepo,
+    /// Verified: same repo, this branch, into this base.
     open: Option<OpenPr>,
 }
 
@@ -51,20 +54,30 @@ pub fn pr(app: &App, a: &PrArgs) -> Result<()> {
             continue;
         }
         let branch = model::branch_of(&p, &r);
-        app.out
-            .step(&format!("looking up the open PR for {r} ({branch})…"));
-        let open = gh::pr_open_for(&s.path, &branch)?;
-        let slug = space
+        let url = &space
             .cfg
             .repos
             .get(&r)
-            .map_or_else(|| r.to_string(), |c| context::repo_slug(&c.url));
+            .with_context(|| {
+                format!(
+                    "{r} is not in space {}'s space.toml → projectash repo add",
+                    space.name
+                )
+            })?
+            .url;
+        let gh_repo = gh::GhRepo::from_url(url);
+        app.out.step(&format!(
+            "looking up the open PR for {r} ({branch} into {}) in {}…",
+            s.base, gh_repo.arg
+        ));
+        let open = gh::pr_open_for(&s.path, &gh_repo, &branch, &s.base)?;
         plan.push(Planned {
             repo: r,
             path: s.path,
             branch,
             base: s.base,
-            slug,
+            slug: context::repo_slug(url),
+            gh_repo,
             open,
         });
     }
@@ -137,8 +150,9 @@ pub fn pr(app: &App, a: &PrArgs) -> Result<()> {
                     "opening a PR for {} ({} into {})…",
                     x.repo, x.branch, x.base
                 ));
-                let (number, url) =
-                    gh::pr_create(&x.path, &x.branch, &x.base, &title, &body, draft)?;
+                let (number, url) = gh::pr_create(
+                    &x.path, &x.gh_repo, &x.branch, &x.base, &title, &body, draft,
+                )?;
                 chain[i].1 = Some(number);
                 Done {
                     number,
@@ -162,7 +176,7 @@ pub fn pr(app: &App, a: &PrArgs) -> Result<()> {
             Ok(body) if body != d.body => {
                 app.out
                     .step(&format!("updating the block in {} #{}…", x.repo, d.number));
-                gh::pr_edit_body(&x.path, d.number, &body)?;
+                gh::pr_edit_body(&x.path, &x.gh_repo, d.number, &body)?;
                 if !d.created {
                     status = "updated".into();
                 }
@@ -175,7 +189,7 @@ pub fn pr(app: &App, a: &PrArgs) -> Result<()> {
                 "marking {} #{} ready for review…",
                 x.repo, d.number
             ));
-            gh::pr_ready(&x.path, d.number)?;
+            gh::pr_ready(&x.path, &x.gh_repo, d.number)?;
             status.push_str(", ready");
         }
         rows.push(vec![
@@ -184,7 +198,7 @@ pub fn pr(app: &App, a: &PrArgs) -> Result<()> {
             status,
             d.url.clone(),
         ]);
-        let pr = gh::pr_for_branch(&x.path, &x.branch, &x.base)?;
+        let pr = gh::pr_for_branch(&x.path, &x.gh_repo, &x.branch, &x.base)?;
         cache.push((
             gh::cache_key(&space.mirror(&x.repo), &x.branch, &x.base),
             pr,
