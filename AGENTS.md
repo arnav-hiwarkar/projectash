@@ -60,6 +60,7 @@ and the 10-minute watchdog:
   `workflow_dispatch` step, not on this machine.
 
 ## Parallel work
+How the dev process runs (roles, packet issues → `p-<id>` → PR → merge, picking up work): docs/plan/process.md.
 Work is cut into packets (docs/plan/queue.md): each names its owned files, the shared-file edits it may make,
 what it depends on, and its done predicate. Rules that keep packets independent:
 - Pure logic (renderers, parsers, graph ordering, substitution, guards) goes in its own module with unit tests and
