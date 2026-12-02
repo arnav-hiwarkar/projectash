@@ -77,10 +77,20 @@ pub struct Saved {
 }
 
 /// Commit everything (`save: <msg>`, regardless of autocommit); with git.push and a remote, rebase onto
-/// it and push (SPEC §10.8). A rebase conflict is left in place for the user to resolve.
+/// `origin/<branch>` and push to it, naming remote and refspec (SPEC §10.8). A rebase conflict is left in
+/// place for the user to resolve.
 pub fn save(app: &App, inst: &Instance, msg: Option<&str>) -> Result<Saved> {
     let _lock = lock::brain(&inst.root)?;
     let root = &inst.root;
+    // A rebase detaches HEAD; say so before the detached-HEAD check does.
+    check_no_op_in_progress(root)?;
+    let branch = git::run(root, ["branch", "--show-current"])?;
+    if branch.is_empty() {
+        bail!(
+            "the brain is on a detached HEAD; check out its branch in {} (git switch main), then: projectash save",
+            paths::contract(root)
+        );
+    }
     let committed = commit_all(inst, &format!("save: {}", msg.unwrap_or("projectash save")))?;
     let has_origin = git::run(root, ["remote"])?.lines().any(|r| r == "origin");
     if !inst.cfg.git.push || !has_origin {
@@ -100,25 +110,25 @@ pub fn save(app: &App, inst: &Instance, msg: Option<&str>) -> Result<Saved> {
             "@{u}",
         ],
     )?;
-    if upstream {
-        rebase(inst, &["pull", "-q", "--rebase"])?;
-        if git::count(root, "@{u}..HEAD")? == 0 {
+    // Full ref names, so a tag or branch called `origin/<branch>` can't stand in for the remote's.
+    git::fetch(root)?;
+    let theirs = format!("refs/remotes/origin/{branch}");
+    if git::rev(root, &theirs)?.is_some() {
+        rebase(inst, &["rebase", "-q", theirs.as_str()])?;
+        if git::count(root, &format!("{theirs}..HEAD"))? == 0 {
             return Ok(Saved {
                 committed,
                 pushed: false,
             });
         }
-        git::run(root, ["push", "-q"])?;
-    } else {
-        // First publish: build on whatever the remote already holds.
-        git::run(root, ["fetch", "-q", "origin"])?;
-        let branch = git::run(root, ["symbolic-ref", "--short", "HEAD"])?;
-        let theirs = format!("origin/{branch}");
-        if git::rev(root, &theirs)?.is_some() {
-            rebase(inst, &["rebase", "-q", theirs.as_str()])?;
-        }
-        git::run(root, ["push", "-q", "-u", "origin", "HEAD"])?;
     }
+    let dest = format!("HEAD:refs/heads/{branch}");
+    let mut push = vec!["push", "-q"];
+    if !upstream {
+        push.push("-u");
+    }
+    push.extend(["origin", dest.as_str()]);
+    git::run(root, &push)?;
     Ok(Saved {
         committed,
         pushed: true,

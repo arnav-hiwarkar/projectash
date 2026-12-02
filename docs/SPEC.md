@@ -318,7 +318,7 @@ sync moves each one to the new origin/<default> only if clean; if dirty, it warn
 Meant for reading, searching across the suite (pa run -- rg foo) and quick questions. Real changes belong in a project; main's generated AGENTS.md says so.
 7.4 sync
 sync covers the current space; --all covers every space of every registered instance.
-In parallel (std threads, max 8): clone missing mirrors; git fetch origin --prune each mirror. Each fetch prints one line, and failures are collected rather than aborting.
+In parallel (std threads, max 8): clone missing mirrors; fetch each mirror with the refspec on the command line (git fetch --prune --no-tags --refmap= origin +refs/heads/*:refs/remotes/origin/*), so a changed remote.origin.fetch can never prune or move local branches. Each fetch prints one line, and failures are collected rather than aborting.
 Record the fetch time per mirror in $XDG_STATE_HOME/projectash/fetch.toml.
 Refresh work/main (§7.3).
 git worktree prune on every mirror (cleans up after workspaces deleted by hand).
@@ -553,7 +553,7 @@ stay under budget by compressing; never let files grow forever;
 remove handled inbox lines and imported/ folders, then run projectash save -m "triage".
 Doctor and board flag budgets, inbox age and untriaged imports.
 10.8 Sharing and conflicts
-The brain is a normal git repo. With git.push = true, save runs commit → pull --rebase → push.
+The brain is a normal git repo. With git.push = true, save runs commit → fetch → rebase onto refs/remotes/origin/<branch> → git push origin HEAD:refs/heads/<branch> (-u on first publish), naming remote and refspec so remote.pushDefault and same-named tags never redirect it. On a detached HEAD, save refuses before staging anything.
 .gitattributes sets inbox.md merge=union and **/learnings.md merge=union, so appends from two machines merge cleanly. If anything else conflicts, save stops and prints the files and the git commands to fix them.
 A team brain is just another instance with a shared remote. One workspace belongs to one instance.
 11. Terminal views and the interactive dashboard
