@@ -12,6 +12,7 @@ mod cli {
     mod setup;
     mod shell;
     mod space;
+    mod triage;
     mod ui;
     mod update;
     mod views;

@@ -498,11 +498,7 @@ pub struct NoteArgs {
 }
 
 #[derive(Args, Debug)]
-pub struct TriageArgs {
-    /// Open the inbox in $EDITOR instead
-    #[arg(long)]
-    pub edit: bool,
-}
+pub struct TriageArgs {}
 
 #[derive(Args, Debug)]
 pub struct ContextArgs {
@@ -552,9 +548,6 @@ pub struct LogArgs {
     /// Number of entries
     #[arg(short = 'n', default_value_t = 20)]
     pub n: usize,
-    /// Show the changes
-    #[arg(short = 'p')]
-    pub patch: bool,
 }
 
 #[derive(Args, Debug)]

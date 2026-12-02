@@ -30,6 +30,7 @@ static FILES: &[(&str, &str)] = &[
     ("blueprints/explore/rules.md", include_str!("builtin/blueprints/explore/rules.md")),
 
     // M3 memory
+    ("memory/triage.md", include_str!("builtin/memory/triage.md")),
 
     // M4 repo blueprints
 
