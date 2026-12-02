@@ -196,14 +196,6 @@ fn instance_add_rejects_non_brain() {
 }
 
 #[test]
-fn unimplemented_command_exits_1() {
-    // `rename` is deferred past v1 (SPEC §7.6), so this test stays valid while milestones land.
-    let env = Env::new();
-    let err = env.fail(&["rename", "x"], 1);
-    assert_eq!(err, "error: `projectash rename` is not yet implemented\n");
-}
-
-#[test]
 fn ui_without_a_terminal_exits_1() {
     let env = Env::new();
     let err = env.fail(&["ui"], 1);
@@ -245,7 +237,7 @@ fn bare_command_suggests_setup() {
 
 #[test]
 fn help_lists_every_command() {
-    // rename (M5) and schedule (M7) are left out: those milestones remove them (SPEC §20, §15.3).
+    // schedule (M7) is left out: that milestone removes it (SPEC §20, §15.3).
     let env = Env::new();
     let out = env.run(&["--help"]);
     for c in [

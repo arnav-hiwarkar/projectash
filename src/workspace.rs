@@ -1,10 +1,12 @@
 //! Projects and workspaces (SPEC §7.2-§7.6, §10.2). Owner: M2.
 
 mod cmdline;
+mod drop;
 mod overview;
 mod refresh;
 mod spawn;
 
+pub use drop::drop;
 pub use overview::{main_name, refresh_overview, report as report_overview};
 pub use refresh::refresh;
 #[allow(unused_imports)] // fork and review (M5) call these
@@ -14,9 +16,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::cli::{
-    AddArgs, ContextArgs, DoneArgs, DropArgs, NewArgs, OpenArgs, PathArgs, RenameArgs,
-};
+use crate::cli::{AddArgs, ContextArgs, DoneArgs, NewArgs, OpenArgs, PathArgs};
 use crate::config::{self, Name, ProjectConfig};
 use crate::locate::{App, Space};
 use crate::space::plural;
@@ -75,10 +75,6 @@ pub fn add(app: &App, a: &AddArgs) -> Result<()> {
     spawn::add(app, a)
 }
 
-pub fn drop(_app: &App, _a: &DropArgs) -> Result<()> {
-    error::todo("drop")
-}
-
 /// `main`: create or refresh the overview workspace (SPEC §7.3).
 pub fn overview(app: &App) -> Result<()> {
     build_overview(app)?;
@@ -116,10 +112,6 @@ fn build_overview(app: &App) -> Result<PathBuf> {
 
 pub fn path(app: &App, a: &PathArgs) -> Result<()> {
     refresh::path(app, a)
-}
-
-pub fn rename(_app: &App, _a: &RenameArgs) -> Result<()> {
-    error::todo("rename")
 }
 
 pub fn done(_app: &App, _a: &DoneArgs) -> Result<()> {

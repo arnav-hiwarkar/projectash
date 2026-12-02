@@ -104,7 +104,6 @@ fn dispatch(app: &App, cmd: Option<Cmd>) -> Result<()> {
         Cmd::Fork(a) => multi::fork(app, &a),
         Cmd::Main => workspace::overview(app),
         Cmd::Path(a) => workspace::path(app, &a),
-        Cmd::Rename(a) => workspace::rename(app, &a),
         Cmd::Done(a) => workspace::done(app, &a),
         Cmd::Sync(a) => sync::sync(app, &a),
         Cmd::Update(a) => sync::update(app, &a),
