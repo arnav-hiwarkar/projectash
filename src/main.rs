@@ -14,6 +14,7 @@ mod gc;
 mod git;
 mod locate;
 mod lock;
+mod md;
 mod memory;
 mod multi;
 mod out;
