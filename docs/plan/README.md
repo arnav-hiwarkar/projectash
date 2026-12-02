@@ -1,6 +1,7 @@
 # Projectash milestone plan
 
 [architecture.md](architecture.md) holds the shared types, module ownership, test harness and concurrency rules.
+[process.md](process.md) is how the work runs: roles, the packet issue → branch → PR → merge lifecycle, picking up work.
 Each milestone is one brief, one branch `mN-<slug>`, and one PR, and it merges green to main (SPEC §17). After each merge
 the planner updates this table and writes the next briefs from the implementer's report and the review.
 
