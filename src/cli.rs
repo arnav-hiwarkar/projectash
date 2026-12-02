@@ -353,6 +353,9 @@ pub struct AddArgs {
     /// Also add their dependencies
     #[arg(long)]
     pub deps: bool,
+    /// Use the branch even if it already exists
+    #[arg(long)]
+    pub reuse_branch: bool,
 }
 
 #[derive(Args, Debug)]

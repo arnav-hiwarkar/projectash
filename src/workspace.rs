@@ -2,9 +2,11 @@
 
 mod cmdline;
 mod refresh;
+mod spawn;
 
-#[allow(unused_imports)] // until packet worktree (new/open/add) calls it
 pub use refresh::refresh;
+#[allow(unused_imports)] // fork and review (M5) call these
+pub use spawn::{Made, NewSpec, Start, create, launch, spawn};
 
 use std::path::PathBuf;
 
@@ -57,16 +59,16 @@ impl Project {
     }
 }
 
-pub fn new(_app: &App, _a: &NewArgs) -> Result<()> {
-    error::todo("new")
+pub fn new(app: &App, a: &NewArgs) -> Result<()> {
+    spawn::new(app, a)
 }
 
-pub fn open(_app: &App, _a: &OpenArgs) -> Result<()> {
-    error::todo("open")
+pub fn open(app: &App, a: &OpenArgs) -> Result<()> {
+    spawn::open(app, a)
 }
 
-pub fn add(_app: &App, _a: &AddArgs) -> Result<()> {
-    error::todo("add")
+pub fn add(app: &App, a: &AddArgs) -> Result<()> {
+    spawn::add(app, a)
 }
 
 pub fn drop(_app: &App, _a: &DropArgs) -> Result<()> {
