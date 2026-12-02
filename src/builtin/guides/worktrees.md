@@ -12,34 +12,44 @@ projectash add libs                   # grow the current project; same branch na
 projectash open fix-x                 # rebuild missing worktrees, refresh AGENTS.md, launch
 projectash run -- cargo test          # run in every repo, dependency order (no shell)
 projectash update                     # rebase every repo onto its base, libs first
-projectash push && projectash pr      # push branches, open linked PRs in merge order
-projectash done fix-x                 # remove worktrees and archive notes, once safe
+projectash push && projectash pr      # push branches, open linked PRs in merge order (pr needs gh)
+projectash done fix-x                 # remove worktrees and archive notes, once safe (not yet implemented)
 ```
-If `origin/<branch>` already exists, `new`/`open` track it, so pushed work comes back on another machine.
+`new` also takes `--branch BR`, `--base REF`, `--blueprint B`, `--open` and `--reuse-branch`. If
+`origin/<branch>` already exists, `new`/`open` track it, so pushed work comes back on another machine.
+`run` takes `--repos a,b`, `--parallel` and `--keep-going`; `push` and `pr` take `--repos`; `pr --ready`
+marks the PRs ready for review.
 
 ## Other shapes
 ```sh
-projectash review app 412 --open      # project review-app-412 with the PR checked out
-projectash fork                       # sibling project branched from this one's heads
-projectash drop libs                  # remove one repo (refuses unmerged work)
-projectash rename new-name [--remote] # rename folders and branches
 projectash main                       # work/main: every repo detached at origin/<default>
+projectash review app 412 --open      # project review-app-412 with the PR checked out (not yet implemented)
+projectash fork                       # sibling project from this one's heads (not yet implemented)
+projectash drop libs                  # remove one repo, refusing unmerged work (not yet implemented)
 ```
-Two agents must never edit the same worktree. Give the second one a `fork`; bring the winner back with
-plain git: `cd app && git merge fix-x-2`.
+Two agents must never edit the same worktree. Give the second one its own project; bring a winning
+branch back with plain git: `cd app && git merge fix-x-2`.
 
 ## Keeping current
-- `projectash sync` fetches every mirror, refreshes `work/main` and every workspace's AGENTS.md. It never
-  changes a project branch. `--all` covers every space.
-- `projectash update` pauses with exit 4 on a conflict or when git stops. Fix it, then
+- `projectash sync` fetches every mirror (cloning missing ones), refreshes `work/main` and every
+  workspace's AGENTS.md. It never changes a project branch. `--all` covers every space; for background
+  sync, add `projectash sync --all --quiet` to crontab (`setup` and `doctor` print the line).
+- `projectash update` refuses (exit 3) when a repo's worktree is missing, detached, on another branch or
+  mid rebase/merge. It pauses with exit 4 on a conflict or when git stops. Fix it, then
   `projectash update --continue` (or `--skip` this repo, or `--abort`). Leave the paused repo on its
-  project branch: update refuses to continue or abort a rebase/merge it didn't start.
-- A rebased branch that was already pushed shows `⇅`; the next `push` uses `--force-with-lease`.
+  project branch: update refuses to continue or abort a rebase/merge it didn't start. `--merge` merges
+  instead of rebasing; `--autostash` stashes dirty changes around it.
+- A branch that `update` rebased after it was pushed shows `⇅`; the next `push` uses `--force-with-lease`
+  with the lease `update` recorded. Any other divergence from `origin/<branch>`: `push` refuses it;
+  reconcile by hand.
 
 ## Safety
-- `done`, `drop`, `rename --remote` and `gc --apply` refuse dirty or unmerged work with exit 3.
-  `--force` overrides after listing what would be lost.
-- A branch counts as merged when its PR merged, it is an ancestor of `origin/<base>`, or
-  `git cherry` shows nothing left.
+- `done` and `drop` (not yet implemented) refuse with exit 3 unless the worktree is clean and every
+  commit is on origin (or merged); `--force` overrides, and commits only a removed worktree had are kept
+  under `refs/projectash/archive/`. `done` and `gc --apply` delete a local branch only when its tip is an
+  ancestor of `origin/<base>`.
+- `merged` in status, ls and board means the branch reached `origin/<base>` through a merge commit, or
+  `gh` reports its PR merged at the current tip. It is a display hint, never a reason to delete.
 - Base and default branches are never pushed to or reset. Mirrors keep a reflog.
-- Workspace folder deleted by hand? `projectash open <p>` rebuilds it. Root moved? `projectash doctor --fix`.
+- Workspace folder deleted by hand? `projectash open <p>` rebuilds it. Stale worktrees, broken links or
+  mirror config? `projectash doctor --fix`.

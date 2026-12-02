@@ -24,20 +24,29 @@ projectash learn "fixture X needs FFMPEG_PATH"     # project scope: notes ## Lea
 projectash learn --to repo:effectcraft "Blur kernel assumes premultiplied alpha"
 projectash recall "premultiplied"                  # search rules, learnings, notes, workflows
 ```
-Pick the narrowest scope that is true: `project`, `repo:<name>`, `space`, `global`. Non-project scopes go
-to `inbox.md` as `- [date] to=<scope> from=<project> · text` (`--to space` writes `to=space:<name>`). A learning is one line of at most 300 chars.
-Duplicates are skipped, and anything that looks like a credential is refused.
+`--section` takes `status`, `decisions`, `open-questions`, `next-steps` (default) or `learnings`.
+Pick the narrowest scope that is true: `project` (default), `repo:<name>`, `space`, `global`. Project
+learnings go straight into notes.md. Other scopes go to `inbox.md` as
+`- [date] to=<scope> from=<project> · text` (`--to space` writes `to=space:<name>`) and reach their
+layer, and `recall`, only after triage. A learning is one line of at most 300 chars. Duplicates are
+skipped, and anything that looks like a credential is refused.
+
+`recall` matches every word, case-insensitively, within a line or a markdown section, most specific
+layer first: `--scope <layer>`, `--archive` for archived projects, `-n` for the limit (30).
 
 ## The loop
 1. Capture: `learn` and `note` while working.
 2. Wrap up: the `wrap-up` workflow updates notes and files learnings before the session ends.
-3. Triage weekly: open the brain folder in your agent tool and run `projectash triage`. The agent files
-   the inbox and imported memory into the layers, merges duplicates, promotes what is shared, and saves.
+3. Triage weekly: open the brain folder in your agent tool and run `projectash triage`. It prints a
+   prompt; the agent files the inbox and imported memory into the layers, merges duplicates, promotes
+   what is shared, and runs `projectash save -m triage`.
 
 ## Budgets and sharing
 - Soft limits in `projectash.toml` `[budget]` (rules 4 KB, learnings 12 KB, context 48 KB). Over the
   context budget, AGENTS.md links global then space learnings instead of inlining them.
 - `projectash context --explain` shows which files went into a workspace's AGENTS.md and their sizes.
-- The brain autocommits. `projectash save` commits and, with `git.push = true`, pulls and pushes.
-  `inbox.md` and `learnings.md` merge with `merge=union`, so two machines can append safely.
-- `projectash log` shows what was learned, triaged and decided, and when.
+- The brain autocommits (`[git] autocommit`). `projectash save [-m MSG]` commits anything left and, with
+  `[git] push = true` and a remote, pulls and pushes. `inbox.md` and `learnings.md` merge with
+  `merge=union`, so two machines can append safely.
+- `projectash log` shows what was learned, noted and triaged, and when
+  (`--project P`, `--layer repo:<r>`, `-n N`).
