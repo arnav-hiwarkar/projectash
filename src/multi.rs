@@ -1,7 +1,10 @@
 //! Across repos: review, fork, run, push, pr (SPEC §8). Owner: M5.
 
+mod fmt;
 mod prblock;
 mod topo;
+#[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
+pub use fmt::{RunResult, any_failed, fork_name, header, render_summary, review_name};
 #[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
 pub use prblock::{BEGIN, END, block, body, title, with_block};
 #[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
