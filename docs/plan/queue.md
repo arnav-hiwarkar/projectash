@@ -39,7 +39,7 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | p-content | starter markdown: blueprints, workflows, guides, docs/guide, examples/artcraft | — | — | src/builtin/{blueprints,workflows,guides}/**, docs/guide/**, examples/** | — | — | merged (#3) |
 | p-ship | README, licenses, install.sh, release workflow | — | — | README.md, LICENSE-*, install.sh, .github/workflows/release.yml | — | — | merged (#2) |
 | m1 | M1 spaces & mirrors as one milestone ([M1.md](M1.md)), branch `m1-spaces` | — | m0 | space.rs, sync.rs, git.rs mirror fns, brain.rs `save`, blueprint.rs core, tests/cli/space.rs | tests/common/mod.rs, builtin.rs M1 | — | merged (#8) |
-| p-m0fix | critic fixes to M0: brain validation, init recovery, config lock path, locks at `<state>/locks/<space>/<project>.lock`, context selection, git env scrub, paths | — | m0 | M0 files it fixes | — | — | PR (#13) |
+| p-m0fix | critic fixes to M0: brain validation, init recovery, config lock path, locks at `<state>/locks/<space>/<project>.lock`, context selection, git env scrub, paths | — | m0 | M0 files it fixes | — | — | merged (#13) |
 | **Wave 1: needs only m0** | | | | | | | |
 | [types](packets/types.md) | shared plain-data types: model, layers, Project, hooks seam, age | S | m0 | model.rs, brain/layer.rs, views/fmt.rs, hooks.rs | workspace.rs (`Project`), mod lines | 15 | merged (#12) |
 | [md](packets/md.md) | markdown section helpers | S | m0 | md.rs | main.rs mod line | 20 | merged (#10) |
@@ -100,8 +100,8 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | [cleanup](packets/cleanup.md) | remove `allow(dead_code)`, last | S | every other packet | any (deletions only) | — | 20 | queued |
 
 ## Waves and critical path
-- **State now:** m0, m1, types, md, topo, cmdline and pr-block are merged; p-m0fix, bp-project, memtext, inbox and recall-match
-  are in review.
+- **State now:** m0, m1, p-m0fix, types, md, topo, cmdline and pr-block are merged; bp-project, memtext, inbox and
+  recall-match are in review.
 - **Start next, in this order, as slots free:** context-render and layers (they gate context → worktree), views-render and
   gh-parse (they gate state), then context the moment context-render and layers merge. After those: setup-plan (gates
   import), shell-init-text, guide, bp-merge and the other pure packets.
