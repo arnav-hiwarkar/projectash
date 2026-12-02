@@ -1,5 +1,9 @@
 //! Across repos: review, fork, run, push, pr (SPEC §8). Owner: M5.
 
+mod topo;
+#[allow(unused_imports)] // until M1/M2a/M5 call them; removed in the M9 cleanup
+pub use topo::{cycle_message, find_cycle, order, topo, with_deps};
+
 use anyhow::Result;
 
 use crate::cli::{ForkArgs, PrArgs, PushArgs, ReviewArgs, RunArgs};
