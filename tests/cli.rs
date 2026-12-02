@@ -5,6 +5,7 @@ mod cli {
     mod board;
     mod context;
     mod core;
+    mod create;
     mod guide;
     mod import;
     mod maint;
