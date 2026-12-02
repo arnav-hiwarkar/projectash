@@ -51,7 +51,7 @@ and the 10-minute watchdog:
   untracked .cargo/config.toml at the repo root).
 - Load average over 14 or free+inactive memory under 3 GB: the orchestrator starts no new builds until it drops.
 - Split compute by size. On this Mac, only cheap and incremental work: `cargo fmt`, `cargo check --all-targets`,
-  and the tests for the area you touched (`cargo test --test cli <filter>` / `cargo test --lib <filter>`, under ~1 min).
+  and the tests for the area you touched (`cargo test --test cli <filter>` / `cargo test --bin projectash <filter>`, under ~1 min).
 - Everything heavier runs on GitHub Actions (PRs only, Linux): clippy -D warnings, the full nextest suite, the
   `--no-default-features` build. Push early, open the PR, then wait for it with `gh pr checks <n> --watch` and fix
   what fails. Never run release builds or the full suite locally unless CI is down.
