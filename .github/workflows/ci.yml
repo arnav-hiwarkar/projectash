@@ -2,7 +2,6 @@ name: ci
 # PRs only, Linux only. main is kept green by merging green PRs; macOS is tested locally by agents.
 on:
   pull_request:
-    paths-ignore: ['docs/**', '**.md']
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
