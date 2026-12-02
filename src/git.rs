@@ -104,16 +104,15 @@ where
     Ok(exec(cwd, &args, None)?.status.success())
 }
 
-/// Exit status and raw stdout, so a predicate can tell "no" from "git failed" (stderr is dropped).
+/// The raw `Output` (status and both streams), so a predicate can tell "no" from "git failed".
 /// Errors only when git can't run.
-pub fn raw<I, S>(cwd: &Path, args: I) -> Result<(bool, Vec<u8>)>
+pub fn raw<I, S>(cwd: &Path, args: I) -> Result<Output>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
     let args = collect(args);
-    let out = exec(cwd, &args, None)?;
-    Ok((out.status.success(), out.stdout))
+    exec(cwd, &args, None)
 }
 
 /// `run` with `input` on stdin.
@@ -174,9 +173,11 @@ mod tests {
         assert!(e.starts_with("git rev-parse nope failed in "), "{e}");
         let h = run_input(dir.path(), ["hash-object", "--stdin"], "hi\n").unwrap();
         assert_eq!(h.len(), 40);
-        let (yes, out) = raw(dir.path(), ["rev-parse", "--is-inside-work-tree"]).unwrap();
-        assert!(yes);
-        assert_eq!(out, b"true\n");
+        let out = raw(dir.path(), ["rev-parse", "--is-inside-work-tree"]).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"true\n");
+        let out = raw(dir.path(), ["rev-parse", "--verify", "nope"]).unwrap();
+        assert!(!out.status.success() && !out.stderr.is_empty());
     }
 
     #[test]
