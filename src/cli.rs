@@ -131,9 +131,6 @@ pub enum Cmd {
     Doctor(DoctorArgs),
     /// Find stale/merged projects, prune, report disk use
     Gc(GcArgs),
-    /// Background sync via launchd/systemd
-    #[command(subcommand)]
-    Schedule(ScheduleCmd),
 }
 
 #[derive(Args, Debug)]
@@ -583,23 +580,6 @@ pub struct GcArgs {
     /// Do the safe cleanups
     #[arg(long)]
     pub apply: bool,
-}
-
-#[derive(Subcommand, Debug)]
-pub enum ScheduleCmd {
-    /// Turn background sync on
-    On(ScheduleOnArgs),
-    /// Turn background sync off
-    Off,
-    /// Show background sync status
-    Status,
-}
-
-#[derive(Args, Debug)]
-pub struct ScheduleOnArgs {
-    /// Interval, e.g. 30m or 2h
-    #[arg(long, default_value = "30m", value_name = "DUR")]
-    pub every: String,
 }
 
 /// A memory layer: `project | space | global | repo:<name>`.

@@ -77,7 +77,14 @@ fn run_hook(
     let key = abs.display().to_string();
     let stored = app.user.trust.get(&key).map(String::as_str);
     if decide(true, Some(&sha), stored) != Trust::Trusted
-        && !ask_trust(app, rel, &key, &sha, &bytes)?
+        && !ask_trust(
+            app,
+            rel,
+            &format!("trust and run hook {rel}?"),
+            &key,
+            &sha,
+            &bytes,
+        )?
     {
         return Ok(());
     }
@@ -104,7 +111,7 @@ fn run_hook(
 }
 
 /// Untrusted or changed hook: show it and ask (interactive), else warn. Yes records the trust in the user config.
-fn ask_trust(app: &App, rel: &str, key: &str, sha: &str, bytes: &[u8]) -> Result<bool> {
+fn ask_trust(app: &App, rel: &str, q: &str, key: &str, sha: &str, bytes: &[u8]) -> Result<bool> {
     if !app.ask.interactive {
         app.out.warn(&format!(
             "hook {rel} is not trusted (new or changed); skipped. Review it with: projectash doctor --fix"
@@ -115,10 +122,7 @@ fn ask_trust(app: &App, rel: &str, key: &str, sha: &str, bytes: &[u8]) -> Result
         "hook {key}:\n{}",
         preview(&String::from_utf8_lossy(bytes), 40)
     );
-    if !app
-        .ask
-        .confirm(&format!("trust and run hook {rel}?"), Some(false), "")?
-    {
+    if !app.ask.confirm(q, Some(false), "")? {
         return Ok(false);
     }
     let _lock = lock::config(&app.user_path)?;
@@ -139,8 +143,29 @@ fn ask_trust(app: &App, rel: &str, key: &str, sha: &str, bytes: &[u8]) -> Result
     Ok(true)
 }
 
+/// doctor --fix: show each untrusted or changed hook of `space` and ask whether to trust it.
+pub fn review(app: &App, space: &Space) -> Result<()> {
+    for (event, abs, t) in trust_status(app, space) {
+        if !matches!(t, Trust::Untrusted | Trust::Changed) {
+            continue;
+        }
+        let bytes =
+            std::fs::read(&abs).with_context(|| format!("cannot read {}", abs.display()))?;
+        let rel = event.path(&space.cfg.hooks);
+        let key = abs.display().to_string();
+        ask_trust(
+            app,
+            rel,
+            &format!("trust hook {rel}?"),
+            &key,
+            &sha256_hex(&bytes),
+            &bytes,
+        )?;
+    }
+    Ok(())
+}
+
 /// Each configured hook of `space` with its trust, for doctor.
-#[allow(dead_code)] // until packet doctor calls it
 pub fn trust_status(app: &App, space: &Space) -> Vec<(Event, PathBuf, Trust)> {
     Event::ALL
         .into_iter()

@@ -6,6 +6,7 @@ mod cli {
     mod context;
     mod core;
     mod create;
+    mod doctor;
     mod guide;
     mod import;
     mod json;

@@ -783,7 +783,7 @@ fn brain_health(inst: &Instance) -> Result<BrainHealth> {
 }
 
 /// Brain commits not on its upstream; 0 without one (never pushed, or not a git repo).
-fn brain_unpushed(root: &Path) -> Result<u32> {
+pub fn brain_unpushed(root: &Path) -> Result<u32> {
     let upstream = git::ok(
         root,
         [
