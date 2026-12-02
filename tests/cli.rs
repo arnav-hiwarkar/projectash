@@ -7,6 +7,7 @@ mod cli {
     mod core;
     mod guide;
     mod import;
+    mod json;
     mod maint;
     mod memory;
     mod multi;
