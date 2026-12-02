@@ -1,23 +1,26 @@
 # Projectash milestone plan
 
+**Status: complete.** Every v1 milestone (M0–M9) is merged on main; [queue.md](queue.md) has the PR for each
+packet. What stays out of v1 is in SPEC §20.
+
 [architecture.md](architecture.md) holds the shared types, module ownership, test harness and concurrency rules.
 [process.md](process.md) is how the work runs: roles, the packet issue → branch → PR → merge lifecycle, picking up work.
 Each milestone is one brief, one branch `mN-<slug>`, and one PR, and it merges green to main (SPEC §17). After each merge
 the planner updates this table and writes the next briefs from the implementer's report and the review.
 
-| M | Contents (SPEC §17) | Wave | Status | Plan | PR |
+| M | Contents (SPEC §17) | Wave | Status | Plan | PRs |
 |---|---|---|---|---|---|
-| M0 | Skeleton: clap tree, config, init, instance, context, ask, lock, output, prompt | A | in review | [M0.md](M0.md) | [#1](https://github.com/arnav-hiwarkar/projectash/pull/1) |
-| M1 | Spaces & mirrors: space, repo add/ls/rm, sync, save | B | in review | [M1.md](M1.md) | [#8](https://github.com/arnav-hiwarkar/projectash/pull/8) |
-| M2a | Workspaces & agent context: new, open, add, path, context (+explain), built-in project blueprints | C | planned | [M2a.md](M2a.md) | — |
-| M2b | State & lifecycle: model gather, merged detection, status, ls, done, main, sync refresh | C | planned | [M2b.md](M2b.md) | — |
-| M3 | Memory: learn, note, recall, resume, triage, log, starter workflows | D | planned | [M3.md](M3.md) | — |
-| M4 | Setup & spawning: setup, import, repo create, blueprints | D | planned | [M4.md](M4.md) | — |
-| M5 | Across repos: update (+leases), push, pr, run, fork, review, drop | D | planned | [M5.md](M5.md) | — |
-| M6 | Views & shell: summary, board, --json conventions, shell-init, completions | D | planned | [M6.md](M6.md) | — |
-| M7 | Hooks + trust, doctor, gc | D | planned | [M7.md](M7.md) | — |
-| M8 | Dashboard (ui) | E | not planned | — | — |
-| M9 | Ship: README, guides + `guide` command, install, release, examples; then remove `allow(dead_code)` | E | not planned | — | — |
+| M0 | Skeleton: clap tree, config, init, instance, context, ask, lock, output, prompt | A | merged | [M0.md](M0.md) | [#1](https://github.com/arnav-hiwarkar/projectash/pull/1), [#13](https://github.com/arnav-hiwarkar/projectash/pull/13) |
+| M1 | Spaces & mirrors: space, repo add/ls/rm, sync, save | B | merged | [M1.md](M1.md) | [#8](https://github.com/arnav-hiwarkar/projectash/pull/8) |
+| M2a | Workspaces & agent context: new, open, add, path, context (+explain), built-in project blueprints | C | merged | [M2a.md](M2a.md) | [#9](https://github.com/arnav-hiwarkar/projectash/pull/9), [#16](https://github.com/arnav-hiwarkar/projectash/pull/16), [#78](https://github.com/arnav-hiwarkar/projectash/pull/78), [#71](https://github.com/arnav-hiwarkar/projectash/pull/71), [#90](https://github.com/arnav-hiwarkar/projectash/pull/90), [#101](https://github.com/arnav-hiwarkar/projectash/pull/101) |
+| M2b | State & lifecycle: model gather, merged detection, status, ls, done, main, sync refresh | C | merged | [M2b.md](M2b.md) | [#12](https://github.com/arnav-hiwarkar/projectash/pull/12), [#68](https://github.com/arnav-hiwarkar/projectash/pull/68), [#73](https://github.com/arnav-hiwarkar/projectash/pull/73), [#93](https://github.com/arnav-hiwarkar/projectash/pull/93), [#110](https://github.com/arnav-hiwarkar/projectash/pull/110), [#114](https://github.com/arnav-hiwarkar/projectash/pull/114), [#124](https://github.com/arnav-hiwarkar/projectash/pull/124) |
+| M3 | Memory: learn, note, recall, resume, triage, log, starter workflows | D | merged | [M3.md](M3.md) | [#17](https://github.com/arnav-hiwarkar/projectash/pull/17), [#18](https://github.com/arnav-hiwarkar/projectash/pull/18), [#19](https://github.com/arnav-hiwarkar/projectash/pull/19), [#74](https://github.com/arnav-hiwarkar/projectash/pull/74), [#75](https://github.com/arnav-hiwarkar/projectash/pull/75), [#94](https://github.com/arnav-hiwarkar/projectash/pull/94), [#95](https://github.com/arnav-hiwarkar/projectash/pull/95), [#96](https://github.com/arnav-hiwarkar/projectash/pull/96), [#98](https://github.com/arnav-hiwarkar/projectash/pull/98), [#107](https://github.com/arnav-hiwarkar/projectash/pull/107) |
+| M4 | Setup & spawning: setup, import, repo create, blueprints | D | merged | [M4.md](M4.md) | [#20](https://github.com/arnav-hiwarkar/projectash/pull/20), [#77](https://github.com/arnav-hiwarkar/projectash/pull/77), [#87](https://github.com/arnav-hiwarkar/projectash/pull/87), [#100](https://github.com/arnav-hiwarkar/projectash/pull/100), [#113](https://github.com/arnav-hiwarkar/projectash/pull/113), [#119](https://github.com/arnav-hiwarkar/projectash/pull/119) |
+| M5 | Across repos: update (+leases), push, pr, run, fork, review, drop | D | merged | [M5.md](M5.md) | [#11](https://github.com/arnav-hiwarkar/projectash/pull/11), [#15](https://github.com/arnav-hiwarkar/projectash/pull/15), [#82](https://github.com/arnav-hiwarkar/projectash/pull/82), [#97](https://github.com/arnav-hiwarkar/projectash/pull/97), [#115](https://github.com/arnav-hiwarkar/projectash/pull/115), [#125](https://github.com/arnav-hiwarkar/projectash/pull/125), [#120](https://github.com/arnav-hiwarkar/projectash/pull/120), [#127](https://github.com/arnav-hiwarkar/projectash/pull/127), [#128](https://github.com/arnav-hiwarkar/projectash/pull/128) |
+| M6 | Views & shell: summary, board, --json conventions, shell-init, completions | D | merged | [M6.md](M6.md) | [#76](https://github.com/arnav-hiwarkar/projectash/pull/76), [#81](https://github.com/arnav-hiwarkar/projectash/pull/81), [#85](https://github.com/arnav-hiwarkar/projectash/pull/85), [#111](https://github.com/arnav-hiwarkar/projectash/pull/111), [#112](https://github.com/arnav-hiwarkar/projectash/pull/112), [#117](https://github.com/arnav-hiwarkar/projectash/pull/117) |
+| M7 | Hooks + trust, doctor, gc | D | merged | [M7.md](M7.md) | [#80](https://github.com/arnav-hiwarkar/projectash/pull/80), [#84](https://github.com/arnav-hiwarkar/projectash/pull/84), [#88](https://github.com/arnav-hiwarkar/projectash/pull/88), [#108](https://github.com/arnav-hiwarkar/projectash/pull/108), [#116](https://github.com/arnav-hiwarkar/projectash/pull/116), [#129](https://github.com/arnav-hiwarkar/projectash/pull/129) |
+| M8 | Dashboard (ui) | E | merged | [packets/tui.md](packets/tui.md) | [#122](https://github.com/arnav-hiwarkar/projectash/pull/122) |
+| M9 | Ship: README, guides + `guide` command, install, release, examples, playbooks, polish, cleanup | E | merged | [packets/cleanup.md](packets/cleanup.md) | [#2](https://github.com/arnav-hiwarkar/projectash/pull/2), [#3](https://github.com/arnav-hiwarkar/projectash/pull/3), [#83](https://github.com/arnav-hiwarkar/projectash/pull/83), [#106](https://github.com/arnav-hiwarkar/projectash/pull/106), [#123](https://github.com/arnav-hiwarkar/projectash/pull/123), [#126](https://github.com/arnav-hiwarkar/projectash/pull/126), [#130](https://github.com/arnav-hiwarkar/projectash/pull/130), CLEANUP_PR |
 
 Waves run in order (A→E). Milestones inside one wave run in parallel git worktrees (architecture.md, Concurrency plan).
 Statuses: not planned → planned → in progress → in review → merged. Out of v1 (SPEC §20): rename, schedule, triage --edit,

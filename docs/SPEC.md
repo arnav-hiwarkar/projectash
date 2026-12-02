@@ -408,7 +408,7 @@ Part of **hardware-encoding** · merge in order: storytold/craft-libs#88 → sto
 Interactive runs show the plan (repos, PR create/update) and ask for confirmation; -y skips the question. Agents must ask the user first.
 8.4 review REPO PR
 
-new review-<repo>-<pr> <repo> --blueprint review, with the branch review-<repo>-<pr> started from the PR's head: git fetch origin +refs/pull/<pr>/head:refs/projectash/pr/<pr> in the mirror (no gh needed; pr = <pr> is recorded, so open rebuilds from it). The review blueprint seeds notes with the PR title, author and link from gh pr view <pr> --repo <owner/repo> --json title,author,url; without gh, or if it fails, those stay empty. done is always safe for review projects with no local commits.
+new review-<repo>-<pr> <repo> --blueprint review, with the branch review-<repo>-<pr> started from the PR's head: git fetch origin +refs/pull/<pr>/head:refs/projectash/pr/<pr> in the mirror (no gh needed; pr = <pr> is recorded, so open rebuilds from it). The review blueprint seeds notes with the PR title, author and link from gh pr view <pr> --repo <owner/repo> --json title,author,url; without gh, or if it fails, the title is <repo>#<pr> and the PR line leaves out the author and link. done is always safe for review projects with no local commits.
 
 8.5 fork: parallel attempts and parallel agents
 
@@ -744,18 +744,19 @@ cargo-dist (or equivalent) for aarch64-apple-darwin, x86_64-apple-darwin, x86_64
 17. Milestones
 
 Each milestone ends green (fmt, clippy, tests, --no-default-features build) and usable on its own. Don't build ahead.
+Status: all done. v1 is feature-complete; docs/plan/README.md lists each milestone's PRs.
 
 	Milestone	Contents
-M0	Skeleton	clap tree with every command (unimplemented → "not yet implemented", exit 1), config, init (brain skeleton incl. .gitattributes), instance, context detection, ask, lock, output/style helpers, prompt, test harness
-M1	Spaces & mirrors	space new/ls (built-in default blueprint), bare mirrors, repo add/ls/rm, sync (fetch, prune, state), save
-M2	Projects & worktrees	M2a: new (built-in project blueprints, prompts), open (+rebuild), add, path, context (+explain). M2b: status, ls, done (+merged detection), main, sync refresh. Start dogfooding. (drop moved to M5, hooks + trust to M7, rename to §20.)
-M3	Memory	learn (dedupe, secret guard), note, recall, resume, triage, log, brain AGENTS.md, built-in workflows, budgets
-M4	Setup & spawning	setup (+--from), repo import, repo create, user blueprints (all kinds, path blueprints), blueprint ls/save
-M5	Across repos	update (state machine, continue/skip/abort, dependency order, leases for rewritten branches), push, pr (managed block), run, fork, review, drop
-M6	Views & shell	no-argument summary, board, --json conventions (+docs/json.md), shell-init, completions
-M7	Maintenance	hooks (+trust), doctor --fix, gc
-M8	Dashboard	ui (Projects, Inbox, Knowledge tabs; every action; CLI footer)
-M9	Ship	README from §18, guides + the guide command, install script, release workflow, Homebrew tap, examples/artcraft/ space blueprint
+M0	Skeleton (done)	clap tree with every command (unimplemented → "not yet implemented", exit 1), config, init (brain skeleton incl. .gitattributes), instance, context detection, ask, lock, output/style helpers, prompt, test harness
+M1	Spaces & mirrors (done)	space new/ls (built-in default blueprint), bare mirrors, repo add/ls/rm, sync (fetch, prune, state), save
+M2	Projects & worktrees (done)	M2a: new (built-in project blueprints, prompts), open (+rebuild), add, path, context (+explain). M2b: status, ls, done (+merged detection), main, sync refresh. Start dogfooding. (drop moved to M5, hooks + trust to M7, rename to §20.)
+M3	Memory (done)	learn (dedupe, secret guard), note, recall, resume, triage, log, brain AGENTS.md, built-in workflows, budgets
+M4	Setup & spawning (done)	setup (+--from), repo import, repo create, user blueprints (all kinds, path blueprints), blueprint ls/save
+M5	Across repos (done)	update (state machine, continue/skip/abort, dependency order, leases for rewritten branches), push, pr (managed block), run, fork, review, drop
+M6	Views & shell (done)	no-argument summary, board, --json conventions (+docs/json.md), shell-init, completions
+M7	Maintenance (done)	hooks (+trust), doctor --fix, gc
+M8	Dashboard (done)	ui (Projects, Inbox, Knowledge tabs; every action; CLI footer)
+M9	Ship (done)	README from §18, guides + the guide command, install script, release workflow, Homebrew tap, examples/artcraft/ space blueprint
 18. Playbooks (acceptance tests in prose)
 
 First run (migrating from a common folder)
@@ -852,12 +853,12 @@ A read-only local web view of the board for sharing a screen.
 Windows. Calling LLMs or embedding models. A resident daemon or file watcher. A database or search index. Package-manager knowledge in core (use hooks). Editing existing repos' files. Managing secrets or .env files. Hosting anything. GitHub alternatives in pr (GitLab etc.; possible later behind the same interface).
 
 22. Open questions (decide during the milestones and record the answers here)
-Should new accept REPO@ref to start from a non-default base? (Probably yes.)
-Does T3 Code (or another target tool) need the workspace root to be a git repo? If so, add --git-root (a git init of the root with everything ignored).
-Should fork share the parent's notes instead of starting its own? (Current answer: its own notes, linked back.)
-Should blueprint save include project workflows? (Current answer: yes.)
-Should the pa shortcut be configurable per shell or global only? (Current answer: global.)
-Is a 300-char limit on learn right? Revisit after a month of dogfooding.
+Should new accept REPO@ref to start from a non-default base? (Answer: no. new --base REF covers it, and a per-repo base lives in project.toml's [repos] table; one syntax is enough. §7.2.)
+Does T3 Code (or another target tool) need the workspace root to be a git repo? (Answer: no --git-root in v1. A workspace root stays a plain folder, and one inside a git work tree is refused (§7.2); agent tools open it as a folder. Add --git-root only if a tool turns out to need it.)
+Should fork share the parent's notes instead of starting its own? (Answer: its own notes, whose first line links back: "Forked from <parent> at …". §8.5.)
+Should blueprint save include project workflows? (Answer: yes, workflows/ is copied verbatim. §9.3.)
+Should the pa shortcut be configurable per shell or global only? (Answer: global, views.shortcut in the user config; shell-init uses it for every shell.)
+Is a 300-char limit on learn right? (Answer: 300 characters, one line, for v1. Revisit after a month of dogfooding.)
 TUI actions: should the TUI call core functions directly? (Answer: no. It reads via the shared gather functions and runs its own binary with the CLI argv it displays; §11.6.)
 Who may hold locks together? (Answer: brain → workspace, never the reverse; mirror membership and worktree creation take the brain lock and re-read space.toml.)
 What makes a folder a brain? (Answer: it is the top of its own git repo (git rev-parse --show-toplevel is the folder), its projectash.toml parses, and it has a commit. init and instance add refuse a folder inside another repo. init finishes any partial state (empty folder, a fresh .git, projectash.toml without a repo) and always makes the first commit, whatever git.autocommit says, before registering.)
@@ -866,3 +867,11 @@ What may authorize deleting a branch or removing a worktree? (Answer: only facts
 What does -q silence? (Answer: progress lines, confirmations and → hints. Never a read command's results: -q status, ls, board and the other views still print their rows, and --json is unchanged. sync --all --quiet in cron stays quiet because sync's report is a confirmation. §6.)
 How can a hook be trusted without a TTY? (Answer: projectash doctor --fix --trust-hooks, which prints each untrusted or changed hook's path, sha256 and first lines and then trusts that exact content. Nothing else trusts a hook non-interactively; the generated AGENTS.md lists it under ask the user first. §14, §15.1.)
 How old is a project? (Answer: created is a date, so its age is in whole local days: created today, created 1d ago. Counting from midnight showed a new project as 13h. §10.6, §11.2.)
+Does setup ever edit the shell rc file or the crontab? (Answer: no, not even after a confirmation. It prints the shell-init line and the crontab line for the user to add. §12.)
+What scope does an inbox line for a space carry? (Answer: to=space:<name> everywhere: learn --to space, repo import and the commit scope. §10.4.)
+Do read commands fetch? (Answer: resume, status and board fetch mirrors older than fetch_ttl_minutes via the same helper; --no-fetch skips it; ls never touches the network.)
+What do status and resume show inside work/main? (Answer: the overview: each repo, the origin/<default> it sits at, how far behind and whether dirty, ending with → projectash main when a repo is behind or missing, else → projectash board.)
+Which commands have no --json? (Answer: guide, whose output is the guide itself; path and context --print print a path. Every other read command has --json with a next field, and JSON paths are absolute; ~ contraction is text-only. docs/json.md.)
+What URL does repo create register? (Answer: the one repo add NAME would, git@github.com:<owner>/<NAME>.git, whatever URL gh prints. §9.4.)
+What does a review project's notes say when gh is missing or cannot read the PR? (Answer: the title falls back to <repo>#<pr> and the PR line leaves out the author and URL; the review still starts. §8.4, §9.3.)
+Which commands were cut from v1 during the build? (Answer: rename and schedule, and the smaller items in §20's "Deferred from v1" list. The CLI and docs list only working commands.)

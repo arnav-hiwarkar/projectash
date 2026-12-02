@@ -13,7 +13,7 @@ projectash open fix-x                 # rebuild missing worktrees, refresh AGENT
 projectash run -- cargo test          # run in every repo, dependency order (no shell)
 projectash update                     # rebase every repo onto its base, libs first
 projectash push && projectash pr      # push branches, open linked PRs in merge order (pr needs gh)
-projectash done fix-x                 # remove worktrees and archive notes, once safe (not yet implemented)
+projectash done fix-x                 # remove worktrees and archive notes, once safe
 ```
 `new` also takes `--branch BR`, `--base REF`, `--blueprint B`, `--open` and `--reuse-branch`. If
 `origin/<branch>` already exists, `new`/`open` track it, so pushed work comes back on another machine.
@@ -23,8 +23,8 @@ marks the PRs ready for review.
 ## Other shapes
 ```sh
 projectash main                       # work/main: every repo detached at origin/<default>
-projectash review app 412 --open      # project review-app-412 with the PR checked out (not yet implemented)
-projectash fork                       # sibling project from this one's heads (not yet implemented)
+projectash review app 412 --open      # project review-app-412 with the PR checked out
+projectash fork                       # sibling project from this one's heads
 projectash drop libs                  # remove one repo, refusing unmerged work
 ```
 Two agents must never edit the same worktree. Give the second one its own project; bring a winning

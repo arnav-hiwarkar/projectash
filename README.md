@@ -7,9 +7,8 @@ notes in one git repo of plain markdown (the *brain*), and builds disposable wor
 across 1..n repos, each with a generated `AGENTS.md`, so every agent session starts with the right context.
 It never calls an LLM: agents do the thinking, projectash is the plumbing.
 
-> **Status:** pre-1.0, under active development. `done`, `fork`, `review` and `gc` are not
-> implemented yet: they print "not yet implemented" and exit 1. Everything else below works.
-> [docs/SPEC.md](docs/SPEC.md) is the design; [docs/plan/README.md](docs/plan/README.md) tracks progress.
+> **Status:** v1 is feature-complete (pre-1.0: interfaces may still change). Every command below works.
+> [docs/SPEC.md](docs/SPEC.md) is the design; [docs/plan/README.md](docs/plan/README.md) records how it was built.
 
 ## Why
 
@@ -57,7 +56,7 @@ pa learn --to repo:effectcraft "Blur kernel assumes premultiplied alpha"
 pa update                                         # rebase every repo onto latest main, libs first
 pa push && pa pr                                  # push all, open linked PRs in merge order
 pa                                                # where am I, what's next
-pa done blur-edge                                 # safe cleanup once merged (not yet implemented)
+pa done blur-edge                                 # safe cleanup once merged
 pa triage                                         # weekly: agents fold learnings into the brain
 ```
 
@@ -81,7 +80,7 @@ pa new blur-edge effectcraft --open
 pa add craft-libs                 # same branch, appears in the open folder
 pa run -- cargo test              # run in every repo of the project
 pa push && pa pr                  # craft-libs PR first; effectcraft's says "merge after craft-libs#88"
-pa done blur-edge                 # after both merge (not yet implemented)
+pa done blur-edge                 # after both merge
 ```
 
 **Long cross-repo project.**
@@ -93,11 +92,11 @@ pa update                         # libs first, then apps; on conflict: fix → 
 pa status
 ```
 
-**Two agents, two approaches** (`fork` and `done` are not yet implemented). `pa fork hardware-encoding-vt --open`
+**Two agents, two approaches.** `pa fork hardware-encoding-vt --open`
 gives agent B its own worktrees; merge the winner into the parent with plain git, then
 `pa done hardware-encoding-vt --force`.
 
-**PR review** (`review` and `done` are not yet implemented).
+**PR review.**
 
 ```sh
 pa review effectcraft 412 --open
@@ -110,7 +109,7 @@ pa done review-effectcraft-412
 [examples/artcraft/](examples/artcraft/). New repo (needs `gh`): `pa repo create texturecraft-cli`
 (built-in `basic` blueprint), then `pa new first-cut texturecraft-cli --deps --open`.
 
-**Routines.** Weekly: `pa board` → `pa triage` in a brain session → `pa save` (and `pa gc` once it lands).
+**Routines.** Weekly: `pa board` → `pa gc` → `pa triage` in a brain session → `pa save`.
 Background sync: add the crontab line `setup` prints (`projectash sync --all --quiet`).
 Second machine: `projectash setup --from git@github.com:me/projectash-brain.git`, then `pa open <project>`
 (pushed branches come back).
@@ -129,7 +128,7 @@ Unrelated work: `pa space new personal --root ~/Projects/personal` (global knowl
   Short projects (fix, review): `--open`, then remove the T3 Code project after `pa done`.
 - **Agents calling projectash:** `resume`, `status`, `learn`, `note`, `recall`, `add`, `run` and `context`
   are safe and never prompt without a TTY. Every prompt has a flag; `--yes` or non-TTY stdin never prompts.
-- **Parallel agents:** one worktree per agent; `pa fork` (not yet implemented) will make sibling attempts.
+- **Parallel agents:** one worktree per agent; `pa fork` makes sibling attempts.
   Locks keep concurrent projectash processes from corrupting the brain or a workspace.
 
 projectash never edits a repo's tracked files, never pushes or resets a base branch, and refuses to delete

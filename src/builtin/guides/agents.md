@@ -41,6 +41,6 @@ layer wins a name clash.
 
 ## Parallel agents
 One worktree per agent; two agents must never edit the same worktree. Give the second agent its own
-project (`projectash new <other-name> <repos>`); `projectash fork --open` (not yet implemented) will
-branch a sibling project from this one's heads. Locks keep two projectash processes from corrupting the
+project (`projectash new <other-name> <repos>`); `projectash fork --open`
+branches a sibling project from this one's heads. Locks keep two projectash processes from corrupting the
 brain or a workspace.
