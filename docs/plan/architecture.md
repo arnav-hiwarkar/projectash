@@ -16,8 +16,8 @@ Read with SPEC §16. Changing anything here means editing this file in the same 
 | locate.rs | M0 | `App Instance Space Located resolve`. Explicit flags resolve first; instance roots that don't exist are skipped during detection |
 | ask.rs | M0 | `Ask`, `parse_pick()` |
 | lock.rs | M0 | `brain(root)` → `<brain>/.git/projectash.lock`; `workspace(space, project)` → `<state>/locks/<space>-<project>.lock`; `config()` → `<config dir>/config.lock` (every user-config write) |
-| git.rs | M0 core, M1 mirrors | `run ok raw run_input par_map` (+ shared helpers). Every call clears inherited `GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE`. A one-caller git call stays in its caller as `git::run(dir, [..])` |
-| brain.rs | M0 init (resumable)/instance/commit/write, M1 save, M2a layers, M2b inbox/budget | see Output section |
+| git.rs | M0 core, M1 mirrors | `run ok raw run_input par_map` (+ shared helpers: `clone_mirror mirror_config default_branch fetch rev count`; failures are a `GitError`, and `first_line(&e)` gives git's first stderr line for `failed: …` rows). Every call clears inherited `GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE`. A one-caller git call stays in its caller as `git::run(dir, [..])` |
+| brain.rs | M0 init (resumable)/instance/commit/write, M1 save, M2a layers, M2b inbox/budget | see Output section; `save(app, inst, msg) -> Result<Saved { committed, pushed }>` (prints nothing; the `save` command's handler is `save_cmd`) |
 | builtin.rs | M0 (per-milestone sections) | `get(path)`, `dir(prefix)` over `src/builtin/**` |
 | space.rs | M1 | `create(app, inst, name, root, owner, blueprint) -> Result<Space>`, `register_repo`, `ensure_mirrors` (returns each detected default) |
 | sync.rs | M1, M5 update | `sync fetch_if_stale last_fetch record_fetch update` |

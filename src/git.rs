@@ -67,14 +67,46 @@ fn exec(cwd: &Path, args: &[OsString], input: Option<&str>) -> Result<Output> {
         .with_context(|| format!("git {} did not finish", show(args)))
 }
 
+/// A git command that exited non-zero. Display: `git <args> failed in <cwd>: <stderr>`.
+#[derive(Debug)]
+pub struct GitError {
+    pub cmd: String,
+    pub cwd: String,
+    pub stderr: String,
+}
+
+impl std::fmt::Display for GitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "git {} failed in {}: {}",
+            self.cmd, self.cwd, self.stderr
+        )
+    }
+}
+
+impl std::error::Error for GitError {}
+
+/// The first line of git's stderr if `e` came from git, else the first line of the whole message.
+/// For one-line `failed: …` rows.
+pub fn first_line(e: &anyhow::Error) -> String {
+    let text = e
+        .chain()
+        .find_map(|c| c.downcast_ref::<GitError>())
+        .map(|g| g.stderr.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("{e:#}"));
+    text.lines().next().unwrap_or_default().to_string()
+}
+
 fn finish(cwd: &Path, args: &[OsString], out: Output) -> Result<String> {
     if !out.status.success() {
-        bail!(
-            "git {} failed in {}: {}",
-            show(args),
-            cwd.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        return Err(GitError {
+            cmd: show(args),
+            cwd: cwd.display().to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        }
+        .into());
     }
     let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
     if s.ends_with('\n') {
@@ -154,6 +186,126 @@ where
     })
 }
 
+// ---- Mirrors (SPEC §7.1) ----
+
+const MIRROR_CONFIG: [(&str, &str); 3] = [
+    ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+    ("fetch.prune", "true"),
+    ("core.logAllRefUpdates", "true"),
+];
+
+/// Set the three mirror config keys (idempotent).
+pub fn mirror_config(mirror: &Path) -> Result<()> {
+    for (k, v) in MIRROR_CONFIG {
+        run(mirror, ["config", "--replace-all", k, v])?;
+    }
+    Ok(())
+}
+
+/// Fresh bare mirror of `url` at `dest`: clone into a staging folder next to it, set the mirror config,
+/// delete the local branches the clone made, fetch, then rename into place. The staging folder is removed
+/// on any failure. `reference` borrows objects from an existing clone (`--reference-if-able … --dissociate`).
+pub fn clone_mirror(url: &str, dest: &Path, partial: bool, reference: Option<&Path>) -> Result<()> {
+    let parent = dest
+        .parent()
+        .with_context(|| format!("{} has no parent folder", dest.display()))?;
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("cannot create {}", parent.display()))?;
+    let base = dest
+        .file_name()
+        .with_context(|| format!("{} has no file name", dest.display()))?;
+    let staging = parent.join(format!(
+        ".{}.tmp-{}",
+        base.to_string_lossy(),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&staging);
+    let res = stage_mirror(url, &staging, partial, reference).and_then(|()| {
+        std::fs::rename(&staging, dest).with_context(|| {
+            format!(
+                "cannot move {} to {}; remove the existing folder and retry",
+                staging.display(),
+                dest.display()
+            )
+        })
+    });
+    if res.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    res
+}
+
+fn stage_mirror(url: &str, staging: &Path, partial: bool, reference: Option<&Path>) -> Result<()> {
+    let parent = staging.parent().unwrap_or(staging);
+    let mut args: Vec<OsString> = collect(["clone", "--bare", "-q"]);
+    if partial {
+        args.push("--filter=blob:none".into());
+    }
+    if let Some(r) = reference {
+        args.push("--reference-if-able".into());
+        args.push(r.as_os_str().to_os_string());
+        args.push("--dissociate".into());
+    }
+    args.push(url.into());
+    args.push(staging.as_os_str().to_os_string());
+    run(parent, &args)?;
+    mirror_config(staging)?;
+    let heads = run(
+        staging,
+        ["for-each-ref", "--format=delete %(refname)", "refs/heads/"],
+    )?;
+    if !heads.is_empty() {
+        run_input(staging, ["update-ref", "--stdin"], &format!("{heads}\n"))?;
+    }
+    fetch(staging)
+}
+
+/// The remote's default branch from `ls-remote --symref <remote> HEAD`. `Ok(None)`: the remote has no
+/// symbolic HEAD (say, an empty repo). `Err`: git couldn't reach it.
+pub fn default_branch(cwd: &Path, remote: &str) -> Result<Option<String>> {
+    let out = run(cwd, ["ls-remote", "--symref", remote, "HEAD"])?;
+    Ok(parse_symref(&out))
+}
+
+fn parse_symref(out: &str) -> Option<String> {
+    out.lines().find_map(|l| {
+        let rest = l.strip_prefix("ref: refs/heads/")?;
+        let (branch, what) = rest.split_once('\t')?;
+        (what == "HEAD").then(|| branch.to_string())
+    })
+}
+
+/// `git fetch origin --prune` in a mirror.
+pub fn fetch(mirror: &Path) -> Result<()> {
+    run(mirror, ["fetch", "-q", "origin", "--prune"]).map(|_| ())
+}
+
+/// The commit `rev` names, or `None` when it doesn't exist.
+pub fn rev(dir: &Path, rev: &str) -> Result<Option<String>> {
+    let spec = format!("{rev}^{{commit}}");
+    let out = raw(dir, ["rev-parse", "--verify", "-q", spec.as_str()])?;
+    if out.status.success() {
+        return Ok(Some(
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        ));
+    }
+    if out.stderr.is_empty() {
+        return Ok(None);
+    }
+    bail!(
+        "git rev-parse {spec} failed in {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stderr).trim()
+    )
+}
+
+/// `git rev-list --count <range>`.
+pub fn count(dir: &Path, range: &str) -> Result<u32> {
+    let n = run(dir, ["rev-list", "--count", range])?;
+    n.parse()
+        .with_context(|| format!("git rev-list --count {range} printed '{n}'"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +330,26 @@ mod tests {
         assert_eq!(out.stdout, b"true\n");
         let out = raw(dir.path(), ["rev-parse", "--verify", "nope"]).unwrap();
         assert!(!out.status.success() && !out.stderr.is_empty());
+    }
+
+    #[test]
+    fn symref_parsing() {
+        let out = "ref: refs/heads/trunk\tHEAD\nabc123\tHEAD";
+        assert_eq!(parse_symref(out).as_deref(), Some("trunk"));
+        assert_eq!(parse_symref(""), None);
+        assert_eq!(parse_symref("abc\tHEAD"), None);
+    }
+
+    #[test]
+    fn first_line_prefers_git_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), ["init", "-q"]).unwrap();
+        let e = run(dir.path(), ["rev-parse", "--verify", "nope"])
+            .context("outer")
+            .unwrap_err();
+        assert_eq!(first_line(&e), "fatal: Needed a single revision");
+        assert_eq!(first_line(&anyhow::anyhow!("a\nb")), "a");
+        assert_eq!(rev(dir.path(), "HEAD").unwrap(), None);
     }
 
     #[test]

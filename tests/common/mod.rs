@@ -159,6 +159,47 @@ impl Env {
         format!("file://{}", dir.display())
     }
 
+    /// Like `remote`, but the remote's default branch (HEAD) and first commit are on `branch`.
+    pub fn remote_on(&self, name: &str, branch: &str) -> String {
+        let dir = self.root.join("remotes").join(format!("{name}.git"));
+        fs::create_dir_all(&dir).expect("mkdir remote");
+        self.git(&dir, &["init", "-q", "--bare", "-b", branch]);
+        self.git(&dir, &["config", "uploadpack.allowFilter", "true"]);
+        self.commit_to(name, branch, "README.md", &format!("# {name}\n"));
+        format!("file://{}", dir.display())
+    }
+
+    /// An empty bare repo `remotes/<name>.git` (no commits). Returns its file:// URL.
+    pub fn bare(&self, name: &str) -> String {
+        let dir = self.root.join("remotes").join(format!("{name}.git"));
+        fs::create_dir_all(&dir).expect("mkdir remote");
+        self.git(&dir, &["init", "-q", "--bare", "-b", "main"]);
+        format!("file://{}", dir.display())
+    }
+
+    /// `init`, `space new <name> --root <root>/code/<name>`, then one `repo add` per (repo, deps), making
+    /// each remote first if it doesn't exist. Returns the space's code root.
+    pub fn space(&self, name: &str, repos: &[(&str, &[&str])]) -> PathBuf {
+        let code = self.root.join("code").join(name);
+        self.run(&["init"]);
+        self.run(&["space", "new", name, "--root", &code.display().to_string()]);
+        for (repo, deps) in repos {
+            let dir = self.root.join("remotes").join(format!("{repo}.git"));
+            let url = if dir.exists() {
+                format!("file://{}", dir.display())
+            } else {
+                self.remote(repo)
+            };
+            let mut args = vec!["-s", name, "repo", "add", url.as_str()];
+            let deps = deps.join(",");
+            if !deps.is_empty() {
+                args.extend(["--deps", deps.as_str()]);
+            }
+            self.run(&args);
+        }
+        code
+    }
+
     /// Commit `file` = `text` to `branch` of remote `name` via a scratch clone (creating the branch if needed).
     /// Returns the new commit's sha.
     pub fn commit_to(&self, remote: &str, branch: &str, file: &str, text: &str) -> String {
