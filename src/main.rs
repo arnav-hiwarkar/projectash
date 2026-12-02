@@ -11,6 +11,7 @@ mod config;
 mod doctor;
 mod error;
 mod gc;
+mod gh;
 mod git;
 mod hooks;
 mod locate;
