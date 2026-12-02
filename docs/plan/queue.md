@@ -97,7 +97,7 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | [setup](packets/setup.md) | `setup` | M | import, bp-lookup, setup-plan, main, doctor-checks | setup.rs setup; tests/cli/setup.rs | cli.rs `SetupArgs` | 30 | merged (#119) |
 | [json-m6](packets/json-m6.md) | docs/json.md board + `--json` audit | S | board, json-m2 | docs/json.md | — | 10 | merged (#117) |
 | [tui](packets/tui.md) | M8 dashboard | L | board, layers, inbox | src/ui/** | Cargo.toml (+ratatui, crossterm) | 60 | merged (#122) |
-| [cleanup](packets/cleanup.md) | remove `allow(dead_code)`, last | S | every other packet | any (deletions only) | — | 20 | merged (CLEANUP_PR) |
+| [cleanup](packets/cleanup.md) | remove `allow(dead_code)`, last | S | every other packet | any (deletions only) | — | 20 | merged (#131) |
 
 ## State
 Complete: every packet above is merged, and v1 is feature-complete on main. Fixes and polish outside the packet table, also
