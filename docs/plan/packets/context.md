@@ -1,5 +1,5 @@
 # context: refresh, context and path
-Tier: M (Opus, high) · Depends on: m1, types, layers, context-render · Est: 25 min · PR: `feat(workspace): refresh, context and path`
+Tier: M (Opus, high) · Depends on: types, layers, context-render · Est: 25 min · PR: `feat(workspace): refresh, context and path`
 
 ## Goal
 `refresh` writes every generated workspace file, `projectash context [--print|--explain]` regenerates or explains AGENTS.md, and
@@ -31,8 +31,8 @@ layers.md; architecture.md Locking.
 `craft_atomic::atomic_write`, `paths::contract`.
 
 ## Tests (tests/cli/context.rs)
-Set up without `new` (it isn't built yet): `env.run(["init"])`, `space new`, then append `[repos.libs]` (`url`, `default`) to
-space.toml by hand, write `projects/fix-x/{project.toml, notes.md}` and `work/fix-x/.projectash/workspace.toml`, then run
+Set up without M1 or `new`, so this packet can run before both: `env.run(&["init"])`, then write
+`<brain>/spaces/demo/space.toml` by hand (`root`, `owner`, and a `[repos.libs]` table with `url`, `default`), mkdir the root, write `projects/fix-x/{project.toml, notes.md}` and `work/fix-x/.projectash/workspace.toml`, then run
 `context -C <ws>`. Tests: `context_writes_workspace_files` (both symlinks absolute, CLAUDE.md link, AGENTS.md has `# fix-x · demo`
 and a `libs` row) · `context_layers_in_order` (rules/learnings/workflows in all four layers; assert section order) ·
 `context_explain_lists_files` · `context_budget_references_global_learnings` (`context_kb = 1`) · `workflow_specific_layer_wins`

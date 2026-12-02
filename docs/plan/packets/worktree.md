@@ -27,7 +27,7 @@ run under both; release, then `hooks::run(AfterWorkspace)`. Brain commits `new(<
 `open main` is not yours (packet main).
 
 ## Consumes
-`blueprint::{find, substitute, apply, Blueprint}` + accessors, `multi::with_deps`, `sync::fetch_if_stale`, `workspace::{Project,
+`blueprint::{find, substitute, apply, Blueprint}`, `blueprint::project::{repos, ask_repos, deps, branch, open}`, `multi::with_deps`, `sync::fetch_if_stale`, `workspace::{Project,
 refresh}`, `workspace::cmdline::{split, with_path}`, `hooks::{run, Event}`, `git::{run, ok, rev}`, `lock::{brain, workspace}`,
 `brain::commit`, `config::edit`, `Ask::{text, pick_many}`.
 
