@@ -353,10 +353,12 @@ mod tests {
         assert!(!personal.contains("ago"), "{personal}");
     }
 
+    type Case = (fn(&mut BrainHealth), &'static str);
+
     #[test]
     fn brain_line_parts() {
         let o = Out::default();
-        let cases: [(fn(&mut BrainHealth), &str); 5] = [
+        let cases: [Case; 5] = [
             (|_| {}, "ok"),
             (
                 |h| {
