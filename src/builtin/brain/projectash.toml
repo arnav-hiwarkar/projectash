@@ -1,0 +1,29 @@
+# projectash instance (brain) settings. Docs: `projectash guide concepts`.
+name = "{{name}}"
+
+[git]
+autocommit = true          # commit the brain after projectash writes to it
+push = false               # pull --rebase + push after commit when a remote exists
+
+[agents]
+open = ""                          # e.g. 'open -a "T3 Code" {path}' or "code {path}"; empty → print the path
+skills_dirs = [".claude/skills"]   # add ".agents/skills" etc.
+
+[sync]
+fetch_ttl_minutes = 15     # read commands fetch first if the last fetch is older; 0 = never auto-fetch
+
+[update]
+strategy = "rebase"        # or "merge"
+autostash = false
+
+[pr]
+draft = true               # new PRs open as drafts
+
+[views]
+stale_days = 14            # untouched this long → "stale" in ls/board
+shortcut = "pa"            # name of the shell function from shell-init
+
+[budget]                   # soft limits: doctor reports them, triage enforces them
+rules_kb = 4
+learnings_kb = 12
+context_kb = 48

@@ -1,0 +1,260 @@
+//! Shared integration-test harness (docs/plan/architecture.md, "Test harness"). Every milestone reuses it.
+//! The real binary runs in a temp dir: HOME, XDG_* and PROJECTASH_CONFIG inside it, PATH = <root>/bin only
+//! (a git symlink and a gh stub), remotes are local bare repos. No network, no real home.
+#![allow(dead_code)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tempfile::TempDir;
+
+const GH_STUB: &str = r#"#!/bin/sh
+PATH=/usr/bin:/bin
+d="$GH_STUB_DIR"
+printf '%s\n' "$*" >> "$d/calls.log"
+for f in "$d"/responses/*.args; do
+  [ -e "$f" ] || continue
+  prefix=$(cat "$f")
+  case "$*" in
+    "$prefix"*)
+      b="${f%.args}"
+      [ -f "$b.out" ] && cat "$b.out"
+      code=0
+      [ -f "$b.code" ] && code=$(cat "$b.code")
+      exit "$code"
+      ;;
+  esac
+done
+exit 1
+"#;
+
+static SCRATCH: AtomicUsize = AtomicUsize::new(0);
+
+fn real_git() -> PathBuf {
+    let path = std::env::var_os("PATH").expect("PATH is set");
+    std::env::split_paths(&path)
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on PATH")
+}
+
+pub struct Env {
+    pub tmp: TempDir,
+    /// Canonicalized (macOS /var → /private/var).
+    pub root: PathBuf,
+    pub home: PathBuf,
+}
+
+impl Env {
+    pub fn new() -> Env {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path().canonicalize().expect("canonical tempdir");
+        let home = root.join("home");
+        for d in ["home", "bin", "remotes", "gh/responses"] {
+            fs::create_dir_all(root.join(d)).expect("mkdir");
+        }
+        fs::write(
+            home.join(".gitconfig"),
+            "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n\
+             [protocol \"file\"]\n\tallow = always\n",
+        )
+        .expect("gitconfig");
+        std::os::unix::fs::symlink(real_git(), root.join("bin/git")).expect("git symlink");
+        let gh = root.join("bin/gh");
+        fs::write(&gh, GH_STUB).expect("gh stub");
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod gh");
+        Env { tmp, root, home }
+    }
+
+    pub fn cmd(&self) -> assert_cmd::Command {
+        let mut c = assert_cmd::Command::new(env!("CARGO_BIN_EXE_projectash"));
+        c.env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", self.root.join("bin"))
+            .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("XDG_STATE_HOME", self.home.join(".local/state"))
+            .env(
+                "PROJECTASH_CONFIG",
+                self.home.join(".config/projectash/config.toml"),
+            )
+            .env("LANG", "en_US.UTF-8")
+            .env("NO_COLOR", "1")
+            .env("TERM", "dumb")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_EDITOR", "true")
+            .env("GH_STUB_DIR", self.root.join("gh"))
+            .current_dir(&self.home);
+        c
+    }
+
+    fn output(&self, dir: &Path, args: &[&str]) -> std::process::Output {
+        self.cmd()
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("run projectash")
+    }
+
+    /// Run in HOME; assert success; return stdout.
+    pub fn run(&self, args: &[&str]) -> String {
+        self.run_in(&self.home, args)
+    }
+
+    /// Run in `dir`; assert success; return stdout.
+    pub fn run_in(&self, dir: &Path, args: &[&str]) -> String {
+        let out = self.output(dir, args);
+        assert!(
+            out.status.success(),
+            "projectash {args:?} failed ({:?})\nstdout:\n{}\nstderr:\n{}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// Run in HOME; assert exit `code`; return stderr.
+    pub fn fail(&self, args: &[&str], code: i32) -> String {
+        let out = self.output(&self.home, args);
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "projectash {args:?}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+
+    /// Run git with the test environment; panics on failure; returns trimmed stdout.
+    pub fn git(&self, dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new(self.root.join("bin/git"))
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", self.root.join("bin"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_EDITOR", "true")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {args:?} in {} failed:\n{}",
+            dir.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// A bare remote `remotes/<name>.git` (uploadpack.allowFilter) with one commit on main. Returns its file:// URL.
+    pub fn remote(&self, name: &str) -> String {
+        let dir = self.root.join("remotes").join(format!("{name}.git"));
+        fs::create_dir_all(&dir).expect("mkdir remote");
+        self.git(&dir, &["init", "-q", "--bare", "-b", "main"]);
+        self.git(&dir, &["config", "uploadpack.allowFilter", "true"]);
+        self.commit_to(name, "main", "README.md", &format!("# {name}\n"));
+        format!("file://{}", dir.display())
+    }
+
+    /// Commit `file` = `text` to `branch` of remote `name` via a scratch clone (creating the branch if needed).
+    /// Returns the new commit's sha.
+    pub fn commit_to(&self, remote: &str, branch: &str, file: &str, text: &str) -> String {
+        let url = format!(
+            "file://{}",
+            self.root
+                .join("remotes")
+                .join(format!("{remote}.git"))
+                .display()
+        );
+        let n = SCRATCH.fetch_add(1, Ordering::SeqCst);
+        let work = self.root.join(format!("scratch-{n}"));
+        self.git(
+            &self.root,
+            &["clone", "-q", &url, &work.display().to_string()],
+        );
+        let has_remote_branch = !self
+            .git(&work, &["ls-remote", "--heads", "origin", branch])
+            .is_empty();
+        if has_remote_branch {
+            self.git(
+                &work,
+                &["checkout", "-q", "-B", branch, &format!("origin/{branch}")],
+            );
+        } else if self.git_ok(&work, &["rev-parse", "--verify", "-q", "HEAD"]) {
+            self.git(&work, &["checkout", "-q", "-B", branch]);
+        } else {
+            self.git(
+                &work,
+                &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+            );
+        }
+        let path = work.join(file);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).expect("mkdir");
+        }
+        fs::write(&path, text).expect("write file");
+        self.git(&work, &["add", "-A"]);
+        self.git(&work, &["commit", "-q", "-m", &format!("update {file}")]);
+        self.git(
+            &work,
+            &["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")],
+        );
+        let sha = self.git(&work, &["rev-parse", "HEAD"]);
+        fs::remove_dir_all(&work).expect("remove scratch clone");
+        sha
+    }
+
+    fn git_ok(&self, dir: &Path, args: &[&str]) -> bool {
+        std::process::Command::new(self.root.join("bin/git"))
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("run git")
+            .status
+            .success()
+    }
+
+    /// Queue a gh stub response: calls whose args start with `args_prefix` print `stdout` and exit `code`.
+    /// The first matching response (in the order added) wins; no match exits 1.
+    pub fn gh(&self, args_prefix: &str, stdout: &str, code: i32) {
+        let dir = self.root.join("gh/responses");
+        let n = fs::read_dir(&dir)
+            .expect("gh responses")
+            .filter(|e| {
+                e.as_ref()
+                    .is_ok_and(|e| e.path().extension().is_some_and(|x| x == "args"))
+            })
+            .count();
+        let base = dir.join(format!("{n:03}"));
+        fs::write(base.with_extension("args"), args_prefix).expect("gh args");
+        fs::write(base.with_extension("out"), stdout).expect("gh out");
+        fs::write(base.with_extension("code"), code.to_string()).expect("gh code");
+    }
+
+    /// Every gh invocation so far, one line of args each.
+    pub fn gh_calls(&self) -> Vec<String> {
+        fs::read_to_string(self.root.join("gh/calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// Remove the gh stub, as if gh weren't installed.
+    pub fn no_gh(&self) {
+        fs::remove_file(self.root.join("bin/gh")).expect("remove gh stub");
+    }
+
+    /// Replace the temp root with `<ROOT>` and today's date with `<DATE>`, for snapshots.
+    pub fn redact(&self, s: &str) -> String {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        s.replace(&self.root.display().to_string(), "<ROOT>")
+            .replace(&today, "<DATE>")
+    }
+}

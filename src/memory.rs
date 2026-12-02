@@ -1,0 +1,31 @@
+//! Memory: learn, recall, resume, note, triage, log (SPEC §10). Owner: M3.
+
+use anyhow::Result;
+
+use crate::cli::{LearnArgs, LogArgs, NoteArgs, RecallArgs, ResumeArgs, TriageArgs};
+use crate::error;
+use crate::locate::App;
+
+pub fn learn(_app: &App, _a: &LearnArgs) -> Result<()> {
+    error::todo("learn")
+}
+
+pub fn recall(_app: &App, _a: &RecallArgs) -> Result<()> {
+    error::todo("recall")
+}
+
+pub fn resume(_app: &App, _a: &ResumeArgs) -> Result<()> {
+    error::todo("resume")
+}
+
+pub fn note(_app: &App, _a: &NoteArgs) -> Result<()> {
+    error::todo("note")
+}
+
+pub fn triage(_app: &App, _a: &TriageArgs) -> Result<()> {
+    error::todo("triage")
+}
+
+pub fn log(_app: &App, _a: &LogArgs) -> Result<()> {
+    error::todo("log")
+}

@@ -207,7 +207,6 @@ work/hardware-encoding/
 │   ├── notes.md -> <brain>/…/projects/hardware-encoding/notes.md
 │   ├── brain -> <brain root>
 │   ├── update.toml            # only while an update is paused on a conflict
-│   └── lock                   # workspace lock file
 ├── .claude/skills/<wf> -> <brain>/…/workflows/<wf>
 ├── .cargo/config.toml         # only if a hook wrote it
 ├── craft-libs/                # worktree
@@ -641,7 +640,7 @@ Destructive commands (done, drop, rename --remote, gc --apply) check for unmerge
 Publishing commands (push, pr, repo create) are explicit and never run implicitly by another command.
 Hook trust: a hook runs only if its absolute path and the sha256 of its content are in the user config's [trust]. The first time (or after any change), interactive runs show the script and ask; non-interactive runs skip it with a warning naming projectash doctor --fix / the trust prompt. This matters because brains can be cloned from teammates.
 Secret guard in learn, note and the triage prompt (§10.4).
-Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes and .projectash/lock for workspace operations. Read commands never lock.
+Locks: std::fs::File::lock (Rust ≥ 1.89) on <brain>/.git/projectash.lock for brain writes, $XDG_STATE_HOME/projectash/locks/<space>-<project>.lock for workspace operations (outside the workspace, so done deleting it can't unlink a lock another process waits on), and config.lock beside config.toml for user-config edits. Read commands never lock.
 Reflog: mirrors keep core.logAllRefUpdates, so git reflog can recover anything projectash rewrote.
 15. Maintenance
 15.1 doctor [--fix]

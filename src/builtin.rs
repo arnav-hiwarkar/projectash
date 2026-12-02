@@ -1,0 +1,68 @@
+//! Starter files embedded in the binary (src/builtin/**). Each milestone appends to its own section.
+//! Dotfiles are stored without the dot (`gitattributes`) so they don't apply to this repo.
+
+// One entry per line, sections kept apart, so parallel milestones append without conflicts.
+#[rustfmt::skip]
+static FILES: &[(&str, &str)] = &[
+    // M0 brain
+    ("brain/AGENTS.md", include_str!("builtin/brain/AGENTS.md")),
+    ("brain/gitattributes", include_str!("builtin/brain/gitattributes")),
+    ("brain/global/rules.md", include_str!("builtin/brain/global/rules.md")),
+    ("brain/inbox.md", include_str!("builtin/brain/inbox.md")),
+    ("brain/projectash.toml", include_str!("builtin/brain/projectash.toml")),
+
+    // M1 space blueprints
+
+    // M2 project blueprints
+
+    // M3 memory
+
+    // M4 repo blueprints
+
+    // M6 guides
+];
+
+pub fn get(path: &str) -> Option<&'static str> {
+    FILES.iter().find(|(p, _)| *p == path).map(|(_, t)| *t)
+}
+
+/// Every file under `prefix`, as (path relative to it, text).
+pub fn dir(prefix: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let prefix = prefix.trim_end_matches('/').to_string() + "/";
+    FILES
+        .iter()
+        .filter_map(move |(p, t)| p.strip_prefix(prefix.as_str()).map(|rel| (rel, *t)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_and_dir() {
+        assert!(get("brain/inbox.md").is_some_and(|t| t.starts_with("# Inbox")));
+        assert!(get("brain/nope").is_none());
+        let rels: Vec<&str> = dir("brain").map(|(r, _)| r).collect();
+        assert!(rels.contains(&"global/rules.md"));
+        assert!(rels.contains(&"gitattributes"));
+        assert!(dir("brai").next().is_none());
+    }
+
+    #[test]
+    fn brain_starters_are_short_and_parse() {
+        let agents = get("brain/AGENTS.md").unwrap_or_default();
+        assert!(agents.lines().count() <= 25);
+        let toml = get("brain/projectash.toml")
+            .unwrap_or_default()
+            .replace("{{name}}", "main");
+        let cfg: crate::config::InstanceConfig = toml::from_str(&toml).unwrap();
+        assert!(cfg.default_space.is_none());
+        assert_eq!(
+            get("brain/global/rules.md")
+                .unwrap_or_default()
+                .matches("\n- ")
+                .count(),
+            5
+        );
+    }
+}

@@ -19,8 +19,8 @@ Read this with SPEC §16. Changing anything here means editing this file in the 
 | paths.rs | M0 | `home()`, `expand(&str)`, `contract(&Path)`, `config_file()`, `state_dir()` |
 | config.rs | M0 | `Name` + every serde struct below, `read()`, `edit()` |
 | locate.rs | M0 | `App`, `Instance`, `Space` (layout methods), `Located`, `resolve()` |
-| ask.rs, lock.rs | M0 | `Ask`, `parse_pick()`; `BrainLock`, `WorkspaceLock`, `brain()`, `workspace()` |
-| git.rs | M0 core, M1 mirrors, M2 worktrees/state | `run`, `ok`, `run_input`, `par_map`, then shared helpers. A git call with one caller stays in that caller as `git::run(dir, [..])` |
+| ask.rs, lock.rs | M0 | `Ask`, `parse_pick()`; `BrainLock`, `WorkspaceLock`, `ConfigLock`, `brain(root)`, `workspace(space, project)`, `config(user_path)` |
+| git.rs | M0 core, M1 mirrors, M2 worktrees/state | `run`, `ok`, `status` (exit status + raw stdout), `run_input`, `par_map`, then shared helpers. Every call clears GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_COMMON_DIR, GIT_PREFIX. A git call with one caller stays in that caller as `git::run(dir, [..])` |
 | brain.rs | M0 init/instance/commit/write, M1 save, M2 inbox/layers/budget | see Output section |
 | builtin.rs + src/builtin/** | M0 (sections per milestone) | `get(path) -> Option<&'static str>`, `dir(prefix)` |
 | space.rs | M1 | space new/ls, repo add/ls/rm, `ensure_mirrors()` |
@@ -68,6 +68,7 @@ impl Space { pub fn mirror(&self, r: &Name) -> PathBuf; pub fn workspace(&self, 
     pub fn project_dir(&self, p: &Name) -> PathBuf; pub fn projects(&self) -> Result<Vec<Name>> /*excl. _archive*/ }
 pub struct Located { pub instance: Option<Instance>, pub space: Option<Space>, pub project: Option<Name>, pub workspace: Option<PathBuf> }
 pub fn resolve(g: &Globals, cwd: &Path, user: &UserConfig, env_instance: Option<&str>) -> Result<Located>;
+// Explicit -i is loaded first; with -i, errors in the inferred context are ignored. Missing registered roots are skipped.
 ```
 
 ## model.rs (M2 creates; M6 appends the Board section; nobody else edits it)
@@ -102,6 +103,9 @@ All model types derive `Serialize` (enums `rename_all = "kebab-case"`). Gather f
   parses. Kinds: init space repo new add drop done rename fork learn note triage blueprint sync save.
 - `brain::write(&BrainLock, path, text)` (create the parent dirs, then atomic_write) and `brain::commit(&BrainLock, &Instance, msg) -> Result<bool>`
   (add -A, then commit if anything is staged; no-op when git.autocommit=false). Taking the lock as a parameter proves it is held.
+- Locks live outside anything a command deletes: `<brain>/.git/projectash.lock`, `<state_dir>/locks/<space>-<project>.lock`
+  (a workspace folder is disposable), and `config.lock` beside config.toml, held around every read-modify-write of it
+  (re-read the config after taking it).
 
 ## Test harness (tests/common/mod.rs, built in M0)
 One integration test binary: `tests/cli.rs` = `mod common; mod cli { mod core; mod space; … }`, modules in `tests/cli/<name>.rs`.
