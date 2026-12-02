@@ -41,6 +41,15 @@ const REPO_ENV: [&str; 10] = [
 ];
 
 fn exec(cwd: &Path, args: &[OsString], input: Option<&str>) -> Result<Output> {
+    exec_env(cwd, args, input, &[])
+}
+
+fn exec_env(
+    cwd: &Path,
+    args: &[OsString],
+    input: Option<&str>,
+    env: &[(&str, &str)],
+) -> Result<Output> {
     let mut cmd = Command::new("git");
     for v in REPO_ENV {
         cmd.env_remove(v);
@@ -61,7 +70,8 @@ fn exec(cwd: &Path, args: &[OsString], input: Option<&str>) -> Result<Output> {
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")
         .env("GIT_COMMITTER_EMAIL", "test@example.com");
-    cmd.args(args)
+    cmd.envs(env.iter().copied())
+        .args(args)
         .current_dir(cwd)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -163,6 +173,16 @@ where
 {
     let args = collect(args);
     exec(cwd, &args, None)
+}
+
+/// `raw` with extra environment variables (e.g. `GIT_EDITOR=:`, so a rebase never opens an editor).
+pub fn raw_env<I, S>(cwd: &Path, env: &[(&str, &str)], args: I) -> Result<Output>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let args = collect(args);
+    exec_env(cwd, &args, None, env)
 }
 
 /// `run` with `input` on stdin.

@@ -1,5 +1,8 @@
 //! sync and update (SPEC §7.4, §7.5). Owners: M1 sync, M5 update.
 
+mod update;
+mod update_state;
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
@@ -12,7 +15,7 @@ use crate::locate::{App, Instance, Space};
 use crate::out::{self, Out};
 use crate::space::{self, MirrorReq, plural};
 use crate::workspace::{self, Project};
-use crate::{brain, config, error, git, lock, model, paths};
+use crate::{brain, config, git, lock, model, paths};
 
 // ---- Fetch times: <state>/fetch.toml, `[fetched]` mirror path → RFC3339 UTC. A cache: no lock. ----
 
@@ -317,6 +320,6 @@ pub fn sync(app: &App, a: &SyncArgs) -> Result<()> {
     Ok(())
 }
 
-pub fn update(_app: &App, _a: &UpdateArgs) -> Result<()> {
-    error::todo("update")
+pub fn update(app: &App, a: &UpdateArgs) -> Result<()> {
+    update::update(app, a)
 }
