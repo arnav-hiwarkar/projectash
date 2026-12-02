@@ -19,7 +19,6 @@ jobs:
       matrix:
         include:
           - { target: aarch64-apple-darwin, os: macos-latest, cargo: cargo }
-          - { target: x86_64-apple-darwin, os: macos-latest, cargo: cargo }
           - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, cargo: cross }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, cargo: cross }
     runs-on: ${{ matrix.os }}

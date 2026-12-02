@@ -27,7 +27,7 @@ It never calls an LLM: agents do the thinking, projectash is the plumbing.
 curl -fsSL https://raw.githubusercontent.com/arnav-hiwarkar/projectash/main/install.sh | sh
 ```
 
-This downloads the latest release for your platform (macOS or Linux, x86_64 or aarch64), verifies its
+This downloads the latest release for your platform (macOS on Apple Silicon, or Linux on x86_64 or aarch64), verifies its
 sha256 and installs `projectash` to `~/.local/bin`. Set `PROJECTASH_INSTALL_DIR` to install elsewhere and
 `PROJECTASH_VERSION=v0.1.0` to pin a release. From source (Rust 1.95+):
 

@@ -38,6 +38,14 @@ x86_64 | amd64) arch_part="x86_64" ;;
 arm64 | aarch64) arch_part="aarch64" ;;
 *) err "unsupported architecture '$arch'; projectash ships x86_64 and aarch64 builds only" ;;
 esac
+if [ "$os_part" = "apple-darwin" ] && [ "$arch_part" = "x86_64" ]; then
+  # A Rosetta shell on Apple Silicon reports x86_64; the hardware decides.
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
+    arch_part="aarch64"
+  else
+    err "Intel Macs aren't supported by the release builds (Apple Silicon only); build from source: cargo install --git https://github.com/${REPO}"
+  fi
+fi
 target="${arch_part}-${os_part}"
 asset="${BIN}-${target}.tar.gz"
 
