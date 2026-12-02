@@ -71,7 +71,12 @@ impl Env {
     }
 
     pub fn cmd(&self) -> assert_cmd::Command {
-        let mut c = assert_cmd::Command::new(env!("CARGO_BIN_EXE_projectash"));
+        assert_cmd::Command::from(self.std_cmd())
+    }
+
+    /// `cmd` as a `std::process::Command`, for a test that spawns the binary and talks to it while it runs.
+    pub fn std_cmd(&self) -> std::process::Command {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_projectash"));
         c.env_clear()
             .env("HOME", &self.home)
             .env("PATH", self.root.join("bin"))
