@@ -4,19 +4,41 @@ pub mod board;
 pub mod fmt;
 pub mod render;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::json;
 
 use crate::cli::{BoardArgs, LsArgs};
-use crate::error;
-use crate::locate::App;
-use crate::model;
+use crate::locate::{App, Instance};
 use crate::workspace::Project;
+use crate::{model, paths};
 
-/// `projectash` with no subcommand, once an instance exists.
-pub fn summary(_app: &App) -> Result<()> {
-    bail!("the no-argument summary is not yet implemented → projectash instance ls")
+/// `projectash` with no subcommand, once an instance exists (SPEC §6): in a project's workspace its
+/// status; in a space root (or `work/main`, or with `-s`) that space's board; else the instance's
+/// board, or every instance's when none is located.
+pub fn summary(app: &App) -> Result<()> {
+    let loc = app.loc()?;
+    let Some(inst) = &loc.instance else {
+        return show(app, all_boards(app), true);
+    };
+    if let Some(space) = &loc.space {
+        if let Some(p) = &loc.project
+            && &**p != "main"
+            && space.project_dir(p).is_dir()
+        {
+            return status(app);
+        }
+        let cwd = app.cwd.canonicalize().unwrap_or_else(|_| app.cwd.clone());
+        if loc.project.is_some()
+            || app.g.space.is_some()
+            || cwd.starts_with(&space.root)
+            || cwd.starts_with(&space.dir)
+        {
+            let b = model::board(app, inst, std::slice::from_ref(space))?;
+            return show(app, vec![b], false);
+        }
+    }
+    show(app, vec![instance_board(app, inst)?], false)
 }
 
 /// `status` (SPEC §11.2): the current project's repos, PRs (gh unless `--no-fetch`) and one next step.
@@ -105,6 +127,87 @@ pub fn ls(app: &App, a: &LsArgs) -> Result<()> {
     Ok(())
 }
 
-pub fn board(_app: &App, _a: &BoardArgs) -> Result<()> {
-    error::todo("board")
+/// `board [--all]` (SPEC §11.4): every space of the located instance, or of every registered one.
+pub fn board(app: &App, a: &BoardArgs) -> Result<()> {
+    if a.all {
+        return show(app, all_boards(app), true);
+    }
+    show(app, vec![instance_board(app, app.instance()?)?], false)
+}
+
+/// Every space of `inst`; a space that can't be read is skipped with a warning.
+fn instance_board(app: &App, inst: &Instance) -> Result<model::Board> {
+    let mut spaces = Vec::new();
+    for n in inst.space_names()? {
+        match inst.space(&n) {
+            Ok(s) => spaces.push(s),
+            Err(e) => app.out.warn(&format!("skipping space {n}: {e:#}")),
+        }
+    }
+    model::board(app, inst, &spaces)
+}
+
+/// One board per registered instance; one that can't be read is skipped with a warning.
+fn all_boards(app: &App) -> Vec<model::Board> {
+    let mut out = Vec::new();
+    for (name, path) in &app.user.instances {
+        let b = paths::expand(path)
+            .and_then(|root| Instance::load(name.clone(), root))
+            .and_then(|inst| instance_board(app, &inst));
+        match b {
+            Ok(b) => out.push(b),
+            Err(e) => app.out.warn(&format!("skipping instance {name}: {e:#}")),
+        }
+    }
+    out
+}
+
+/// Print one board plainly (`{"board"}`), or `many` as instance blocks (`{"boards"}`).
+fn show(app: &App, bs: Vec<model::Board>, many: bool) -> Result<()> {
+    let next = next_for_boards(&bs);
+    let one = bs.first().filter(|_| !many);
+    if app.g.json {
+        return match one {
+            Some(b) => app.out.json(&json!({ "board": b, "next": next })),
+            None => app.out.json(&json!({ "boards": bs, "next": next })),
+        };
+    }
+    let now = Utc::now();
+    let lines = match one {
+        Some(b) => board::render_board(b, now, &app.out),
+        None => board::render_boards(&bs, now, &app.out),
+    };
+    for line in lines {
+        app.out.say(&line);
+    }
+    app.out.next(&next);
+    Ok(())
+}
+
+/// The `→` command over several boards: the first that needs attention (triage, done, save), else
+/// opening the most recently touched project anywhere. Commands name `-i` when more than one board
+/// is shown.
+fn next_for_boards(bs: &[model::Board]) -> String {
+    let many = bs.len() > 1;
+    let calm = |n: &str| n.starts_with("projectash open ") || n.starts_with("projectash new ");
+    let nexts: Vec<String> = bs.iter().map(|b| board::next_for_board(b, many)).collect();
+    if let Some(n) = nexts.iter().find(|n| !calm(n)) {
+        return n.clone();
+    }
+    let newest = |b: &model::Board| {
+        b.spaces
+            .iter()
+            .flat_map(|s| s.projects.iter().map(|p| p.touched))
+            .max()
+    };
+    let fallback = if bs.is_empty() {
+        "projectash instance ls"
+    } else {
+        "projectash new NAME REPO"
+    };
+    bs.iter()
+        .zip(nexts)
+        .filter_map(|(b, n)| newest(b).map(|t| (t, n)))
+        .max_by_key(|(t, _)| *t)
+        .map_or_else(|| fallback.to_string(), |(_, n)| n)
 }

@@ -737,3 +737,66 @@ mod gather_tests {
 }
 
 // --- M6: Board
+
+/// A board over `spaces` of `inst` (SPEC §11.4): per space its newest fetch, repo count and projects
+/// (cached PRs, no network), then the brain's health. Takes explicit targets, never the cwd (the TUI
+/// calls it too).
+pub fn board(app: &App, inst: &Instance, spaces: &[Space]) -> Result<Board> {
+    let mut out = Vec::new();
+    for space in spaces {
+        let mut synced = None;
+        for r in space.cfg.repos.keys() {
+            synced = synced.max(crate::sync::last_fetch(&space.mirror(r))?);
+        }
+        out.push(SpaceSummary {
+            name: space.name.clone(),
+            root: space.root.clone(),
+            synced,
+            repos: count(space.cfg.repos.len()),
+            projects: projects(app, space, false)?,
+        });
+    }
+    Ok(Board {
+        instance: inst.name.clone(),
+        spaces: out,
+        brain: brain_health(inst)?,
+    })
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+fn brain_health(inst: &Instance) -> Result<BrainHealth> {
+    let inbox = brain::inbox(inst)?;
+    Ok(BrainHealth {
+        root: inst.root.clone(),
+        inbox: count(inbox.len()),
+        inbox_oldest: inbox.iter().map(|e| e.date).min(),
+        import_batches: count(crate::memory::imported_dirs(&inst.root)?.len()),
+        over_budget: brain::over_budget(inst)?
+            .into_iter()
+            .map(|(p, _, _)| p)
+            .collect(),
+        unpushed: brain_unpushed(&inst.root)?,
+    })
+}
+
+/// Brain commits not on its upstream; 0 without one (never pushed, or not a git repo).
+fn brain_unpushed(root: &Path) -> Result<u32> {
+    let upstream = git::ok(
+        root,
+        [
+            "rev-parse",
+            "--verify",
+            "-q",
+            "--symbolic-full-name",
+            "@{u}",
+        ],
+    )?;
+    if upstream {
+        git::count(root, "@{u}..HEAD")
+    } else {
+        Ok(0)
+    }
+}
