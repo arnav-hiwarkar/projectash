@@ -100,3 +100,29 @@ fn resume_no_fetch_makes_no_gh_calls() {
     env.run_in(&ws, &["--no-fetch", "resume"]);
     assert_eq!(env.gh_calls().len(), before, "{:?}", env.gh_calls());
 }
+
+/// gh installed but not logged in: `resume` prints its brief and one short warning.
+#[test]
+fn resume_without_gh_login_warns_once() {
+    let env = Env::new();
+    let code = env.github_space("demo", &[("app", &[]), ("lib", &[])]);
+    env.run(&["new", "fix-x", "app", "lib"]);
+    let ws = code.join("work/fix-x");
+    work(&env, &ws);
+    env.gh_logged_out();
+    let out = env.cmd().current_dir(&ws).arg("resume").output().unwrap();
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(!env.gh_calls().is_empty());
+    let warnings: Vec<&str> = stderr.lines().filter(|l| l.contains("warning")).collect();
+    assert_eq!(
+        warnings,
+        ["warning: gh isn't logged in; PR info skipped → gh auth login"],
+        "{stderr}"
+    );
+    assert!(!stderr.contains("To get started"), "{stderr}");
+    assert!(stdout.contains("crash reproduced"), "{stdout}");
+}

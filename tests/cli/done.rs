@@ -14,7 +14,7 @@ use crate::common::ws::{self, brain};
 /// Space `demo` over `app`, then `new fix-x app`. Returns (env, code root, workspace).
 fn setup() -> (Env, PathBuf, PathBuf) {
     let env = Env::new();
-    let code = env.space("demo", &[("app", &[])]);
+    let code = env.github_space("demo", &[("app", &[])]);
     env.run(&["new", "fix-x", "app"]);
     let ws = code.join("work/fix-x");
     (env, code, ws)
@@ -298,7 +298,7 @@ fn done_deletes_fast_forwarded_branch() {
 #[test]
 fn done_review_ref_counts_as_origin() {
     let env = Env::new();
-    let code = env.space("demo", &[("app", &[])]);
+    let code = env.github_space("demo", &[("app", &[])]);
     let sha = env.commit_to("app", "pr-src", "pr.txt", "pr\n");
     let remote = env.root.join("remotes/app.git");
     env.git(&remote, &["update-ref", "refs/pull/7/head", &sha]);
@@ -424,7 +424,7 @@ fn done_removes_worktree_with_its_submodule() {
     env.git(&scratch, &["add", ".gitmodules"]);
     env.git(&scratch, &["commit", "-q", "-m", "add lib"]);
     env.git(&scratch, &["push", "-q", "origin", "HEAD:main"]);
-    let code = env.space("demo", &[("app", &[])]);
+    let code = env.github_space("demo", &[("app", &[])]);
     let ws = ws::hand_workspace(&env, &code, "demo", "fix-x", &["app"]);
     let out = std::process::Command::new(env.root.join("bin/git"))
         .env_clear()

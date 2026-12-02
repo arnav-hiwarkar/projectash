@@ -366,7 +366,7 @@ rename is deferred to after v1 (§20).
 Merged is for display and UX only: the status, ls and board badge, the → done hint, and whether done needs --force when commits exist only locally (preserve keeps them either way). It never authorizes deleting a ref (§7.6). A project branch counts as merged into its base when either holds:
 
 the tip is an ancestor of origin/<base> and reached it through a merge commit (it is not on origin/<base>'s first-parent line);
-gh reports a merged PR from this branch of this repo (not a fork) into this base (gh pr list --head <branch> --base <base> --repo <registered repo>, baseRefName and headRefName checked), and its head commit is the current local tip (if commits were added after the merge, it is not merged). Squash and rebase merges are caught here. The PR cache is keyed by mirror, branch and base, and refreshed under a lock (prs.lock) so concurrent refreshes keep each other's entries.
+for a repo registered with a github.com URL, gh reports a merged PR from this branch of this repo (not a fork) into this base (gh pr list --head <branch> --base <base> --repo <registered repo>, baseRefName and headRefName checked), and its head commit is the current local tip (if commits were added after the merge, it is not merged). Squash and rebase merges are caught here. The PR cache is keyed by mirror, branch and base, and refreshed under a lock (prs.lock) so concurrent refreshes keep each other's entries.
 
 A branch with no commits beyond base (fresh, or its tip on base's first-parent line after a fast-forward) shows "no changes", not merged. No git cherry, no reflog heuristics (§22).
 
@@ -586,7 +586,7 @@ hardware-encoding · artcraft · feature · created 6d ago · notes updated 1d a
 
  inbox: 2 from this project · issues: storytold/effectcraft#301 open
 → effectcraft is 12 behind main: pa update
-status fetches mirrors older than fetch_ttl_minutes first (--no-fetch skips) and asks gh for PR state. Inside work/main it shows the overview (§7.3).
+status fetches mirrors older than fetch_ttl_minutes first (--no-fetch skips) and asks gh for PR state, only for repos registered with a github.com URL (https, ssh or scp form; any other repo shows no PR and never calls gh). If gh fails, the view still prints, PR state comes from the cache, and one line goes to stderr per process: `warning: gh isn't logged in; PR info skipped → gh auth login`, or `warning: gh failed (<gh's first stderr line>); PR info may be stale`. Inside work/main it shows the overview (§7.3).
 11.3 ls
  project                  blueprint  repos  ↑   local  PRs          touched
  hardware-encoding        feature    3      8   ● 1    1 open 1 dr  1d

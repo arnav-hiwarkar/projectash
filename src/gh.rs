@@ -9,10 +9,11 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 use crate::model::{Checks, Pr, PrState};
+use crate::out::{Out, Sym};
 
 /// Cached PRs keyed by [`cache_key`].
 pub type PrCache = BTreeMap<String, Pr>;
@@ -31,25 +32,19 @@ impl GhRepo {
     pub fn from_url(url: &str) -> GhRepo {
         let slug = crate::context::repo_slug(url);
         let owner = slug.split_once('/').map_or("", |(o, _)| o).to_string();
-        let u = url.trim();
-        let host = match u.split_once("://") {
-            Some((_, rest)) => rest.split('/').next().unwrap_or_default(),
-            None => u
-                .split_once(':')
-                .filter(|(h, _)| !h.contains('/'))
-                .map_or("", |(h, _)| h),
-        };
-        let host = host.rsplit('@').next().unwrap_or_default();
-        let host = host
-            .split(':')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let arg = match host.as_str() {
-            "" | "github.com" | "www.github.com" | "ssh.github.com" => slug,
-            h => format!("{h}/{slug}"),
+        let host = host(url);
+        let arg = if host.is_empty() || is_github(&host) {
+            slug
+        } else {
+            format!("{host}/{slug}")
         };
         GhRepo { arg, owner }
+    }
+
+    /// [`GhRepo::from_url`] for a github.com URL (https, ssh or scp form); anything else (file://,
+    /// GitLab, a self-hosted server) is `None`, so PR lookups never ask gh about it.
+    pub fn github(url: &str) -> Option<GhRepo> {
+        is_github(&host(url)).then(|| GhRepo::from_url(url))
     }
 
     /// What a PR's head and base must be to count as `branch` of this repo into `base`.
@@ -61,6 +56,85 @@ impl GhRepo {
         }
     }
 }
+
+/// The lowercased host of a repo URL; empty for a path or file:// URL.
+fn host(url: &str) -> String {
+    let u = url.trim();
+    let host = match u.split_once("://") {
+        Some((_, rest)) => rest.split('/').next().unwrap_or_default(),
+        None => u
+            .split_once(':')
+            .filter(|(h, _)| !h.contains('/'))
+            .map_or("", |(h, _)| h),
+    };
+    let host = host.rsplit('@').next().unwrap_or_default();
+    host.split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+fn is_github(host: &str) -> bool {
+    matches!(host, "github.com" | "www.github.com" | "ssh.github.com")
+}
+
+/// The one line a failed PR lookup prints: a short reason, never the gh command. `arrow` is `→`
+/// or its ASCII fallback.
+pub fn warning(e: &anyhow::Error, arrow: &str) -> String {
+    match e.downcast_ref::<GhFailed>() {
+        Some(f) if f.unauthenticated() => {
+            format!("gh isn't logged in; PR info skipped {arrow} gh auth login")
+        }
+        Some(f) => format!("gh failed ({}); PR info may be stale", f.reason()),
+        None => {
+            let msg = format!("{e:#}");
+            let line = msg.lines().next().unwrap_or_default().trim().to_string();
+            format!("gh failed ({line}); PR info may be stale")
+        }
+    }
+}
+
+/// gh exited non-zero. Shown in full it names the command, for `pr` and `repo create`, which stop on
+/// it; views reduce it to one line with [`warning`].
+#[derive(Debug)]
+pub struct GhFailed {
+    shown: String,
+    dir: PathBuf,
+    code: Option<i32>,
+    stderr: String,
+}
+
+impl GhFailed {
+    /// gh exits 4 when it needs a login, and its message says `gh auth login`.
+    pub fn unauthenticated(&self) -> bool {
+        self.code == Some(4) || self.stderr.contains("gh auth login")
+    }
+
+    /// gh's first non-empty stderr line, or its exit status when it printed nothing.
+    fn reason(&self) -> String {
+        match self.stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
+            Some(l) => l.to_string(),
+            None => match self.code {
+                Some(c) => format!("exit {c}"),
+                None => "killed by a signal".to_string(),
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for GhFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "gh {} failed in {}: {} → gh auth status",
+            self.shown,
+            self.dir.display(),
+            self.stderr.trim()
+        )
+    }
+}
+
+impl std::error::Error for GhFailed {}
 
 /// A PR is ours when its base is `base` and its head is `branch` of the same repo, not a fork's
 /// branch of the same name.
@@ -313,6 +387,74 @@ mod tests {
     }
 
     #[test]
+    fn only_github_urls_are_looked_up() {
+        for u in [
+            "git@github.com:acme/app.git",
+            "github.com:acme/app",
+            "https://GitHub.com/acme/app",
+            "ssh://git@ssh.github.com:443/acme/app.git",
+        ] {
+            assert_eq!(
+                GhRepo::github(u).map(|g| g.arg).as_deref(),
+                Some("acme/app"),
+                "{u}"
+            );
+        }
+        for u in [
+            "file:///tmp/remotes/app.git",
+            "/tmp/remotes/app.git",
+            "https://gitlab.com/acme/app",
+            "git@ghe.corp:acme/app.git",
+            "https://github.com.evil.example/acme/app",
+        ] {
+            assert_eq!(GhRepo::github(u), None, "{u}");
+        }
+    }
+
+    fn failed(code: i32, stderr: &str) -> anyhow::Error {
+        GhFailed {
+            shown: "pr list --repo acme/app".into(),
+            dir: PathBuf::from("/w"),
+            code: Some(code),
+            stderr: stderr.into(),
+        }
+        .into()
+    }
+
+    #[test]
+    fn warning_is_one_short_line() {
+        let auth = "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n";
+        assert_eq!(
+            warning(&failed(4, auth), "→"),
+            "gh isn't logged in; PR info skipped → gh auth login"
+        );
+        assert_eq!(
+            warning(&failed(4, ""), "->"),
+            "gh isn't logged in; PR info skipped -> gh auth login"
+        );
+        assert_eq!(
+            warning(&failed(1, "\nHTTP 502: Bad Gateway\nretry later\n"), "→"),
+            "gh failed (HTTP 502: Bad Gateway); PR info may be stale"
+        );
+        assert_eq!(
+            warning(&failed(1, ""), "→"),
+            "gh failed (exit 1); PR info may be stale"
+        );
+        let parse = parse_pr_list("nope", &h("main")).unwrap_err();
+        let w = warning(&parse, "→");
+        assert!(
+            w.starts_with("gh failed (could not parse") && !w.contains('\n'),
+            "{w}"
+        );
+        // In full, for pr and repo create, it still names the command.
+        assert!(
+            failed(1, "boom")
+                .to_string()
+                .contains("gh pr list --repo acme/app failed in /w: boom")
+        );
+    }
+
+    #[test]
     fn parse_bad_json_errors() {
         assert!(parse_pr_list("", &h("main")).is_err());
         assert!(parse_pr_list("not json", &h("main")).is_err());
@@ -468,11 +610,13 @@ where
         .output()
         .with_context(|| format!("cannot run gh {shown}; check that gh is installed"))?;
     if !out.status.success() {
-        bail!(
-            "gh {shown} failed in {}: {} → gh auth status",
-            dir.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        return Err(GhFailed {
+            shown,
+            dir: dir.to_path_buf(),
+            code: out.status.code(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+        .into());
     }
     Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
 }
@@ -498,18 +642,24 @@ pub fn lookup_pr(dir: &Path, repo: &GhRepo, branch: &str, base: &str) -> Result<
 }
 
 /// [`lookup_pr`], except a gh failure warns once per process and gives `Ok(None)`.
-pub fn pr_for_branch(dir: &Path, repo: &GhRepo, branch: &str, base: &str) -> Result<Option<Pr>> {
+pub fn pr_for_branch(
+    out: &Out,
+    dir: &Path,
+    repo: &GhRepo,
+    branch: &str,
+    base: &str,
+) -> Result<Option<Pr>> {
     lookup_pr(dir, repo, branch, base).or_else(|e| {
-        warn_once(&e);
+        warn_once(out, &e);
         Ok(None)
     })
 }
 
-/// `warning: <e>` on stderr, the first time only, so a gh outage doesn't flood a view.
-pub fn warn_once(e: &anyhow::Error) {
+/// [`warning`] on stderr, the first time only, so a gh outage or a missing login doesn't flood a view.
+pub fn warn_once(out: &Out, e: &anyhow::Error) {
     static WARNED: AtomicBool = AtomicBool::new(false);
     if !WARNED.swap(true, Ordering::Relaxed) {
-        eprintln!("warning: {e:#}; PR state may be out of date");
+        out.warn(&warning(e, out.sym(Sym::Next)));
     }
 }
 

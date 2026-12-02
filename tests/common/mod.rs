@@ -31,6 +31,9 @@ done
 exit 1
 "#;
 
+/// Where `Env::github_space` registers its repos; git rewrites it to `remotes/`.
+pub const GITHUB: &str = "https://github.com/acme/";
+
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
 
 fn real_git() -> PathBuf {
@@ -57,10 +60,15 @@ impl Env {
         for d in ["home", "bin", "remotes", "gh/responses"] {
             fs::create_dir_all(root.join(d)).expect("mkdir");
         }
+        // `https://github.com/acme/<name>` reaches `remotes/<name>.git`, for repos gh is asked about.
         fs::write(
             home.join(".gitconfig"),
-            "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n\
-             [protocol \"file\"]\n\tallow = always\n",
+            format!(
+                "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n\
+                 [protocol \"file\"]\n\tallow = always\n\
+                 [url \"file://{}/remotes/\"]\n\tinsteadOf = {GITHUB}\n",
+                root.display()
+            ),
         )
         .expect("gitconfig");
         std::os::unix::fs::symlink(real_git(), root.join("bin/git")).expect("git symlink");
@@ -191,12 +199,27 @@ impl Env {
     /// `init`, `space new <name> --root <root>/code/<name>`, then one `repo add` per (repo, deps), making
     /// each remote first if it doesn't exist. Returns the space's code root.
     pub fn space(&self, name: &str, repos: &[(&str, &[&str])]) -> PathBuf {
+        self.space_with(name, repos, false)
+    }
+
+    /// Like `space`, but each repo is registered as `https://github.com/acme/<repo>` (fetched from
+    /// `remotes/` through git's insteadOf), so views ask gh about its PRs.
+    pub fn github_space(&self, name: &str, repos: &[(&str, &[&str])]) -> PathBuf {
+        self.space_with(name, repos, true)
+    }
+
+    fn space_with(&self, name: &str, repos: &[(&str, &[&str])], github: bool) -> PathBuf {
         let code = self.root.join("code").join(name);
         self.run(&["init"]);
         self.run(&["space", "new", name, "--root", &code.display().to_string()]);
         for (repo, deps) in repos {
             let dir = self.root.join("remotes").join(format!("{repo}.git"));
-            let url = if dir.exists() {
+            let url = if github {
+                if !dir.exists() {
+                    self.remote(repo);
+                }
+                format!("{GITHUB}{repo}")
+            } else if dir.exists() {
                 format!("file://{}", dir.display())
             } else {
                 self.remote(repo)
@@ -296,6 +319,20 @@ impl Env {
             .lines()
             .map(String::from)
             .collect()
+    }
+
+    /// Make the gh stub answer every call the way a gh that isn't logged in does: exit 4 with its
+    /// "To get started with GitHub CLI" text on stderr. Calls are still logged.
+    pub fn gh_logged_out(&self) {
+        let gh = self.root.join("bin/gh");
+        fs::write(
+            &gh,
+            "#!/bin/sh\nPATH=/usr/bin:/bin\nprintf '%s\\n' \"$*\" >> \"$GH_STUB_DIR/calls.log\"\n\
+             echo 'To get started with GitHub CLI, please run:  gh auth login' >&2\n\
+             echo 'Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.' >&2\n\
+             exit 4\n",
+        )
+        .expect("gh stub");
     }
 
     /// Remove the gh stub, as if gh weren't installed.
