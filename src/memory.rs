@@ -3,10 +3,11 @@
 mod log;
 mod resume;
 mod text;
+mod write;
 pub use log::{Entry, filter, layer_text, next, parse, render};
 #[allow(unused_imports)] // until the M3 resume wiring calls them
 pub use resume::{Resume, render_resume, repo_bullet, warnings};
-#[allow(unused_imports)] // until the M3 learn/note wiring calls them
+#[allow(unused_imports)] // looks_secret and normalize have no caller outside text.rs yet
 pub use text::{check_learning, check_secret, known_in, looks_secret, normalize};
 mod recall;
 mod recall_cmd;
@@ -17,8 +18,8 @@ use crate::cli::{LearnArgs, LogArgs, NoteArgs, RecallArgs, ResumeArgs, TriageArg
 use crate::error;
 use crate::locate::App;
 
-pub fn learn(_app: &App, _a: &LearnArgs) -> Result<()> {
-    error::todo("learn")
+pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
+    write::learn(app, a)
 }
 
 pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
@@ -29,8 +30,8 @@ pub fn resume(_app: &App, _a: &ResumeArgs) -> Result<()> {
     error::todo("resume")
 }
 
-pub fn note(_app: &App, _a: &NoteArgs) -> Result<()> {
-    error::todo("note")
+pub fn note(app: &App, a: &NoteArgs) -> Result<()> {
+    write::note(app, a)
 }
 
 pub fn triage(app: &App, _a: &TriageArgs) -> Result<()> {
