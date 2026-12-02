@@ -62,9 +62,11 @@ fn new_creates_workspace() {
     let out = env.run(&["new", "fix-x", "app"]);
     assert!(out.contains("app  fix-x  new from origin/main"), "{out}");
     assert!(out.contains("workspace "), "{out}");
-    assert!(out.contains("→ cd $(projectash path fix-x)"), "{out}");
-
     let ws = code.join("work/fix-x");
+    assert!(
+        out.contains(&format!("→ cd -- '{}'", ws.display())),
+        "{out}"
+    );
     assert_eq!(head_branch(&env, &ws.join("app")), "fix-x");
     let mirror = code.join("repos/app.git");
     assert_eq!(
@@ -253,9 +255,8 @@ fn new_rejects_unknown_base() {
     assert!(!brain(&env).join("spaces/demo/projects/fix-x").exists());
 }
 
-#[test]
-fn new_inits_submodules() {
-    let env = Env::new();
+/// Remote `app` whose main has a submodule `vendor/sub` (remote `sub`). Returns the submodule's sha.
+fn app_with_submodule(env: &Env) -> String {
     let sub = env.remote("sub");
     let sub_sha = env.git(&env.root.join("remotes/sub.git"), &["rev-parse", "main"]);
     env.remote("app");
@@ -288,15 +289,21 @@ fn new_inits_submodules() {
     env.git(&work, &["commit", "-q", "-m", "add submodule"]);
     env.git(&work, &["push", "-q", "origin", "HEAD:main"]);
     fs::remove_dir_all(&work).unwrap();
-    let code = env.space("demo", &[("app", &[])]);
-    // git's submodule command needs the usual tools on PATH.
+    sub_sha
+}
+
+/// projectash with the usual tools on PATH (git's submodule command needs them).
+fn with_tools(env: &Env, args: &[&str]) -> std::process::Output {
     let path = format!("{}:/usr/bin:/bin", env.root.join("bin").display());
-    let out = env
-        .cmd()
-        .env("PATH", path)
-        .args(["new", "fix-x", "app"])
-        .output()
-        .unwrap();
+    env.cmd().env("PATH", path).args(args).output().unwrap()
+}
+
+#[test]
+fn new_inits_submodules() {
+    let env = Env::new();
+    let sub_sha = app_with_submodule(&env);
+    let code = env.space("demo", &[("app", &[])]);
+    let out = with_tools(&env, &["new", "fix-x", "app"]);
     assert!(
         out.status.success(),
         "{}",
@@ -437,21 +444,27 @@ fn open_rebuilds_review_from_pr_ref() {
 #[test]
 fn open_fork_missing_source_errors() {
     let env = Env::new();
-    env.space("demo", &[("app", &[])]);
+    env.space("demo", &[("app", &[]), ("libs", &[])]);
+    // app was inherited from the parent; libs was added to the fork later.
     hand_project(
         &env,
         "demo",
         "fork-x",
         "forked_from = \"fix-x\"\n",
-        "[repos.app]\nbase = \"main\"\nbranch = \"fork-x\"\n",
+        "[repos.app]\nbase = \"main\"\nbranch = \"fork-x\"\nstart = \"existing\"\n\
+         [repos.libs]\nbase = \"main\"\nbranch = \"fork-x\"\n",
     );
     let out = env.cmd().args(["open", "fork-x"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains(
-            "app  fork-x  failed: missing source for app: branch fork-x is neither local nor on origin"
+            "app   fork-x  failed: missing source for app: branch fork-x is neither local nor on origin"
         ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("libs  fork-x  new from origin/main"),
         "{stdout}"
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("1 repo failed"));
@@ -562,4 +575,344 @@ fn concurrent_new_two_projects() {
     assert_eq!(head_branch(&env, &code.join("work/two/app")), "two");
     assert_eq!(head_branch(&env, &code.join("work/two/libs")), "two");
     assert!(env.git(&brain(&env), &["status", "--porcelain"]).is_empty());
+}
+
+// ---- Review fixes (fix-worktree) ----
+
+/// Run projectash and assert exit `code`; return (stdout, stderr).
+fn outputs(env: &Env, args: &[&str], code: i32) -> (String, String) {
+    let out = env.cmd().args(args).output().unwrap();
+    let (so, se) = (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(code),
+        "projectash {args:?}\nstdout:\n{so}\nstderr:\n{se}"
+    );
+    (so, se)
+}
+
+#[test]
+fn refuses_workspace_inside_git_work_tree() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    env.git(&code, &["init", "-q"]);
+    let err = env.fail(&["new", "fix-x", "app"], 3);
+    let ws = code.join("work/fix-x");
+    assert!(
+        err.contains(&format!("{} is inside the git work tree", ws.display()))
+            && err.contains("root in space.toml"),
+        "{err}"
+    );
+    assert!(!brain(&env).join("spaces/demo/projects/fix-x").exists());
+    assert!(!ws.exists());
+}
+
+#[test]
+fn refuses_symlinked_workspace_or_meta() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    env.run(&["new", "fix-x", "app"]);
+    let ws = code.join("work/fix-x");
+    let elsewhere = env.root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+
+    fs::remove_dir_all(ws.join(".projectash")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, ws.join(".projectash")).unwrap();
+    let err = env.fail(&["open", "fix-x"], 3);
+    assert!(
+        err.contains(&format!(
+            "{} is a symlink",
+            ws.join(".projectash").display()
+        )) && err.contains("move the link away"),
+        "{err}"
+    );
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+
+    env.git(
+        &code.join("repos/app.git"),
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            &ws.join("app").display().to_string(),
+        ],
+    );
+    fs::remove_dir_all(&ws).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &ws).unwrap();
+    let err = env.fail(&["open", "fix-x"], 3);
+    assert!(
+        err.contains(&format!("{} is a symlink", ws.display())),
+        "{err}"
+    );
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+#[test]
+fn new_rejects_blueprint_writing_metadata() {
+    let env = Env::new();
+    env.space("demo", &[("app", &[])]);
+    for (file, shown) in [
+        ("project.toml", "project.toml"),
+        (".projectash/workspace.toml", ".projectash/workspace.toml"),
+    ] {
+        let bp = env.root.join(format!("bp-{}", file.len()));
+        write(&bp.join("blueprint.toml"), "kind = \"project\"\n");
+        write(&bp.join(file), "name = \"hijack\"\n");
+        let err = env.fail(
+            &[
+                "new",
+                "fix-x",
+                "app",
+                "--blueprint",
+                &bp.display().to_string(),
+            ],
+            2,
+        );
+        assert!(
+            err.contains(&format!("contains {shown}, which projectash writes itself")),
+            "{err}"
+        );
+        assert!(!brain(&env).join("spaces/demo/projects/fix-x").exists());
+    }
+}
+
+#[test]
+fn open_repairs_upstream_config() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    env.run(&["new", "fix-x", "app"]);
+    let mirror = code.join("repos/app.git");
+    // A first run that stopped between `worktree add` and the upstream config.
+    env.git(&mirror, &["config", "--unset", "branch.fix-x.remote"]);
+    env.git(&mirror, &["config", "--unset", "branch.fix-x.merge"]);
+    env.run(&["open", "fix-x"]);
+    assert_eq!(
+        env.git(&mirror, &["config", "branch.fix-x.remote"]),
+        "origin"
+    );
+    assert_eq!(
+        env.git(&mirror, &["config", "branch.fix-x.merge"]),
+        "refs/heads/fix-x"
+    );
+}
+
+#[test]
+fn open_repairs_failed_submodule_init() {
+    let env = Env::new();
+    let sub_sha = app_with_submodule(&env);
+    let code = env.space("demo", &[("app", &[])]);
+    let sub = env.root.join("remotes/sub.git");
+    let away = env.root.join("sub-away.git");
+    fs::rename(&sub, &away).unwrap();
+    let out = with_tools(&env, &["new", "fix-x", "app"]);
+    assert_eq!(out.status.code(), Some(1));
+    fs::rename(&away, &sub).unwrap();
+    let out = with_tools(&env, &["open", "fix-x"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let sub_wt = code.join("work/fix-x/app/vendor/sub");
+    assert_eq!(env.git(&sub_wt, &["rev-parse", "HEAD"]), sub_sha);
+}
+
+#[test]
+fn open_review_starts_from_pr_not_same_named_branch() {
+    let env = Env::new();
+    env.remote("app");
+    let sha = env.commit_to("app", "pr-src", "pr.txt", "pr\n");
+    let remote = env.root.join("remotes/app.git");
+    env.git(&remote, &["update-ref", "refs/pull/7/head", &sha]);
+    env.git(&remote, &["update-ref", "-d", "refs/heads/pr-src"]);
+    let other = env.commit_to("app", "review-app-7", "other.txt", "not the PR\n");
+    let code = env.space("demo", &[("app", &[])]);
+    assert_eq!(
+        env.git(
+            &code.join("repos/app.git"),
+            &["rev-parse", "refs/remotes/origin/review-app-7"]
+        ),
+        other
+    );
+    hand_project(
+        &env,
+        "demo",
+        "review-app-7",
+        "",
+        "[repos.app]\nbase = \"main\"\nbranch = \"review-app-7\"\npr = 7\n",
+    );
+    let out = env.run(&["open", "review-app-7"]);
+    assert!(out.contains("app  review-app-7  new from pull/7"), "{out}");
+    let wt = code.join("work/review-app-7/app");
+    assert_eq!(env.git(&wt, &["rev-parse", "HEAD"]), sha);
+}
+
+/// projectash as a plain child process (stderr readable while it runs).
+fn spawn_cmd(env: &Env, args: &[&str]) -> std::process::Child {
+    std::process::Command::new(env!("CARGO_BIN_EXE_projectash"))
+        .env_clear()
+        .env("HOME", &env.home)
+        .env("PATH", env.root.join("bin"))
+        .env("XDG_CONFIG_HOME", env.home.join(".config"))
+        .env("XDG_STATE_HOME", env.home.join(".local/state"))
+        .env(
+            "PROJECTASH_CONFIG",
+            env.home.join(".config/projectash/config.toml"),
+        )
+        .env("NO_COLOR", "1")
+        .env("TERM", "dumb")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_EDITOR", "true")
+        .env("GH_STUB_DIR", env.root.join("gh"))
+        .current_dir(&env.home)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn new_deps_closure_read_under_brain_lock() {
+    use std::io::{BufRead, BufReader, Read};
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[]), ("libs", &[])]);
+    fs::remove_dir_all(code.join("repos/libs.git")).unwrap();
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(brain(&env).join(".git/projectash.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let mut child = spawn_cmd(&env, &["new", "fix-x", "app", "--deps"]);
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let mut seen = String::new();
+    loop {
+        let mut line = String::new();
+        assert!(
+            err.read_line(&mut line).unwrap() > 0,
+            "no lock wait:\n{seen}"
+        );
+        seen.push_str(&line);
+        if line.contains("waiting for another projectash") {
+            break;
+        }
+    }
+    // While `new` waits: app gains a dep on libs (whose mirror is gone).
+    let st = brain(&env).join("spaces/demo/space.toml");
+    let mut t: toml::Table = toml::from_str(&fs::read_to_string(&st).unwrap()).unwrap();
+    t["repos"]["app"]
+        .as_table_mut()
+        .unwrap()
+        .insert("deps".into(), toml::Value::Array(vec!["libs".into()]));
+    fs::write(&st, toml::to_string(&t).unwrap()).unwrap();
+    drop(lock);
+    err.read_to_string(&mut seen).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{seen}");
+    assert_eq!(head_branch(&env, &code.join("work/fix-x/libs")), "fix-x");
+    let t = project_toml(&env, "demo", "fix-x");
+    assert_eq!(repo_field(&t, "libs", "branch"), "fix-x");
+}
+
+#[test]
+fn rejects_revision_syntax_in_branch_and_base() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    for b in ["@{-1}", "@"] {
+        let err = env.fail(&["new", "fix-x", "app", "--branch", b], 2);
+        assert!(err.contains("is not a valid branch name"), "{b}: {err}");
+    }
+    let err = env.fail(&["new", "fix-x", "app", "--base", "main~0"], 2);
+    assert!(
+        err.contains("app: base 'main~0' is not a branch name"),
+        "{err}"
+    );
+    assert!(!code.join("work/fix-x").exists());
+    // Recorded refs are checked again on rebuild.
+    hand_project(
+        &env,
+        "demo",
+        "old",
+        "",
+        "[repos.app]\nbase = \"main~0\"\nbranch = \"old\"\n",
+    );
+    let (out, _) = outputs(&env, &["open", "old"], 1);
+    assert!(
+        out.contains("failed: invalid base 'main~0' recorded for app; fix [repos.app] base in"),
+        "{out}"
+    );
+    assert!(!code.join("work/old/app").exists());
+}
+
+#[test]
+fn new_tracks_remote_branch_despite_same_named_tag() {
+    let env = Env::new();
+    env.remote("app");
+    let sha = env.commit_to("app", "fix-x", "fix.txt", "wip\n");
+    let code = env.space("demo", &[("app", &[])]);
+    let mirror = code.join("repos/app.git");
+    env.git(
+        &mirror,
+        &["tag", "origin/fix-x", "refs/remotes/origin/main"],
+    );
+    let out = env.run(&["new", "fix-x", "app"]);
+    assert!(out.contains("app  fix-x  tracking origin/fix-x"), "{out}");
+    let wt = code.join("work/fix-x/app");
+    assert_eq!(env.git(&wt, &["rev-parse", "HEAD"]), sha);
+    assert_eq!(
+        env.git(&mirror, &["config", "branch.fix-x.merge"]),
+        "refs/heads/fix-x"
+    );
+}
+
+#[test]
+fn open_locked_stale_worktree_prints_unlock() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[])]);
+    env.run(&["new", "fix-x", "app"]);
+    let mirror = code.join("repos/app.git");
+    let wt = code.join("work/fix-x/app");
+    env.git(&mirror, &["worktree", "lock", &wt.display().to_string()]);
+    fs::remove_dir_all(&wt).unwrap();
+    let (out, _) = outputs(&env, &["open", "fix-x"], 1);
+    assert!(out.contains("failed: fatal: "), "{out}");
+    assert!(
+        out.contains(&format!(
+            "git -C '{}' worktree unlock '{}'",
+            mirror.display(),
+            wt.display()
+        )),
+        "{out}"
+    );
+    let list = env.git(&mirror, &["worktree", "list", "--porcelain"]);
+    assert!(list.lines().any(|l| l.starts_with("locked")), "{list}");
+}
+
+#[test]
+fn new_cd_hint_quotes_path() {
+    let env = Env::new();
+    let root = env.root.join("my code/it's");
+    env.run(&["init"]);
+    env.run(&[
+        "space",
+        "new",
+        "demo",
+        "--root",
+        &root.display().to_string(),
+    ]);
+    let url = env.remote("app");
+    env.run(&["repo", "add", &url]);
+    let out = env.run(&["new", "fix-x", "app"]);
+    let ws = root.join("work/fix-x").display().to_string();
+    assert!(
+        out.contains(&format!("→ cd -- '{}'", ws.replace('\'', r"'\''"))),
+        "{out}"
+    );
+    assert_eq!(head_branch(&env, &root.join("work/fix-x/app")), "fix-x");
 }
