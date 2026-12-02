@@ -9,6 +9,10 @@ use crate::config::{self, WorkspaceToml};
 use crate::error;
 use crate::locate::App;
 
+mod init;
+#[allow(unused_imports)] // until the shell packet prints them
+pub use init::{function, wiring};
+
 /// `space/project` for the workspace containing `cwd`, if any. Walks up and reads one TOML; no git.
 pub fn prompt_segment(cwd: &Path) -> Option<String> {
     let file = cwd
