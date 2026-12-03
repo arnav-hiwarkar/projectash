@@ -519,6 +519,8 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 - `wrap-up`: end-of-session notes and learnings (skill: .claude/skills/wrap-up)
 - …
 
+`Repos in this space` lists at most 12 names (the space order), then `… and N more (projectash repo ls)`.
+
 The overview (work/main) is titled `# main · <space> (overview)`, shows branches as `(detached)`, adds `Read-only overview: real changes belong in a project: projectash new NAME REPO`, and drops the resume, notes, project-scope and add bullets.
 
 Budget: if the render exceeds budget.context_kb, replace global learnings, then space learnings, with their path and their ## headings. Rules and repo/project learnings are always inlined.

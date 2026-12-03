@@ -207,14 +207,32 @@ fn working(input: &ContextInput) -> String {
         lines.push(
             "- Code belongs in another repo? `projectash add <repo>`, then put it there.".into(),
         );
-        if !input.space_repos.is_empty() {
-            let names: Vec<&str> = input.space_repos.iter().map(|n| &**n).collect();
-            lines.push(format!("  Repos in this space: {}.", names.join(", ")));
+        if let Some(line) = space_repos_line(&input.space_repos) {
+            lines.push(line);
         }
     }
     lines.push(RUN.into());
     lines.push(ASK_FIRST.into());
     lines.join("\n") + "\n"
+}
+
+/// Most repo names the "Working with projectash" section lists; the rest are one `repo ls` away.
+const MAX_SPACE_REPOS: usize = 12;
+
+fn space_repos_line(repos: &[Name]) -> Option<String> {
+    if repos.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = repos.iter().take(MAX_SPACE_REPOS).map(|n| &**n).collect();
+    let rest = repos.len() - names.len();
+    Some(if rest == 0 {
+        format!("  Repos in this space: {}.", names.join(", "))
+    } else {
+        format!(
+            "  Repos in this space: {} … and {rest} more (projectash repo ls).",
+            names.join(", ")
+        )
+    })
 }
 
 fn push_section(out: &mut Vec<String>, heading: &str, parts: Vec<String>) {
@@ -468,6 +486,30 @@ mod tests {
             budget_bytes: 48 * 1024,
             overview: false,
         }
+    }
+
+    #[test]
+    fn space_repos_truncated_after_twelve() {
+        let many: Vec<Name> = (1..=20).map(|i| name(&format!("r{i:02}"))).collect();
+        let line = space_repos_line(&many).unwrap();
+        assert_eq!(
+            line,
+            "  Repos in this space: r01, r02, r03, r04, r05, r06, r07, r08, r09, r10, r11, r12 \
+             … and 8 more (projectash repo ls)."
+        );
+        let few: Vec<Name> = ["a", "b", "c", "d", "e"].iter().map(|n| name(n)).collect();
+        assert_eq!(
+            space_repos_line(&few).unwrap(),
+            "  Repos in this space: a, b, c, d, e."
+        );
+        assert_eq!(space_repos_line(&[]), None);
+        let mut input = full_input();
+        input.space_repos = many;
+        assert!(
+            render(&input)
+                .text
+                .contains("… and 8 more (projectash repo ls).")
+        );
     }
 
     #[test]
