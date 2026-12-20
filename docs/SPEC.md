@@ -680,7 +680,7 @@ Reflog: mirrors keep core.logAllRefUpdates, so git reflog can recover anything p
 15. Maintenance
 15.1 doctor [--fix [--trust-hooks]]
 
-Checks: git ≥ 2.38; gh present and logged in (optional features listed if not); config validity; missing mirrors; mirror fetch refspec set; stale worktrees (git worktree prune --dry-run); dangling symlinks; untrusted or changed hooks; files over budget; inbox age; untriaged imports; unpushed brain commits; no fetch in 24 h (prints the crontab line from §15.3). Moved-path repair, LFS and shell-integration checks are in §20.
+Checks: git ≥ 2.38; gh present and logged in (optional features listed if not); config validity; missing mirrors; mirror fetch refspec set; stale worktrees (git worktree prune --dry-run); dangling symlinks; untrusted or changed hooks; files over budget; inbox age; untriaged imports; invalid topic metadata and scoped topic paths missing from all available local checkouts (skip unavailable checkouts; never modify topics); unpushed brain commits; no fetch in 24 h (prints the crontab line from §15.3). Moved-path repair, LFS and shell-integration checks are in §20.
 
 --fix applies only safe repairs: prune, git worktree repair, recreate symlinks and contexts, fix refspecs, re-detect default branches. It prints everything else as instructions. Untrusted or changed hooks are asked about one by one on a TTY; with --trust-hooks (TTY or not) each is printed (path, sha256, first lines) and trusted. The hooks row's → line is projectash doctor --fix --trust-hooks.
 

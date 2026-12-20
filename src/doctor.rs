@@ -162,8 +162,146 @@ fn gather(app: &App) -> Vec<Check> {
             ch
         }));
     }
+    c.extend(topic_checks(&setup));
     c.push(fetch_check(&present));
     c
+}
+
+/// Inspect topic metadata everywhere, and scoped paths only where a local checkout exists.
+fn topic_checks(setup: &Setup) -> Vec<Check> {
+    let mut checks = Vec::new();
+    for (inst, spaces) in &setup.instances {
+        let all_roots: Vec<&Space> = spaces.iter().collect();
+        topic_dir(
+            &mut checks,
+            &inst.root.join("global/knowledge"),
+            None,
+            &all_roots,
+            None,
+        );
+        for space in spaces {
+            let roots = [space];
+            topic_dir(
+                &mut checks,
+                &space.dir.join("knowledge"),
+                None,
+                &roots,
+                None,
+            );
+            for repo in space.cfg.repos.keys() {
+                topic_dir(
+                    &mut checks,
+                    &space.dir.join("repos").join(&**repo).join("knowledge"),
+                    Some(repo),
+                    &roots,
+                    None,
+                );
+            }
+            for project in space.projects().unwrap_or_default() {
+                topic_dir(
+                    &mut checks,
+                    &space.project_dir(&project).join("knowledge"),
+                    None,
+                    &roots,
+                    Some(&project),
+                );
+            }
+        }
+    }
+    if checks.is_empty() {
+        checks.push(Check::ok(
+            "topics",
+            "metadata and available scoped paths checked",
+        ));
+    }
+    checks
+}
+
+fn topic_dir(
+    checks: &mut Vec<Check>,
+    dir: &Path,
+    repo: Option<&str>,
+    spaces: &[&Space],
+    project: Option<&Name>,
+) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            checks.push(Check::warn(
+                "topics",
+                format!("cannot read {}: {e}; check permissions", dir.display()),
+            ));
+            return;
+        }
+    };
+    let mut files: Vec<_> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.is_file()
+                && p.extension().is_some_and(|x| x == "md")
+                && !p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
+        .collect();
+    files.sort();
+    for path in files {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                checks.push(Check::warn(
+                    "topics",
+                    format!("cannot read {}: {e}; check permissions", path.display()),
+                ));
+                continue;
+            }
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let topic = brain::Topic::parse(path.clone(), &text, repo);
+        let mut problems = topic.problems;
+        for cover in topic.covers.iter().filter(|c| c.repo.is_some()) {
+            let Some(repo) = cover.repo.as_deref() else {
+                continue;
+            };
+            let mut checked = false;
+            let mut found = false;
+            for space in spaces {
+                let work = space.root.join("work");
+                let workspaces: Vec<PathBuf> = if let Some(project) = project {
+                    vec![space.workspace(project)]
+                } else {
+                    std::fs::read_dir(work)
+                        .map(|entries| entries.filter_map(|e| e.ok().map(|e| e.path())).collect())
+                        .unwrap_or_default()
+                };
+                for ws in workspaces {
+                    let checkout = ws.join(repo);
+                    if !checkout.join(".git").exists() {
+                        continue;
+                    }
+                    checked = true;
+                    let mut target = checkout;
+                    target.extend(&cover.prefix);
+                    found |= target.symlink_metadata().is_ok();
+                }
+            }
+            if checked && !found {
+                problems.push(format!(
+                    "path '{}' was not found in available checkouts; fix `paths:` if it moved",
+                    cover.text
+                ));
+            }
+        }
+        for problem in problems {
+            checks.push(Check::warn(
+                "topics",
+                format!("{}: {problem}", path.display()),
+            ));
+        }
+    }
 }
 
 fn git_check(cwd: &Path) -> Check {
