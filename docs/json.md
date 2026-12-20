@@ -336,6 +336,9 @@ with no instance located, `boards` as `board --all`. With nothing set up (no reg
     "project": { "space": "demo", "name": "fix-x", "…": "same fields as status.project" },
     "status": ["crash reproduced on 1.2"],
     "next_steps": ["- write the fix"],
+    "handoff": [],
+    "earlier": { "status": 34 },
+    "notes_file": "/Users/me/projectash/spaces/demo/projects/fix-x/notes.md",
     "commits": { "app": ["fix the crash"] },
     "inbox": [],
     "warnings": ["app is 3 behind main → projectash update"]
@@ -344,7 +347,10 @@ with no instance located, `boards` as `board --all`. With nothing set up (no reg
 }
 ```
 
-`status` and `next_steps` are the non-empty lines of those notes.md sections. `commits` maps each present
+`status`, `next_steps` and `handoff` are the newest non-empty lines of those notes.md sections (SPEC §10.6:
+at most 6 entries and 1200 bytes each, 18 and 3600 for the Handoff a fork writes; `handoff` is empty for other
+projects). `earlier` maps a field that was cut to how many older lines it left out, and is `{}` when nothing was;
+`notes_file` is the absolute path of the notes.md that holds every line. `commits` maps each present
 repo to its commit subjects since `origin/<base>`, newest first, at most 10. `inbox` holds the inbox lines
 this project sent. `warnings` are the lines the view prints under its warnings (paused update, behind,
 diverged, stale notes).

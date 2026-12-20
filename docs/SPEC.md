@@ -415,7 +415,8 @@ new review-<repo>-<pr> <repo> --blueprint review, with the branch review-<repo>-
 
 pa fork [NEW] (default <project>-2, -3, …: the first whose project, workspace and branch, local or on origin, are all free):
 
-Creates a sibling project: same repos and bases, the same blueprint, new branches started from the current local heads of this project's branches (start = "existing" recorded, so open rebuilds only from the fork's own branch), forked_from recorded, its own notes (beginning "Forked from X at <date>"), and the parent's project rules.md copied over.
+Creates a sibling project: same repos and bases, the same blueprint, new branches started from the current local heads of this project's branches (start = "existing" recorded, so open rebuilds only from the fork's own branch), forked_from recorded, and the parent's project rules.md and workflows/ copied over (the parent's workflows replace the blueprint's, edits and deletions included). Assignment metadata is not copied.
+Its own notes begin "Forked from X at <date>." and then a ## Handoff: the parent's present state, the newest Status and Next steps entries as resume bounds them (§10.6), with every path into the parent's workspace made repo-relative (<ws>/app/src/a.rs → app/src/a.rs), and the brain-relative path of the parent's notes.md, which keeps the full history. Decisions, learnings and older entries stay there. A parent without notes forks with a one-line handoff saying so. Empty ## Status and ## Next steps follow for the fork's own work.
 Because worktrees share one mirror, the parent can bring the winning attempt back with plain git: cd effectcraft && git merge hardware-encoding-2.
 Use it whenever two agents (e.g. two T3 Code threads) would otherwise edit the same worktree at the same time.
 9. Setup, import and blueprints
@@ -545,7 +546,7 @@ A case-insensitive search over rules, learnings, notes and workflow descriptions
 
 resume prints a markdown brief, meant to be the first thing an agent (or you) reads:
 
-project, blueprint, age in whole days (created today, created 3d ago: created is a date); notes' Status and Next steps;
+project, blueprint, age in whole days (created today, created 3d ago: created is a date); notes' Status and Next steps, then the Handoff a fork starts with. note appends, so a section's newest entries are at its bottom: each section shows its newest whole entries (an unindented line starts an entry, indented lines continue it), at most 6 and 1200 bytes, always at least one (Handoff: 18 and 3600). A cut section starts with "(N earlier lines in <notes.md>)"; notes.md is never rewritten. A section within the limits prints every line, as before;
 per repo: branch, ahead of base, behind base, dirty files, diverged, merged;
 commits on each branch since its base (subject lines, max 10 per repo);
 PRs and check state (via gh), and linked issues;

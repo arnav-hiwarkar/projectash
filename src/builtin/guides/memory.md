@@ -17,7 +17,7 @@ The more specific layer wins a conflict. Inside a repo, that repo's own AGENTS.m
 
 ## During work
 ```sh
-projectash resume                                  # first thing every session
+projectash resume                                  # first thing every session: newest notes, live state
 projectash note "wire the encoder into the export path"   # appends to Next steps
 projectash note --section status "encoder works in libs; app wiring next"
 projectash learn "fixture X needs FFMPEG_PATH"     # project scope: notes ## Learnings

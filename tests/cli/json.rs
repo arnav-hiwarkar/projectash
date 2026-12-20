@@ -248,8 +248,11 @@ fn json_documented_project_keys() {
         keys(&r["resume"]),
         [
             "commits",
+            "earlier",
+            "handoff",
             "inbox",
             "next_steps",
+            "notes_file",
             "project",
             "status",
             "warnings"

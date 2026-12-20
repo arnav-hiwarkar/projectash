@@ -1,6 +1,7 @@
 //! `projectash resume`: the session brief an agent reads first (SPEC §10.6, M3 §4). Pure: data in, text out.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
@@ -16,10 +17,17 @@ const NOTES_STALE_DAYS: i64 = 7;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Resume {
     pub project: ProjectSummary,
-    /// Lines of the notes' `## Status` section, verbatim.
+    /// The newest lines of the notes' `## Status` section, verbatim (`brief::current`).
     pub status: Vec<String>,
-    /// Lines of the notes' `## Next steps` section, verbatim.
+    /// The newest lines of the notes' `## Next steps` section, verbatim.
     pub next_steps: Vec<String>,
+    /// Lines of the notes' `## Handoff` section, which `fork` writes; empty for other projects.
+    pub handoff: Vec<String>,
+    /// Older non-blank lines left out of `status`, `next_steps` or `handoff`, by that field's name;
+    /// only sections that were cut appear.
+    pub earlier: BTreeMap<String, usize>,
+    /// The project's notes.md in the brain, which holds every line.
+    pub notes_file: PathBuf,
     /// Commit subjects since the base, per repo (newest first, at most 10).
     pub commits: BTreeMap<String, Vec<String>>,
     /// Inbox lines that came from this project, verbatim.
@@ -132,8 +140,19 @@ pub fn render_resume(r: &Resume, now: DateTime<Utc>, next: &str, o: &Out) -> Str
             out.push_str(&format!("\n## {title}\n\n{}\n", body.join("\n")));
         }
     };
-    section("Status", r.status.clone());
-    section("Next steps", r.next_steps.clone());
+    let notes_file = crate::paths::contract(&r.notes_file);
+    let notes = |key: &str, lines: &[String]| -> Vec<String> {
+        let mut body = Vec::new();
+        if let Some(n) = r.earlier.get(key).filter(|n| **n > 0) {
+            let s = if *n == 1 { "" } else { "s" };
+            body.push(format!("({n} earlier line{s} in {notes_file})"));
+        }
+        body.extend(lines.iter().cloned());
+        body
+    };
+    section("Status", notes("status", &r.status));
+    section("Next steps", notes("next_steps", &r.next_steps));
+    section("Handoff", notes("handoff", &r.handoff));
     section(
         "Repos",
         p.repos
@@ -294,6 +313,9 @@ mod tests {
             project,
             status: vec![],
             next_steps: vec![],
+            handoff: vec![],
+            earlier: BTreeMap::new(),
+            notes_file: PathBuf::from("/brain/spaces/artcraft/projects/fix-login/notes.md"),
             commits: BTreeMap::new(),
             inbox: vec![],
             warnings: vec![],
@@ -323,6 +345,9 @@ mod tests {
                 "- [2026-03-09] add a regression test".into(),
                 "- [2026-03-10] open PR for api".into(),
             ],
+            handoff: vec![],
+            earlier: BTreeMap::new(),
+            notes_file: PathBuf::from("/brain/spaces/artcraft/projects/fix-login/notes.md"),
             commits: BTreeMap::from([
                 ("api".into(), vec!["wip: rebase onto main".into()]),
                 ("docs".into(), vec![]),
@@ -366,6 +391,24 @@ mod tests {
         p.notes_updated = None;
         let s = render_resume(&empty(p), now(), "x", &Out::default());
         assert!(s.contains("· no notes yet\n"), "{s}");
+    }
+
+    #[test]
+    fn resume_points_at_notes_for_cut_sections() {
+        let mut r = empty(summary(vec![]));
+        r.status = vec!["- newest".into()];
+        r.handoff = vec!["fix-x's present state when forked".into()];
+        r.earlier = BTreeMap::from([("status".into(), 41), ("handoff".into(), 1)]);
+        let s = render_resume(&r, now(), "projectash status", &Out::default());
+        assert!(
+            s.contains("## Status\n\n(41 earlier lines in /brain/spaces/artcraft/projects/fix-login/notes.md)\n- newest\n"),
+            "{s}"
+        );
+        assert!(
+            s.contains("## Handoff\n\n(1 earlier line in /brain/spaces/artcraft/projects/fix-login/notes.md)\nfix-x's"),
+            "{s}"
+        );
+        assert!(!s.contains("## Next steps"), "{s}");
     }
 
     #[test]

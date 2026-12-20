@@ -145,10 +145,10 @@ fn user_dirs(inst: &Instance, space: Option<&Space>) -> Vec<(Origin, PathBuf)> {
     dirs
 }
 
-type Tree = (Vec<(PathBuf, String)>, BTreeSet<PathBuf>);
+pub(crate) type Tree = (Vec<(PathBuf, String)>, BTreeSet<PathBuf>);
 
 /// Every file under `dir`, recursively and sorted, relative to it, plus the ones with an exec bit.
-fn read_tree(dir: &Path) -> Result<Tree> {
+pub(crate) fn read_tree(dir: &Path) -> Result<Tree> {
     fn walk(root: &Path, dir: &Path, tree: &mut Tree) -> Result<()> {
         let rd =
             std::fs::read_dir(dir).with_context(|| format!("cannot list {}", dir.display()))?;
@@ -306,7 +306,7 @@ pub fn apply(l: &BrainLock, bp: &Blueprint, dest: &Path, vars: &[(&str, &str)]) 
     Ok(())
 }
 
-fn set_exec(path: &Path) -> Result<()> {
+pub(crate) fn set_exec(path: &Path) -> Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
         .with_context(|| format!("cannot make {} executable", path.display()))
 }

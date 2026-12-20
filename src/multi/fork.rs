@@ -2,6 +2,7 @@
 //! with `workspace::spawn`, from the parent's local heads or from a PR's head.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use chrono::Local;
@@ -12,6 +13,7 @@ use crate::cli::{ForkArgs, ReviewArgs};
 use crate::config::Name;
 use crate::context::repo_slug;
 use crate::locate::App;
+use crate::memory::brief::fork_notes;
 use crate::workspace::{NewSpec, Project, Start, Via, launch, name_taken, refresh, spawn};
 use crate::{blueprint, brain, error, gh, git, lock, paths};
 
@@ -65,11 +67,29 @@ pub fn fork(app: &App, a: &ForkArgs) -> Result<()> {
     let l = lock::brain(&inst.root)?;
     let space = inst.space(&space.name)?;
     let ws_lock = lock::workspace(&space.name, &p.name)?;
-    let date = Local::now().format("%Y-%m-%d");
+    let date = Local::now().format("%Y-%m-%d").to_string();
+    let parent_notes = pp.dir.join("notes.md");
+    let notes = match std::fs::read_to_string(&parent_notes) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!(
+                    "cannot read {}; check its permissions",
+                    paths::contract(&parent_notes)
+                )
+            });
+        }
+    };
+    let history = parent_notes
+        .strip_prefix(&inst.root)
+        .unwrap_or(&parent_notes)
+        .display()
+        .to_string();
     brain::write(
         &l,
         &p.dir.join("notes.md"),
-        &format!("# {name}\n\nForked from {parent} at {date}.\n\n## Status\n\n## Next steps\n"),
+        &fork_notes(&name, &parent, &date, &notes, &history, &ws_forms(&pp.ws)),
     )?;
     let rules = pp.dir.join("rules.md");
     if rules.is_file() {
@@ -77,6 +97,7 @@ pub fn fork(app: &App, a: &ForkArgs) -> Result<()> {
             .with_context(|| format!("cannot read {}", rules.display()))?;
         brain::write(&l, &p.dir.join("rules.md"), &text)?;
     }
+    copy_workflows(&l, &pp.dir.join("workflows"), &p.dir.join("workflows"))?;
     refresh(app, inst, &space, &p)?;
     brain::commit(&l, inst, &format!("fork({name}): from {parent}"))?;
     drop(ws_lock);
@@ -95,6 +116,39 @@ pub fn fork(app: &App, a: &ForkArgs) -> Result<()> {
         return launch(app, inst, &p.ws, None);
     }
     app.out.next(&format!("projectash open {name}"));
+    Ok(())
+}
+
+/// The ways notes may spell `ws`: as stored, canonical (`/private/var/…` on macOS) and `~/…`.
+fn ws_forms(ws: &Path) -> Vec<String> {
+    let mut forms = vec![ws.display().to_string(), paths::contract(ws)];
+    if let Ok(c) = ws.canonicalize() {
+        forms.push(c.display().to_string());
+        forms.push(paths::contract(&c));
+    }
+    forms.sort();
+    forms.dedup();
+    forms
+}
+
+/// Make the child's project workflows the parent's: the blueprint's copies are replaced by the
+/// parent's current ones, edits and deletions included (exec bits kept).
+fn copy_workflows(l: &lock::BrainLock, from: &Path, to: &Path) -> Result<()> {
+    if to.is_dir() {
+        std::fs::remove_dir_all(to)
+            .with_context(|| format!("cannot replace {}; check its permissions", to.display()))?;
+    }
+    if !from.is_dir() {
+        return Ok(());
+    }
+    let (files, exec) = blueprint::read_tree(from)?;
+    for (rel, text) in files {
+        let path = to.join(&rel);
+        brain::write(l, &path, &text)?;
+        if exec.contains(&rel) {
+            blueprint::set_exec(&path)?;
+        }
+    }
     Ok(())
 }
 

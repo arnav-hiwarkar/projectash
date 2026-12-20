@@ -99,6 +99,9 @@ expression: "serde_json::to_string_pretty(&full()).unwrap()"
     "- [2026-03-09] add a regression test",
     "- [2026-03-10] open PR for api"
   ],
+  "handoff": [],
+  "earlier": {},
+  "notes_file": "/brain/spaces/artcraft/projects/fix-login/notes.md",
   "commits": {
     "api": [
       "wip: rebase onto main"

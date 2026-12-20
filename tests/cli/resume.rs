@@ -126,3 +126,83 @@ fn resume_without_gh_login_warns_once() {
     assert!(!stderr.contains("To get started"), "{stderr}");
     assert!(stdout.contains("crash reproduced"), "{stdout}");
 }
+
+/// A long journal: 40 Status notes and 30 Next steps. `resume` shows the newest few of each with a
+/// pointer to notes.md, which keeps every line; `--json` says how many lines were left out.
+#[test]
+fn resume_bounds_a_long_journal() {
+    let (env, ws) = setup();
+    let file = crate::common::ws::brain(&env).join("spaces/demo/projects/fix-x/notes.md");
+    let section = |what: &str, n: usize| -> String {
+        (1..=n)
+            .map(|i| format!("- [2026-01-01] {what} {i:02}: {}", "detail ".repeat(8)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let notes = format!(
+        "# fix-x\n\n## Status\n\n{}\n\n## Decisions\n\n- keep the old API\n\n## Next steps\n\n{}\n",
+        section("status", 40),
+        section("step", 30)
+    );
+    fs::write(&file, &notes).unwrap();
+
+    let out = env.run_in(&ws, &["--no-fetch", "resume"]);
+    assert!(
+        out.contains("status 40:") && out.contains("step 30:"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("status 34:") && !out.contains("step 01:"),
+        "{out}"
+    );
+    assert!(
+        out.contains("## Status\n\n(34 earlier lines in ") && out.contains("(24 earlier lines in "),
+        "{out}"
+    );
+    assert!(out.contains("projects/fix-x/notes.md)\n"), "{out}");
+    let notes_lines: usize = notes.len();
+    assert!(
+        out.len() * 4 < notes_lines,
+        "the brief ({} bytes) should be far smaller than the notes ({notes_lines})",
+        out.len()
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        notes,
+        "resume never rewrites notes"
+    );
+
+    let v: Value =
+        serde_json::from_str(&env.run_in(&ws, &["--json", "--no-fetch", "resume"])).unwrap();
+    let r = &v["resume"];
+    assert_eq!(r["status"].as_array().unwrap().len(), 6, "{v}");
+    assert_eq!(
+        r["earlier"],
+        serde_json::json!({"status": 34, "next_steps": 24})
+    );
+    assert!(
+        r["notes_file"]
+            .as_str()
+            .unwrap()
+            .ends_with("spaces/demo/projects/fix-x/notes.md"),
+        "{v}"
+    );
+}
+
+/// A short journal reads as before: every line, no pointer, an empty `earlier`.
+#[test]
+fn resume_short_journal_is_unchanged() {
+    let (env, ws) = setup();
+    for i in 1..=3 {
+        env.run_in(&ws, &["note", "--section", "status", &format!("step {i}")]);
+    }
+    let out = env.run_in(&ws, &["--no-fetch", "resume"]);
+    assert!(
+        out.contains("step 1\n") && out.contains("step 3\n") && !out.contains("earlier line"),
+        "{out}"
+    );
+    let v: Value =
+        serde_json::from_str(&env.run_in(&ws, &["--json", "--no-fetch", "resume"])).unwrap();
+    assert_eq!(v["resume"]["earlier"], serde_json::json!({}));
+    assert_eq!(v["resume"]["handoff"], serde_json::json!([]));
+}
