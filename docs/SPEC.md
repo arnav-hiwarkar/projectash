@@ -458,13 +458,13 @@ deps = true                # also add each repo's deps
 branch = "{{name}}"
 open = true
 
-Optional files: notes.md, rules.md, workflows/.
+Optional files: notes.md, rules.md, workflows/, knowledge/*.md. Knowledge documents are copied literally, without substitution; other knowledge files and symlinks are omitted.
 
-Space blueprint (kind = "space"): files space.toml (merged into the built-in default's, key by key; may include repos, prefix, hooks), rules.md, learnings.md, workflows/, hooks/, blueprints/. space.toml, rules.md and learnings.md are substituted; the folders are copied verbatim with exec bits kept, so nested blueprints keep their {{…}}. One folder recreates a whole setup.
+Space blueprint (kind = "space"): files space.toml (merged into the built-in default's, key by key; may include repos, prefix, hooks), rules.md, learnings.md, workflows/, hooks/, blueprints/, knowledge/*.md. space.toml, rules.md and learnings.md are substituted; the folders are copied verbatim with exec bits kept, so nested blueprints keep their {{…}}. One folder recreates a whole setup.
 
 Repo blueprint (kind = "repo", visibility = "private"): files/… becomes the initial repo content; an optional repo.toml is merged into the space's [repos.<name>]; optional rules.md seeds the repo layer. repo create checks the substituted repo.toml as a typed repo entry before calling gh (e.g. deps = "app" fails, exit 2, with nothing published), then registers the repo in one space.toml edit that must still parse as a space.toml.
 
-blueprint save NAME --from PROJECT: writes a project blueprint with the project's repo list, rules.md, workflows/, and notes.md headings only.
+blueprint save NAME --from PROJECT: writes a project blueprint with the project's repo list, rules.md, workflows/, direct plain knowledge/*.md files, and notes.md headings only. Knowledge documents are copied literally; symlinks, other files and history are excluded.
 
 9.4 repo create NAME
 Resolve the owner and the blueprint (basic by default). Fail early if gh is missing or not logged in.

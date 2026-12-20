@@ -395,3 +395,73 @@ fn wrong_kind_errors() {
     assert!(err.contains("unknown blueprint 'nope'"), "{err}");
     assert!(!brain(&env).join("spaces/s").exists());
 }
+
+#[test]
+fn blueprint_knowledge_roundtrip() {
+    let env = Env::new();
+    env.space("s", &[("app", &[])]);
+    env.run(&["-s", "s", "new", "first", "app"]);
+    let project = brain(&env).join("spaces/s/projects/first");
+    let literal = "# Example\n\n```rust\nlet name = \"{{name}}\";\n```\n";
+    write_tree(
+        &project,
+        &[
+            ("knowledge/example.md", literal),
+            ("knowledge/private.log", "secret"),
+            ("knowledge/nested/hidden.md", "hidden"),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        project.join("knowledge/example.md"),
+        project.join("knowledge/link.md"),
+    )
+    .unwrap();
+    env.run(&["-s", "s", "blueprint", "save", "saved", "--from", "first"]);
+    let saved = brain(&env).join("spaces/s/blueprints/saved/knowledge");
+    assert_eq!(
+        fs::read_to_string(saved.join("example.md")).unwrap(),
+        literal
+    );
+    assert!(!saved.join("private.log").exists());
+    assert!(!saved.join("nested").exists());
+    assert!(!saved.join("link.md").exists());
+    env.run(&["-s", "s", "new", "second", "--blueprint", "saved"]);
+    assert_eq!(
+        fs::read_to_string(brain(&env).join("spaces/s/projects/second/knowledge/example.md"))
+            .unwrap(),
+        literal
+    );
+
+    let bp = env.home.join("bps/knowledge-space");
+    write_tree(
+        &bp,
+        &[
+            ("blueprint.toml", "kind = \"space\"\n"),
+            ("knowledge/example.md", literal),
+            ("knowledge/private.log", "secret"),
+            ("knowledge/nested/hidden.md", "hidden"),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        bp.join("knowledge/example.md"),
+        bp.join("knowledge/link.md"),
+    )
+    .unwrap();
+    env.run(&[
+        "space",
+        "new",
+        "t",
+        "--root",
+        "~/t",
+        "--blueprint",
+        "./bps/knowledge-space",
+    ]);
+    let knowledge = brain(&env).join("spaces/t/knowledge");
+    assert_eq!(
+        fs::read_to_string(knowledge.join("example.md")).unwrap(),
+        literal
+    );
+    assert!(!knowledge.join("private.log").exists());
+    assert!(!knowledge.join("nested").exists());
+    assert!(!knowledge.join("link.md").exists());
+}
