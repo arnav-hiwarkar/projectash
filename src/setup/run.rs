@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 
 use super::plan;
-use crate::cli::{InitArgs, RepoAddArgs, RepoImportArgs, SetupArgs, SyncArgs};
+use crate::cli::{InitArgs, RepoAddArgs, RepoImportArgs, SetupArgs};
 use crate::config::{self, InstanceConfig, Name, UserConfig};
 use crate::locate::{App, Instance};
 use crate::{brain, doctor, error, gh, git, lock, out, paths, space, sync, workspace};
@@ -183,7 +183,7 @@ fn free_name(user: &UserConfig, base: &Name) -> Result<Name> {
         .map_err(|e: String| anyhow!("{e}; pass -i NAME"))
 }
 
-/// Step 2: `--from SRC`: clone an existing brain, register it, sync everything, rebuild work/main, list projects.
+/// Step 2: `--from SRC`: clone an existing brain, register it, fetch its mirrors, rebuild work/main, list projects.
 fn from(app: &App, src: &str, brain: &Path) -> Result<()> {
     let shown = paths::contract(brain);
     if let Some(n) = app.g.instance.as_ref().filter(|_| !brain.exists()) {
@@ -217,13 +217,19 @@ fn from(app: &App, src: &str, brain: &Path) -> Result<()> {
         format!("-i {n} ")
     };
     let app_i = fresh(app, &n, None)?;
-    sync::sync(&app_i, &SyncArgs { all: true })?;
     let inst = app_i.instance()?.clone();
     let mut rows = Vec::new();
     for s in inst.space_names()? {
         let app_s = fresh(app, &n, Some(&s))?;
         let sp = app_s.space()?;
         if !sp.cfg.repos.is_empty() {
+            // An explicit sync also saves pending edits and may publish the brain.
+            // Restore only needs the selected instance's mirrors.
+            if sync::sync_space(&app_s, sp)? != 0 {
+                bail!(
+                    "failed to restore mirrors for {s}; fix the errors above and retry setup --from"
+                );
+            }
             line(app, "main", &format!("work/main in {s}"));
             workspace::overview(&app_s)?;
         }
