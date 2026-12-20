@@ -682,7 +682,9 @@ prompt prints artcraft/hardware-encoding inside a workspace (nothing anywhere el
 guide [concepts|worktrees|memory|blueprints|agents|views] prints embedded markdown guides (the same text as docs/guide/*.md). Agents can read these too.
 -C DIR works like git's.
 13. Using it with agent tools
-Any tool: open the workspace folder (pa open NAME). The tool reads AGENTS.md, or CLAUDE.md (a symlink to it).
+Any tool: open the workspace folder (pa open NAME). AGENTS.md and its CLAUDE.md symlink provide context where supported; hosts without native support can be given the copyable bootstrap in guide agents and can read workflow SKILL.md files manually. Verify instance and space before setup; an agent uses explicit setup flags and obtains permission. Recover partial imports from their reported errors, checking existing repos and imported memory before retrying.
+Start with resume and board (including ownership), then recall --path for affected files before edits. Resume is bounded; reading the full journal is never required at startup. Read commands offer --json. Guided users get an explanation of state and next steps; experienced users work under their existing instructions.
+For host-owned external worktrees, use -C with a verified paired project for memory only, translate repo-relative paths for recall, and verify the actual external Git root, branch, HEAD and status. Projectash workspace lifecycle commands must not operate on the host checkout. Existing customized starters survive init; compare and update them deliberately when adopting newer workflows.
 T3 Code: one T3 Code project per long-lived projectash project, one for work/main, and one for the brain itself (triage, editing rules). Short projects (fix, review): --open, then delete the T3 Code project after done. For parallel threads on the same work, pa fork first.
 Claude Code: reads CLAUDE.md and the linked .claude/skills/; gets global rules everywhere via ~/.claude/CLAUDE.md (setup step 6).
 Codex and others: read AGENTS.md; add their skills folder to agents.skills_dirs if supported.

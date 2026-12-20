@@ -1,17 +1,18 @@
 ---
 name: start-session
-description: Start of every session in a projectash workspace. Load live state and notes, then confirm the plan with the user before changing code.
+description: Start a session with bounded project state and targeted knowledge before editing.
 ---
 
 # Start a session
 
-1. Run `projectash resume`. It prints the newest Status and Next steps (a fork's Handoff too), branches,
-   ahead/behind, dirty files, PRs, recent commits, inbox entries from this project, warnings and one
-   suggested next command.
-2. Read Decisions and Open questions in `.projectash/notes.md`. Read older entries there only when resume
-   says it left lines out and you need them.
-3. If a repo is behind its base, say so. `projectash update` rebases every repo onto its base; ask
-   first when the branch is already pushed.
-4. Looking for earlier knowledge? `projectash recall "<words>"` before guessing.
-5. Tell the user in three lines or fewer: where things stand, what you plan to do next, anything
-   blocking. Wait for a yes or a correction before editing code.
+1. Verify the intended instance, space and project. Run `projectash resume` and `projectash board`;
+   check ownership and coordinate before taking work. Use `--json` when consuming structured output.
+2. Before editing, run `projectash recall --path <repo/path>` for each affected path, and read relevant
+   topics. Search with `projectash recall "<words>"` when needed. Resume bounds recent notes; read older
+   journal entries only if relevant, never as a required startup step.
+3. If the host owns an external worktree, use `projectash -C <paired-workspace>` for memory only. Verify
+   the pairing, translate paths to the paired repo, and check the actual external repo's Git root, branch,
+   HEAD and status. Do not use projectash to create, update or delete the host's checkout.
+4. Explain state and next steps to a user who wants guidance; follow an experienced user's existing
+   instructions. If a repo is behind its base, say so before considering `projectash update`; ask first
+   when its branch is already pushed. Respect the workspace's approval rules for publishing and setup.

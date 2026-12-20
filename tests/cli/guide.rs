@@ -83,3 +83,29 @@ fn embedded_guides_match_docs() {
         );
     }
 }
+
+#[test]
+fn agents_guide_includes_host_bootstrap_and_safe_memory_workflow() {
+    let env = Env::new();
+    let out = env.run(&["guide", "agents"]);
+    for text in [
+        "Muse, Dot, or any host",
+        "instance ls",
+        "space ls",
+        "setup --yes",
+        "repo import",
+        "recall --path",
+        "board",
+        "--json",
+        "paired-workspace",
+        "git rev-parse HEAD",
+        "never as a startup",
+        "preflight",
+        "research-round",
+        "optimize",
+        "pr-factory",
+        "customized starters are preserved",
+    ] {
+        assert!(out.contains(text), "agents guide missing {text:?}");
+    }
+}
