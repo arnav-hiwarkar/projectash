@@ -294,36 +294,45 @@ fn workspaces(work: &Path) -> Vec<(PathBuf, WorkspaceToml)> {
 }
 
 pub fn sync(app: &App, a: &SyncArgs) -> Result<()> {
-    let mut targets: Vec<(Instance, Vec<Space>)> = Vec::new();
+    // Per instance: its name, brain root and the spaces to sync (None: all of them, listed after the pull).
+    let mut targets: Vec<(Name, PathBuf, Option<Name>)> = Vec::new();
     if a.all {
         for (n, p) in &app.user.instances {
-            let inst = match paths::expand(p).and_then(|p| Instance::load(n.clone(), p)) {
-                Ok(i) => i,
-                Err(e) => {
-                    app.out.warn(&format!("instance {n} skipped: {e:#}"));
-                    continue;
-                }
-            };
-            let spaces = inst
-                .space_names()?
-                .iter()
-                .map(|s| inst.space(s))
-                .collect::<Result<Vec<_>>>()?;
-            targets.push((inst, spaces));
+            match paths::expand(p).and_then(|p| Instance::load(n.clone(), p)) {
+                Ok(i) => targets.push((i.name, i.root, None)),
+                Err(e) => app.out.warn(&format!("instance {n} skipped: {e:#}")),
+            }
         }
     } else {
-        targets.push((app.instance()?.clone(), vec![app.space()?.clone()]));
+        let inst = app.instance()?;
+        targets.push((
+            inst.name.clone(),
+            inst.root.clone(),
+            Some(app.space()?.name.clone()),
+        ));
     }
     let mut failed = 0;
-    for (inst, spaces) in &targets {
-        for sp in spaces {
+    for (name, root, only) in targets {
+        // Reconcile the brain first, so this run renders what other clones pushed (SPEC §7.4). On failure
+        // the brain is left as it was (save never leaves conflict markers), so rendering from it is safe.
+        let pulled = brain_save(app, &name, &root, &mut failed);
+        // Read config again: the pull may have changed projectash.toml, space.toml or the set of spaces.
+        let (inst, spaces) = match load(&name, &root, only.as_ref()) {
+            Ok(x) => x,
+            Err(e) => {
+                app.out.warn(&format!("instance {name} skipped: {e:#}"));
+                failed += 1;
+                continue;
+            }
+        };
+        let before = brain_state(&inst.root).ok();
+        for sp in &spaces {
             failed += sync_space(app, sp)?;
-            failed += after_fetch(app, inst, sp)?;
+            failed += after_fetch(app, &inst, sp)?;
         }
-        if let Err(e) = brain::save(app, inst, Some("sync")) {
-            app.out
-                .warn(&format!("brain of instance {}: {e:#}", inst.name));
-            failed += 1;
+        // A hook or a refresh that wrote to the brain: save that too.
+        if pulled && brain_state(&inst.root).ok() != before {
+            brain_save(app, &name, &inst.root, &mut failed);
         }
     }
     if failed > 0 {
@@ -332,4 +341,38 @@ pub fn sync(app: &App, a: &SyncArgs) -> Result<()> {
     }
     app.out.next("projectash ls");
     Ok(())
+}
+
+/// `brain::save` for sync: a failure is a warning naming the instance and counts as a failed step.
+fn brain_save(app: &App, name: &Name, root: &Path, failed: &mut usize) -> bool {
+    let res = Instance::load(name.clone(), root.to_path_buf())
+        .and_then(|inst| brain::save(app, &inst, Some("sync")));
+    if let Err(e) = res {
+        app.out.warn(&format!("brain of instance {name}: {e:#}"));
+        *failed += 1;
+        return false;
+    }
+    true
+}
+
+/// The instance and its spaces as they are on disk now: `only` that one, else every space.
+fn load(name: &Name, root: &Path, only: Option<&Name>) -> Result<(Instance, Vec<Space>)> {
+    let inst = Instance::load(name.clone(), root.to_path_buf())?;
+    let names = match only {
+        Some(n) => vec![n.clone()],
+        None => inst.space_names()?,
+    };
+    let spaces = names
+        .iter()
+        .map(|s| inst.space(s))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((inst, spaces))
+}
+
+/// The brain's HEAD and uncommitted changes, to tell whether anything wrote to it.
+fn brain_state(root: &Path) -> Result<(Option<String>, String)> {
+    Ok((
+        git::rev(root, "HEAD")?,
+        git::run(root, ["status", "--porcelain"])?,
+    ))
 }

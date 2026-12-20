@@ -8,6 +8,7 @@ mod inbox;
 pub use inbox::{InboxEntry, inbox, inbox_line, over_budget};
 mod layers;
 pub use layers::layers;
+mod merge;
 
 use std::path::{Path, PathBuf};
 
@@ -75,11 +76,15 @@ pub struct Saved {
     pub pushed: bool,
 }
 
+/// How many times `save` pushes when origin keeps moving between its fetch and its push.
+const PUSH_ATTEMPTS: usize = 3;
+
 /// Commit everything (`save: <msg>`, regardless of autocommit); with git.push and a remote, rebase onto
-/// `origin/<branch>` and push to it, naming remote and refspec (SPEC §10.8). A rebase conflict is left in
-/// place for the user to resolve.
+/// `origin/<branch>` and push to it, naming remote and refspec (SPEC §10.8). Union-merged files are
+/// re-merged so lines one clone removed stay removed. A conflict undoes the rebase and refuses (exit 3),
+/// keeping this clone's commits; a push that lost a race with another clone is retried.
 pub fn save(app: &App, inst: &Instance, msg: Option<&str>) -> Result<Saved> {
-    let _lock = lock::brain(&inst.root)?;
+    let lock = lock::brain(&inst.root)?;
     let root = &inst.root;
     // A rebase detaches HEAD; say so before the detached-HEAD check does.
     check_no_op_in_progress(root)?;
@@ -92,13 +97,13 @@ pub fn save(app: &App, inst: &Instance, msg: Option<&str>) -> Result<Saved> {
     }
     let committed = commit_all(inst, &format!("save: {}", msg.unwrap_or("projectash save")))?;
     let has_origin = git::run(root, ["remote"])?.lines().any(|r| r == "origin");
+    let mut saved = Saved {
+        committed,
+        pushed: false,
+    };
     if !inst.cfg.git.push || !has_origin {
-        return Ok(Saved {
-            committed,
-            pushed: false,
-        });
+        return Ok(saved);
     }
-    app.out.step("pushing brain…");
     let upstream = git::ok(
         root,
         [
@@ -110,34 +115,58 @@ pub fn save(app: &App, inst: &Instance, msg: Option<&str>) -> Result<Saved> {
         ],
     )?;
     // Full ref names, so a tag or branch called `origin/<branch>` can't stand in for the remote's.
-    git::fetch(root)?;
     let theirs = format!("refs/remotes/origin/{branch}");
-    if git::rev(root, &theirs)?.is_some() {
-        rebase(inst, &["rebase", "-q", theirs.as_str()])?;
-        if git::count(root, &format!("{theirs}..HEAD"))? == 0 {
-            return Ok(Saved {
-                committed,
-                pushed: false,
-            });
-        }
-    }
     let dest = format!("HEAD:refs/heads/{branch}");
     let mut push = vec!["push", "-q"];
     if !upstream {
         push.push("-u");
     }
     push.extend(["origin", dest.as_str()]);
-    git::run(root, &push)?;
-    Ok(Saved {
-        committed,
-        pushed: true,
-    })
+    let fetch = || {
+        git::fetch(root).context(
+            "cannot fetch the brain's origin; your commits are kept → check the remote, then: projectash save",
+        )
+    };
+    app.out.step("pushing brain…");
+    fetch()?;
+    let mut attempt = 1;
+    loop {
+        let tip = git::rev(root, &theirs)?;
+        if let Some(tip) = &tip {
+            let head = git::run(root, ["rev-parse", "HEAD"])?;
+            rebase_onto(root, &theirs)?;
+            remerge_union(&lock, root, &head, tip)?;
+            if git::count(root, &format!("{theirs}..HEAD"))? == 0 {
+                return Ok(saved);
+            }
+        }
+        let Err(e) = git::run(root, &push) else {
+            saved.pushed = true;
+            return Ok(saved);
+        };
+        let e = e.context(format!(
+            "cannot push the brain to origin; your commits are kept → fix that in {}, then: projectash save",
+            paths::contract(root)
+        ));
+        if attempt == PUSH_ATTEMPTS {
+            return Err(e);
+        }
+        fetch()?;
+        if git::rev(root, &theirs)? == tip {
+            // Origin didn't move, so this wasn't a race with another clone (access, a hook): say why.
+            return Err(e);
+        }
+        attempt += 1;
+        app.out
+            .step("another clone pushed first; rebasing and pushing brain again…");
+    }
 }
 
-/// Run a rebasing git command; on a conflict, name the files and how to finish.
-fn rebase(inst: &Instance, args: &[&str]) -> Result<()> {
-    let root = &inst.root;
-    let Err(e) = git::run(root, args) else {
+/// Rebase onto `theirs`. On a conflict, name the files, undo the rebase (the brain stays usable and
+/// unattended syncs never leave conflict markers in memory files) and refuse with the commands to resolve
+/// it by hand.
+fn rebase_onto(root: &Path, theirs: &str) -> Result<()> {
+    let Err(e) = git::run(root, ["rebase", "-q", theirs]) else {
         return Ok(());
     };
     let git_dir = root.join(".git");
@@ -146,15 +175,93 @@ fn rebase(inst: &Instance, args: &[&str]) -> Result<()> {
     }
     let files = git::run(root, ["diff", "--name-only", "--diff-filter=U"])?;
     let files: Vec<&str> = files.lines().collect();
-    bail!(
-        "the brain's rebase onto origin stopped on conflicts in: {}; resolve them in {}, then: git rebase --continue && projectash save",
+    git::run(root, ["rebase", "--abort"])?;
+    Err(error::safety(format!(
+        "the brain and origin both changed {}; nothing was pushed and your commits are kept → in {}: git rebase {theirs}, fix the files, git add them, git rebase --continue (git rebase --abort backs out), then: projectash save",
         if files.is_empty() {
-            "(see git status)".into()
+            "the same lines".to_string()
         } else {
             files.join(", ")
         },
-        paths::contract(root)
-    )
+        paths::contract(root),
+    )))
+}
+
+/// After a rebase of `head` onto origin's `tip`, merge each union file both sides changed with `merge::merge`
+/// and commit what git's union got wrong (lines one side removed, brought back by the other's appends).
+fn remerge_union(lock: &BrainLock, root: &Path, head: &str, tip: &str) -> Result<()> {
+    let out = git::raw(root, ["merge-base", head, tip])?;
+    if !out.status.success() {
+        return Ok(()); // unrelated histories: nothing to compare against
+    }
+    let base = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let changed = |to: &str| -> Result<Vec<String>> {
+        Ok(git::run(
+            root,
+            ["diff", "-z", "--no-renames", "--name-only", &base, to],
+        )?
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect())
+    };
+    let ours = changed(tip)?;
+    let both: Vec<String> = changed(head)?
+        .into_iter()
+        .filter(|p| ours.contains(p))
+        .collect();
+    if both.is_empty() {
+        return Ok(());
+    }
+    let attrs = git::run(
+        root,
+        ["check-attr", "-z", "merge", "--"]
+            .into_iter()
+            .chain(both.iter().map(String::as_str)),
+    )?;
+    let fields: Vec<&str> = attrs.split('\0').collect();
+    let union: Vec<&str> = fields
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|c| c[2] == "union")
+        .map(|c| c[0])
+        .collect();
+    let blob = |rev: &str, path: &str| -> Result<Option<String>> {
+        let spec = format!("{rev}:{path}");
+        let out = git::raw(root, ["cat-file", "blob", spec.as_str()])?;
+        Ok(out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned()))
+    };
+    let mut fixed = Vec::new();
+    for path in union {
+        let (Some(b), Some(o), Some(t)) = (blob(&base, path)?, blob(tip, path)?, blob(head, path)?)
+        else {
+            continue; // deleted on a side: the rebase would have stopped on it
+        };
+        let Some(want) = merge::merge(&b, &o, &t) else {
+            continue;
+        };
+        let file = root.join(path);
+        let got = match std::fs::read_to_string(&file) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("cannot read {}", file.display())),
+        };
+        if !got.lines().eq(want.lines()) {
+            write(lock, &file, &want)?;
+            fixed.push(path);
+        }
+    }
+    if fixed.is_empty() {
+        return Ok(());
+    }
+    git::run(root, ["add", "--"].into_iter().chain(fixed.iter().copied()))?;
+    let msg = format!("save: merge {}", fixed.join(", "));
+    git::run(root, ["commit", "-q", "-m", msg.as_str()])?;
+    Ok(())
 }
 
 /// Read-modify-write of the user config under its lock, against a fresh read.

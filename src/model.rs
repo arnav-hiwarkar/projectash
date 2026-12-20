@@ -792,20 +792,22 @@ fn brain_health(inst: &Instance) -> Result<BrainHealth> {
     })
 }
 
-/// Brain commits not on its upstream; 0 without one (never pushed, or not a git repo).
+/// Brain commits `save` hasn't pushed: those not on `origin/<branch>`, or every commit when the brain has an
+/// origin it was never pushed to. 0 without an origin, on a detached HEAD, or outside a git repo.
 pub fn brain_unpushed(root: &Path) -> Result<u32> {
-    let upstream = git::ok(
-        root,
-        [
-            "rev-parse",
-            "--verify",
-            "-q",
-            "--symbolic-full-name",
-            "@{u}",
-        ],
-    )?;
-    if upstream {
-        git::count(root, "@{u}..HEAD")
+    let out = git::raw(root, ["branch", "--show-current"])?;
+    let branch = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || branch.is_empty() {
+        return Ok(0);
+    }
+    if !git::run(root, ["remote"])?.lines().any(|r| r == "origin") {
+        return Ok(0);
+    }
+    let theirs = format!("refs/remotes/origin/{branch}");
+    if git::rev(root, &theirs)?.is_some() {
+        git::count(root, &format!("{theirs}..HEAD"))
+    } else if git::rev(root, "HEAD")?.is_some() {
+        git::count(root, "HEAD")
     } else {
         Ok(0)
     }

@@ -46,7 +46,11 @@ layer first: `--scope <layer>`, `--archive` for archived projects, `-n` for the 
   context budget, AGENTS.md links global then space learnings instead of inlining them.
 - `projectash context --explain` shows which files went into a workspace's AGENTS.md and their sizes.
 - The brain autocommits (`[git] autocommit`). `projectash save [-m MSG]` commits anything left and, with
-  `[git] push = true` and a remote, pulls and pushes. `inbox.md` and `learnings.md` merge with
-  `merge=union`, so two machines can append safely.
+  `[git] push = true` and a remote, pulls (rebase) and pushes; `sync` does the same before it regenerates
+  contexts. `inbox.md` and `learnings.md` merge with `merge=union`, and save re-merges them so lines
+  triaged on one machine stay gone while appends from the other are kept.
+- Any other conflict (say `rules.md` edited on both machines): save undoes the rebase, keeps your commits,
+  pushes nothing, exits 3 and prints the git commands to resolve it. A push that lost a race with the
+  other machine is retried.
 - `projectash log` shows what was learned, noted and triaged, and when
   (`--project P`, `--layer repo:<r>`, `-n N`).

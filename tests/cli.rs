@@ -25,6 +25,7 @@ mod cli {
     mod resume;
     mod safety;
     mod setup;
+    mod sharing;
     mod shell;
     mod space;
     mod starter;

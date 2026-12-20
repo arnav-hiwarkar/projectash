@@ -262,7 +262,7 @@ path [NAME]	Print a workspace path (used by pa cd)	12
 done [NAME] [--force]	Safe cleanup and archive	7.6
 Syncing and git across repos
 Command	Purpose	§
-sync [--all]	Fetch every mirror, refresh main, regenerate contexts, save the brain	7.4
+sync [--all]	Save the brain, fetch every mirror, refresh main, regenerate contexts	7.4
 update [--continue|--abort|--skip] [--merge] [--autostash]	Rebase/merge every project repo onto its base, in dependency order	7.5
 run [--repos a,b] [--parallel] [--keep-going] -- CMD…	Run a command in each repo of the workspace	8.1
 push [--repos a,b]	Push project branches that are ahead	8.2
@@ -326,12 +326,13 @@ Meant for reading, searching across the suite (pa run -- rg foo) and quick quest
 status and resume inside work/main fetch stale mirrors and show the overview instead of a project: each repo, the origin/<default> it sits at, how far it is behind and whether it is dirty; → pa main when one is behind or missing, else → pa board.
 7.4 sync
 sync covers the current space; --all covers every space of every registered instance.
+First save the brain (§10.8), so what other clones pushed is in this run's contexts; then read the instance, its space.toml files and (with --all) its list of spaces again. A failed save is a warning and a failed step; the brain is left as it was (save never leaves conflict markers), and the run goes on from it.
 In parallel (std threads, max 8): clone missing mirrors; fetch each mirror with the refspec on the command line (git fetch --prune --no-tags --refmap= origin +refs/heads/*:refs/remotes/origin/*), so a changed remote.origin.fetch can never prune or move local branches. Each fetch prints one line, and failures are collected rather than aborting.
 Record the fetch time per mirror in $XDG_STATE_HOME/projectash/fetch.toml.
 Refresh work/main (§7.3).
 git worktree prune on every mirror (cleans up after workspaces deleted by hand).
 Regenerate the context of every existing workspace.
-Run the after_sync hook. save the brain.
+Run the after_sync hook. Save the brain again only if the run changed it (a hook wrote to it) and the first save succeeded.
 Summary: per repo, how many new commits arrived on the default branch, plus a list of projects that are now behind their base or whose PRs merged.
 
 sync never changes a project branch.
@@ -587,8 +588,10 @@ stay under budget by compressing; never let files grow forever;
 remove handled inbox lines and imported/ folders, then run projectash save -m "triage".
 Doctor and board flag budgets, inbox age and untriaged imports.
 10.8 Sharing and conflicts
-The brain is a normal git repo. With git.push = true, save runs commit → fetch → rebase onto refs/remotes/origin/<branch> → git push origin HEAD:refs/heads/<branch> (-u on first publish), naming remote and refspec so remote.pushDefault and same-named tags never redirect it. On a detached HEAD, save refuses before staging anything.
-.gitattributes sets inbox.md merge=union and **/learnings.md merge=union, so appends from two machines merge cleanly. If anything else conflicts, save stops and prints the files and the git commands to fix them.
+The brain is a normal git repo. Publishing is opt-in: only with git.push = true and a remote named origin does save fetch or push; otherwise it only commits. Then save runs commit → fetch → rebase onto refs/remotes/origin/<branch> → git push origin HEAD:refs/heads/<branch> (-u on first publish), naming remote and refspec so remote.pushDefault and same-named tags never redirect it. On a detached HEAD, or with a rebase or merge in progress, save refuses before staging anything.
+.gitattributes sets inbox.md merge=union and **/learnings.md merge=union, so appends from two machines merge cleanly. Union keeps both sides of a hunk, so lines one clone removed or rewrote (triage) would come back when the other appended next to them. After the rebase, save merges every union file both sides changed again, against their merge base: a line either side added is kept, a base line either side removed stays removed, and both versions stay when both sides rewrote the same line; it commits any difference as save: merge <files>. Nothing either side added is dropped.
+If anything else conflicts (a curated file such as rules.md, or a file deleted on one side and changed on the other), save names the files, undoes the rebase, pushes nothing and exits 3. This clone's commits are kept and the brain stays usable: no rebase is left in progress and no conflict markers reach memory files or contexts, so unattended syncs are safe. The message gives the commands to resolve it by hand: git rebase refs/remotes/origin/<branch>, fix the files, git add, git rebase --continue (git rebase --abort backs out), then projectash save.
+If the push fails, save fetches again. When origin moved (another clone pushed between the fetch and the push), it rebases and pushes again, up to 3 pushes in all; otherwise (no access, a hook refused) it fails with git's reason. Either way the commits stay local, and doctor and board count them as unpushed (commits not on origin/<branch>, or every commit when the brain has an origin it was never pushed to).
 A team brain is just another instance with a shared remote. One workspace belongs to one instance.
 11. Terminal views and the interactive dashboard
 11.1 Output conventions
@@ -914,5 +917,6 @@ What do status and resume show inside work/main? (Answer: the overview: each rep
 Which commands have no --json? (Answer: guide, whose output is the guide itself; path and context --print print a path. Every other read command has --json with a next field, and JSON paths are absolute; ~ contraction is text-only. docs/json.md.)
 What URL does repo create register? (Answer: the one repo add NAME would, git@github.com:<owner>/<NAME>.git, whatever URL gh prints. §9.4.)
 What does a review project's notes say when gh is missing or cannot read the PR? (Answer: the title falls back to <repo>#<pr> and the PR line leaves out the author and URL; the review still starts. §8.4, §9.3.)
+How does a shared brain avoid losing or resurrecting memory? (Answer: save rebases with merge=union, then re-merges union files both clones changed so triage removals stick and every added line survives; any other conflict undoes the rebase, keeps the local commits and exits 3; a push that lost a race is retried after a fresh fetch. sync saves the brain before it renders contexts. §7.4, §10.8.)
 Which commands were cut from v1 during the build? (Answer: rename and schedule, and the smaller items in §20's "Deferred from v1" list. The CLI and docs list only working commands.)
 Can an assignment reserve work? (Answer: no. ## Assignment in notes.md is advisory: board, the TUI and --json show it and warn on overlapping paths in the same repo of a space, but nothing locks, refuses or changes a → line, and disconnected brain clones can't see each other's assignments until they sync. §11.4.)
