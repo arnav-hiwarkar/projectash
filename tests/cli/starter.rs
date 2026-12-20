@@ -5,12 +5,16 @@ use std::path::{Path, PathBuf};
 
 use crate::common::Env;
 
-const WORKFLOWS: [&str; 5] = [
+const WORKFLOWS: [&str; 9] = [
     "extract-to-shared",
     "review-pr",
     "start-session",
     "triage",
     "wrap-up",
+    "preflight",
+    "research-round",
+    "optimize",
+    "pr-factory",
 ];
 
 fn brain(env: &Env) -> PathBuf {
@@ -50,7 +54,11 @@ fn new_brain_has_workflows() {
 fn init_adds_missing_starter_files() {
     let env = Env::new();
     let b = brain(&env);
-    let others: Vec<String> = WORKFLOWS[..4]
+    let others: Vec<String> = WORKFLOWS
+        .iter()
+        .filter(|wf| **wf != "wrap-up")
+        .copied()
+        .collect::<Vec<_>>()
         .iter()
         .map(|wf| fs::read_to_string(skill(&b, wf)).unwrap())
         .collect();
@@ -66,7 +74,14 @@ fn init_adds_missing_starter_files() {
         "{out}"
     );
     assert!(skill(&b, "wrap-up").is_file());
-    for (wf, t) in WORKFLOWS[..4].iter().zip(&others) {
+    for (wf, t) in WORKFLOWS
+        .iter()
+        .filter(|wf| **wf != "wrap-up")
+        .copied()
+        .collect::<Vec<_>>()
+        .iter()
+        .zip(&others)
+    {
         assert_eq!(&fs::read_to_string(skill(&b, wf)).unwrap(), t);
     }
     assert_eq!(commits(&env, &b), before + 1);
@@ -99,6 +114,32 @@ fn init_never_overwrites_edited_files() {
 }
 
 #[test]
+fn upgrade_adds_factory_workflows_and_preserves_custom_content() {
+    let env = Env::new();
+    let b = brain(&env);
+    for wf in ["preflight", "research-round", "optimize", "pr-factory"] {
+        fs::remove_dir_all(skill(&b, wf).parent().unwrap()).unwrap();
+    }
+    write(&skill(&b, "custom"), "custom workflow\n");
+    write(&skill(&b, "triage"), "edited workflow\n");
+    env.git(&b, &["add", "."]);
+    env.git(&b, &["commit", "-m", "old starter with custom workflows"]);
+
+    env.run(&["init"]);
+    for wf in ["preflight", "research-round", "optimize", "pr-factory"] {
+        assert!(skill(&b, wf).is_file(), "{wf}");
+    }
+    assert_eq!(
+        fs::read_to_string(skill(&b, "custom")).unwrap(),
+        "custom workflow\n"
+    );
+    assert_eq!(
+        fs::read_to_string(skill(&b, "triage")).unwrap(),
+        "edited workflow\n"
+    );
+}
+
+#[test]
 fn context_lists_builtin_workflows() {
     let env = Env::new();
     let b = brain(&env);
@@ -125,6 +166,13 @@ fn context_lists_builtin_workflows() {
     );
     env.run(&["-C", ws.to_str().unwrap(), "context"]);
     let t = fs::read_to_string(ws.join("AGENTS.md")).unwrap();
+    for wf in WORKFLOWS {
+        assert!(t.contains(&format!("- `{wf}`: ")), "{wf}: {t}");
+        assert_eq!(
+            fs::read_link(ws.join(".claude/skills").join(wf)).unwrap(),
+            b.join("global/workflows").join(wf)
+        );
+    }
     assert!(t.contains("- `wrap-up`: "), "{t}");
     assert!(t.contains("(skill: .claude/skills/wrap-up)"), "{t}");
     assert_eq!(
