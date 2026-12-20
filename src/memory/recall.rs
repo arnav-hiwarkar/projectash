@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 
+use crate::brain::Topic;
+use crate::brain::topic::Reach;
 use crate::cli::Scope;
 use crate::md;
 use crate::out;
@@ -18,6 +20,31 @@ pub struct Source {
     pub text: String,
     /// Workflow SKILL.md: only `description:` lines can hit, and there are no section hits.
     pub description_only: bool,
+    /// A `knowledge/*.md` topic of a layer: its body is searched like any file, and its front
+    /// matter makes it a topic that words or a target path can match.
+    pub knowledge: bool,
+}
+
+/// A file or folder about to change, resolved inside the workspace.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    pub repo: String,
+    /// Repo-relative segments; empty for the repo itself.
+    pub rel: Vec<String>,
+    /// `repo/rel` as shown in reasons.
+    pub shown: String,
+}
+
+/// A knowledge topic that matched, and why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TopicHit {
+    pub layer: String,
+    /// Relative to the brain.
+    pub path: String,
+    pub title: String,
+    pub description: String,
+    pub covers: Vec<String>,
+    pub why: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -124,13 +151,88 @@ fn description_line(doc: &str) -> Option<(usize, &str)> {
     None
 }
 
-/// Lines (or section headings) holding every query word, most specific layer first, at most `n`.
-pub fn search(sources: &[Source], query: &[String], scope: Option<&Scope>, n: usize) -> Vec<Hit> {
-    let words: Vec<String> = query
+fn lower_words(query: &[String]) -> Vec<String> {
+    query
         .iter()
         .map(|w| w.trim().to_lowercase())
         .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Knowledge topics whose title or description holds every query word, or whose `paths:` reach a
+/// target, most specific layer first, at most `n`. Only topics of the workspace's own layers can
+/// match a target: global, `space` (the located space), its repos and the located project.
+pub fn topics(
+    sources: &[Source],
+    query: &[String],
+    targets: &[Target],
+    space: Option<&str>,
+    scope: Option<&Scope>,
+    n: usize,
+) -> Vec<TopicHit> {
+    let words = lower_words(query);
+    let mut out = Vec::new();
+    for src in sources
+        .iter()
+        .filter(|s| s.knowledge && scope.is_none_or(|sc| in_scope(&s.label, sc)))
+    {
+        let repo = src.label.strip_prefix("repo:");
+        let t = Topic::parse(src.path.clone().into(), &src.text, repo);
+        let mut why = Vec::new();
+        if t.matches_words(&words) {
+            why.push("words in title or description".to_string());
+        }
+        let own = src.label == "global"
+            || ((src.label == "project" || src.label.starts_with("space:") || repo.is_some())
+                && space.is_some_and(|s| src.path.starts_with(&format!("spaces/{s}/"))));
+        for target in targets.iter().filter(|_| own) {
+            for (c, how) in t.reach(&target.repo, &target.rel) {
+                why.push(match how {
+                    Reach::Covers => format!("{} covers {}", c.text, target.shown),
+                    Reach::Inside => format!("{} is inside {}", c.text, target.shown),
+                });
+            }
+        }
+        if !why.is_empty() {
+            out.push(TopicHit {
+                layer: src.label.clone(),
+                path: src.path.clone(),
+                covers: t.covers.iter().map(|c| c.text.clone()).collect(),
+                title: t.title,
+                description: t.description,
+                why,
+            });
+        }
+    }
+    out.sort_by(|a, b| (rank(&a.layer), &a.path).cmp(&(rank(&b.layer), &b.path)));
+    out.truncate(n);
+    out
+}
+
+/// `layer  path  title: description  (why; why)`, aligned.
+pub fn render_topics(topics: &[TopicHit]) -> Vec<String> {
+    let rows: Vec<Vec<String>> = topics
+        .iter()
+        .map(|t| {
+            let about = if t.description.is_empty() {
+                t.title.clone()
+            } else {
+                cut(&format!("{}: {}", t.title, t.description))
+            };
+            vec![
+                t.layer.clone(),
+                t.path.clone(),
+                about,
+                format!("({})", t.why.join("; ")),
+            ]
+        })
         .collect();
+    out::table(&rows)
+}
+
+/// Lines (or section headings) holding every query word, most specific layer first, at most `n`.
+pub fn search(sources: &[Source], query: &[String], scope: Option<&Scope>, n: usize) -> Vec<Hit> {
+    let words = lower_words(query);
     if words.is_empty() {
         return Vec::new();
     }
@@ -182,7 +284,156 @@ mod tests {
             path: path.into(),
             text: text.into(),
             description_only: false,
+            knowledge: false,
         }
+    }
+
+    fn topic(label: &str, path: &str, text: &str) -> Source {
+        Source {
+            knowledge: true,
+            ..src(label, path, text)
+        }
+    }
+
+    fn target(repo: &str, rel: &str) -> Target {
+        Target {
+            repo: repo.into(),
+            rel: rel
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect(),
+            shown: format!("{repo}/{rel}"),
+        }
+    }
+
+    fn topic_sources() -> Vec<Source> {
+        vec![
+            topic(
+                "global",
+                "global/knowledge/git.md",
+                "---\ntitle: Git\ndescription: rebase rules\npaths: Cargo.toml\n---\n",
+            ),
+            topic(
+                "repo:web",
+                "spaces/s/repos/web/knowledge/encode.md",
+                "---\ntitle: Encoding\ndescription: encode pipeline\npaths: src/encode\n---\nmetal body\n",
+            ),
+            topic(
+                "repo:api",
+                "spaces/s/repos/api/knowledge/encode.md",
+                "---\ntitle: Api encode\ndescription: api side\npaths: src/encode\n---\n",
+            ),
+            topic(
+                "repo:web",
+                "spaces/t/repos/web/knowledge/other.md",
+                "---\ndescription: other space\npaths: src\n---\n",
+            ),
+            topic(
+                "project:other",
+                "spaces/s/projects/other/knowledge/o.md",
+                "---\ndescription: o\npaths: web:src\n---\n",
+            ),
+            topic(
+                "space:s",
+                "spaces/s/knowledge/layout.md",
+                "---\ndescription: layout\npaths: web:src, api:src\n---\n",
+            ),
+        ]
+    }
+
+    #[test]
+    fn topics_by_target_respect_repo_space_and_project() {
+        let s = topic_sources();
+        let hits = topics(
+            &s,
+            &[],
+            &[target("web", "src/encode/a.rs")],
+            Some("s"),
+            None,
+            30,
+        );
+        let got: Vec<(&str, &str)> = hits
+            .iter()
+            .map(|h| (h.path.as_str(), h.why[0].as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "spaces/s/repos/web/knowledge/encode.md",
+                    "src/encode covers web/src/encode/a.rs"
+                ),
+                (
+                    "spaces/s/knowledge/layout.md",
+                    "web:src covers web/src/encode/a.rs"
+                ),
+            ]
+        );
+        assert_eq!(hits[0].covers, ["src/encode"]);
+        // A folder about to change lists the topics inside it.
+        let hits = topics(&s, &[], &[target("api", "")], Some("s"), None, 30);
+        let why: Vec<&str> = hits.iter().map(|h| h.why[0].as_str()).collect();
+        assert_eq!(
+            why,
+            [
+                "src/encode is inside api/",
+                "api:src is inside api/",
+                "Cargo.toml is inside api/"
+            ]
+        );
+        // Without a located space only global topics can match a target.
+        let hits = topics(&s, &[], &[target("web", "Cargo.toml")], None, None, 30);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].layer, "global");
+    }
+
+    #[test]
+    fn topics_by_words_scope_and_limit() {
+        let s = topic_sources();
+        let w = |q: &str| -> Vec<String> { q.split(' ').map(String::from).collect() };
+        let hits = topics(&s, &w("ENCODE"), &[], None, None, 30);
+        let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "spaces/s/repos/api/knowledge/encode.md",
+                "spaces/s/repos/web/knowledge/encode.md"
+            ]
+        );
+        assert_eq!(hits[0].why, ["words in title or description"]);
+        // Body words are line hits, not topic hits.
+        assert!(topics(&s, &w("metal"), &[], None, None, 30).is_empty());
+        assert_eq!(
+            lines(&search(&s, &w("metal"), None, 30)),
+            [("spaces/s/repos/web/knowledge/encode.md", 6)]
+        );
+        let scoped = topics(
+            &s,
+            &w("encode"),
+            &[],
+            None,
+            Some(&Scope::Repo("web".parse().unwrap())),
+            30,
+        );
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(topics(&s, &w("encode"), &[], None, None, 1).len(), 1);
+    }
+
+    #[test]
+    fn render_topic_rows() {
+        let hits = [TopicHit {
+            layer: "repo:web".into(),
+            path: "spaces/s/repos/web/knowledge/encode.md".into(),
+            title: "Encoding".into(),
+            description: "encode pipeline".into(),
+            covers: vec!["src/encode".into()],
+            why: vec!["a".into(), "b".into()],
+        }];
+        assert_eq!(
+            render_topics(&hits),
+            ["repo:web  spaces/s/repos/web/knowledge/encode.md  Encoding: encode pipeline  (a; b)"]
+        );
     }
 
     fn q(s: &str) -> Vec<String> {

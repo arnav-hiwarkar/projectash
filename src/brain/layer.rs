@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::Topic;
 use crate::config::Name;
 
 /// Which layer a doc belongs to, most general first.
@@ -56,6 +57,8 @@ pub struct Layer {
     pub rules: Option<Doc>,
     pub learnings: Option<Doc>,
     pub workflows: Vec<Workflow>,
+    /// `knowledge/*.md`, sorted by file name: indexed in AGENTS.md, bodies read on demand.
+    pub knowledge: Vec<Topic>,
 }
 
 #[cfg(test)]

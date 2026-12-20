@@ -370,3 +370,97 @@ fn path_variants() {
         "{err}"
     );
 }
+
+#[test]
+fn context_indexes_knowledge_and_explains_problems() {
+    let fx = setup();
+    fx.all_layers();
+    let libs = fx.brain.join("spaces/demo/repos/libs/knowledge");
+    write(
+        &libs.join("fx.md"),
+        "---\ntitle: Blur effects\ndescription: How the fx kernels are wired\npaths: src/fx, src/gone\n---\nBODY-ON-DEMAND\n",
+    );
+    write(&libs.join("bare.md"), "# Bare\n\nno front matter\n");
+    write(
+        &fx.brain.join("spaces/demo/knowledge/x.md"),
+        "---\ndescription: d\npaths: ../up, ghost:src\n---\n",
+    );
+    fs::create_dir_all(fx.ws.join("libs/src/fx")).unwrap();
+    fx.context(&[]);
+    let agents = fx.agents();
+    let k = at(&agents, "## Knowledge");
+    assert!(at(&agents, "## Learnings") < k, "{agents}");
+    assert!(
+        agents.contains(&format!(
+            "- Blur effects: How the fx kernels are wired (covers src/fx, src/gone; read {})",
+            libs.join("fx.md").display()
+        )),
+        "{agents}"
+    );
+    assert!(agents.contains("- Bare (read "), "{agents}");
+    assert!(!agents.contains("BODY-ON-DEMAND"), "{agents}");
+    assert!(
+        agents.contains("projectash recall --path <file>"),
+        "{agents}"
+    );
+
+    let out = fx.context(&["--explain"]);
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("Repo: libs") && l.contains("topic") && l.ends_with("indexed")),
+        "{out}"
+    );
+    let problems: Vec<&str> = out.lines().filter(|l| l.starts_with("problem")).collect();
+    assert!(
+        problems
+            .iter()
+            .any(|l| l.contains("bare.md") && l.contains("no description")),
+        "{out}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|l| l.contains("covers src/gone, which is not in this workspace")),
+        "{out}"
+    );
+    assert!(
+        !problems.iter().any(|l| l.contains("covers src/fx,")),
+        "{out}"
+    );
+    assert!(
+        problems.iter().any(|l| l.contains("'../up' ignored")),
+        "{out}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|l| l.contains("repo ghost, which is not in space demo")),
+        "{out}"
+    );
+
+    let ws = fx.ws.display().to_string();
+    let v: serde_json::Value =
+        serde_json::from_str(&fx.env.run(&["-C", &ws, "--json", "context", "--explain"])).unwrap();
+    let t = &v["topics"][0];
+    assert_eq!(t["layer"], "space:demo");
+    let fx_topic = v["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Blur effects")
+        .unwrap();
+    assert_eq!(
+        fx_topic["covers"],
+        serde_json::json!(["src/fx", "src/gone"])
+    );
+    assert_eq!(fx_topic["path"], libs.join("fx.md").display().to_string());
+    assert_eq!(fx_topic["problems"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn context_without_knowledge_has_no_section() {
+    let fx = setup();
+    fx.all_layers();
+    fx.context(&[]);
+    assert!(!fx.agents().contains("## Knowledge"));
+}

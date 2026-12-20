@@ -67,12 +67,13 @@ Instance	A brain: one git repo of markdown + TOML (default ~/projectash). You ca
 Space	An area inside an instance with its own code root, e.g. artcraft → ~/Projects/artCraft.
 Repo	A git repo registered in a space. It has one bare mirror at <root>/repos/<name>.git, shared by every worktree.
 Project	A unit of work. Its definition and notes live in the brain, and its workspace is <root>/work/<name>, a folder of worktrees. A 20-minute PR review and a 3-month cross-repo feature are both projects.
-Layer	A level of knowledge: global → space → repo → project. Each can have rules.md, learnings.md, workflows/.
+Layer	A level of knowledge: global → space → repo → project. Each can have rules.md, learnings.md, workflows/, knowledge/.
 Inbox	inbox.md at the brain root. Agents append learnings here and triage files them into layers.
 Blueprint	A reusable starting point for a space, a project or a new repo. Built-ins ship in the binary; yours live in the brain.
 rules.md: short, must-follow instructions. Curated, rarely changes.
 learnings.md: facts, gotchas, how things work. Grows, and triage compresses it.
 notes.md (project only): status, decisions, open questions, next steps, project learnings.
+knowledge/<topic>.md: optional, one subsystem per file (how it works, its contract, past experiments). Only its title and description are loaded; the body is read on demand (§10.1).
 4. On-disk layout
 4.1 User config: ~/.config/projectash/config.toml
 
@@ -101,6 +102,7 @@ Select an instance with -i/--instance NAME or PROJECTASH_INSTANCE.
 │   ├── rules.md
 │   ├── learnings.md
 │   ├── workflows/<name>/SKILL.md
+│   ├── knowledge/<topic>.md       # optional topics, indexed in AGENTS.md (§10.1)
 │   └── blueprints/<name>/…
 └── spaces/
     └── artcraft/
@@ -111,9 +113,10 @@ Select an instance with -i/--instance NAME or PROJECTASH_INSTANCE.
         ├── blueprints/<name>/…
         ├── hooks/
         ├── imported/<date>[-N]/…  # memory files from `repo import`, one folder per import, waiting for triage
-        ├── repos/<repo>/{rules.md,learnings.md,workflows/}
+        ├── knowledge/<topic>.md
+        ├── repos/<repo>/{rules.md,learnings.md,workflows/,knowledge/}
         └── projects/
-            ├── hardware-encoding/{project.toml,notes.md,rules.md?,workflows/?}
+            ├── hardware-encoding/{project.toml,notes.md,rules.md?,workflows/?,knowledge/?}
             └── _archive/2026-12-02-review-effectcraft-412/
 
 Files are created lazily. A missing file contributes nothing.
@@ -482,6 +485,17 @@ project	projects/<p>/{rules.md,notes.md,workflows/}	that project only
 
 When instructions conflict, the more specific layer wins. A repo's own AGENTS.md wins for its own conventions inside that repo.
 
+Every layer may also have knowledge/*.md: topics, one subsystem per file, too long to load into every session. Rules stay in rules.md; a topic never replaces a must-follow instruction. Front matter:
+
+markdown
+---
+title: Video encoding                       # default: the first # heading, else the file name
+description: How the encode pipeline is wired, VideoToolbox quirks, HDR profiles
+paths: [src/encode/, src/hdr]               # or a, b; or one `- item` per line
+---
+
+paths are repo-relative folders or files. In a repo layer they belong to that repo. In the global, space and project layers, repo:prefix binds an entry to one repo and a bare prefix applies to whichever repo of the workspace the target is in; . covers a whole repo. An entry with .., a leading / or ~, or a glob is ignored and reported. A topic with no paths is found by recall words only.
+
 10.2 The generated AGENTS.md
 
 Rebuilt on new, add, drop, open, fork, context and sync. Order: orientation, then rules (general → specific), then learnings (specific → general), then workflows.
@@ -525,7 +539,9 @@ The overview (work/main) is titled `# main · <space> (overview)`, shows branche
 
 Budget: if the render exceeds budget.context_kb, replace global learnings, then space learnings, with their path and their ## headings. Rules and repo/project learnings are always inlined.
 
-context --explain prints which files were included, from which layer, their sizes, what was replaced by references, and which workflows were linked and which one won a name clash.
+After the learnings, a ## Knowledge section indexes every topic of the workspace's layers, specific → general: `- Title: description (covers src/encode, src/hdr; read <absolute path>)`, the description cut to 200 characters. Bodies are never inlined and topics never count against the budget's replacements. With no topics the section is left out.
+
+context --explain prints which files were included, from which layer, their sizes, what was replaced by references, which workflows were linked and which one won a name clash, every indexed topic, and each topic's problems: no description, an unclosed front matter, an ignored path, a repo the space doesn't have, and a covered path that is in none of the workspace's repos (stale, or not created yet).
 
 10.3 Workflows
 
@@ -539,7 +555,9 @@ One line, at most 300 chars; longer text is refused with a hint to put details i
 Autocommit; with git.push = true, the push happens on the next save/sync, so learn stays fast and works offline.
 10.5 recall
 
-A case-insensitive search over rules, learnings, notes and workflow descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section. Output: layer  path:line  text, most specific layer first, limited to 30 results (-n). It ends with → projectash recall --archive QUERY; after --archive, → projectash log --project P for the first archived project hit, else → projectash log. --json for tools. No index; a plain walk is fast enough for a brain.
+A case-insensitive search over rules, learnings, notes, knowledge topics and workflow descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section.
+
+Topics are listed first, under Topics, as layer  path  title: description  (why): a topic matches when every word is in its title or description, or when --path names a file or folder its paths reach. recall --path PATH (repeatable; the query is then optional) resolves PATH against the current folder inside the located workspace, and the file need not exist yet: list the topics before the first edit. A path covered by a topic matches (`src/encode covers effectcraft/src/encode/vt.rs`), and so does a folder that holds a covered path (`src/encode is inside effectcraft/src`). Only the workspace's own layers match a path: global, its space, its repos, its project; a path outside the workspace's repos (.., another repo, .projectash/) is refused. Without words it ends with → cat <first topic>, or → projectash recall "<words>" when nothing matched. Output: layer  path:line  text, most specific layer first, limited to 30 results (-n). It ends with → projectash recall --archive QUERY; after --archive, → projectash log --project P for the first archived project hit, else → projectash log. --json for tools. No index; a plain walk is fast enough for a brain.
 
 10.6 resume and note
 
@@ -872,6 +890,7 @@ What does -q silence? (Answer: progress lines, confirmations and → hints. Neve
 How can a hook be trusted without a TTY? (Answer: projectash doctor --fix --trust-hooks, which prints each untrusted or changed hook's path, sha256 and first lines and then trusts that exact content. Nothing else trusts a hook non-interactively; the generated AGENTS.md lists it under ask the user first. §14, §15.1.)
 How old is a project? (Answer: created is a date, so its age is in whole local days: created today, created 1d ago. Counting from midnight showed a new project as 13h. §10.6, §11.2.)
 Does setup ever edit the shell rc file or the crontab? (Answer: no, not even after a confirmation. It prints the shell-init line and the crontab line for the user to add. §12.)
+How does an agent find subsystem knowledge without loading it all? (Answer: optional knowledge/<topic>.md per layer. AGENTS.md indexes each title and description, never the body; recall --path names the topics whose repo-relative paths cover a file, before it exists, and recall words also match titles and descriptions. Paths in a repo layer belong to that repo; elsewhere repo:prefix binds one. §10.1, §10.2, §10.5.)
 What scope does an inbox line for a space carry? (Answer: to=space:<name> everywhere: learn --to space, repo import and the commit scope. §10.4.)
 Do read commands fetch? (Answer: resume, status and board fetch mirrors older than fetch_ttl_minutes via the same helper; --no-fetch skips it; ls never touches the network.)
 What do status and resume show inside work/main? (Answer: the overview: each repo, the origin/<default> it sits at, how far behind and whether dirty, ending with → projectash main when a repo is behind or missing, else → projectash board.)

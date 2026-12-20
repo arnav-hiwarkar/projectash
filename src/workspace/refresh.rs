@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 
 use super::Project;
-use crate::brain;
+use crate::brain::{self, Topic};
 use crate::cli::{ContextArgs, PathArgs};
 use crate::config::{Name, WorkspaceToml};
 use crate::context::{self, ContextInput, Rendered, RepoRow};
@@ -317,7 +317,12 @@ pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
         return Ok(());
     }
     if a.explain {
-        return explain(app, inst, &rendered()?);
+        let repos: Vec<Name> = match &p {
+            Some(p) => p.cfg.repos.keys().cloned().collect(),
+            None => space.cfg.repos.keys().cloned().collect(),
+        };
+        let ws = space.workspace(&name);
+        return explain(app, inst, &rendered()?, &ws, &repos);
     }
     let _lock = lock::workspace(&space.name, &name)?;
     match &p {
@@ -331,8 +336,58 @@ pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
     Ok(())
 }
 
-fn explain(app: &App, inst: &Instance, r: &Rendered) -> Result<()> {
+/// A topic's metadata problems, plus each covered path that exists in none of the workspace's repos
+/// it could belong to (renamed away, or not created yet). Covers bound to a repo outside the
+/// workspace can't be checked here and are skipped.
+fn topic_problems(t: &Topic, ws: &Path, repos: &[Name]) -> Vec<String> {
+    let mut out = t.problems.clone();
+    for c in &t.covers {
+        let candidates: Vec<&Name> = match &c.repo {
+            Some(r) => repos.iter().filter(|n| ***n == **r).collect(),
+            None => repos.iter().collect(),
+        };
+        if candidates.is_empty() {
+            continue;
+        }
+        let found = candidates.iter().any(|r| {
+            let mut at = ws.join(&***r);
+            at.extend(&c.prefix);
+            at.symlink_metadata().is_ok()
+        });
+        if !found {
+            out.push(format!(
+                "covers {}, which is not in this workspace; fix `paths:` if it moved (fine if it is about to be created)",
+                c.text
+            ));
+        }
+    }
+    out
+}
+
+fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) -> Result<()> {
+    let problems: Vec<Vec<String>> = r
+        .topics
+        .iter()
+        .map(|(_, t)| topic_problems(t, ws, repos))
+        .collect();
     if app.out.json {
+        let topics: Vec<serde_json::Value> = r
+            .topics
+            .iter()
+            .zip(&problems)
+            .map(|((layer, t), problems)| {
+                let covers: Vec<&str> = t.covers.iter().map(|c| c.text.as_str()).collect();
+                serde_json::json!({
+                    "layer": layer.label(),
+                    "path": t.path,
+                    "title": t.title,
+                    "description": t.description,
+                    "covers": covers,
+                    "size": t.size,
+                    "problems": problems,
+                })
+            })
+            .collect();
         let files: Vec<serde_json::Value> = r
             .report
             .iter()
@@ -361,6 +416,7 @@ fn explain(app: &App, inst: &Instance, r: &Rendered) -> Result<()> {
         return app.out.json(&serde_json::json!({
             "files": files,
             "workflows": workflows,
+            "topics": topics,
             "size": r.text.len(),
             "budget_kb": inst.cfg.budget.context_kb,
             "next": "projectash context",
@@ -379,9 +435,30 @@ fn explain(app: &App, inst: &Instance, r: &Rendered) -> Result<()> {
             ]
         })
         .collect();
+    rows.extend(r.topics.iter().map(|(layer, t)| {
+        vec![
+            layer.heading(),
+            "topic".into(),
+            paths::contract(&t.path),
+            kb(t.size),
+            "indexed".into(),
+        ]
+    }));
     if rows.is_empty() {
         app.out.row("no rules or learnings files yet");
     }
+    for line in out::table(&rows) {
+        app.out.row(&line);
+    }
+    rows = r
+        .topics
+        .iter()
+        .zip(&problems)
+        .flat_map(|((_, t), ps)| {
+            ps.iter()
+                .map(|p| vec!["problem".into(), paths::contract(&t.path), p.clone()])
+        })
+        .collect();
     for line in out::table(&rows) {
         app.out.row(&line);
     }

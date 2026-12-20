@@ -2,6 +2,8 @@
 
 pub mod layer;
 pub use layer::{Doc, Layer, LayerId, Workflow};
+pub mod topic;
+pub use topic::Topic;
 mod inbox;
 pub use inbox::{InboxEntry, inbox, inbox_line, over_budget};
 mod layers;

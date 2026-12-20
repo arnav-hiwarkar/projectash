@@ -165,7 +165,7 @@ fn recall_json() {
             "path": "global/learnings.md",
             "line": 1,
             "text": "- blur kernel ignores gamma",
-        }], "next": "projectash recall --archive gamma"})
+        }], "topics": [], "next": "projectash recall --archive gamma"})
     );
 }
 
@@ -214,5 +214,135 @@ fn recall_hits_end_with_next() {
     assert!(
         out.ends_with("→ projectash recall --archive blur kernel\n"),
         "{out}"
+    );
+}
+
+/// Topics: repo `libs` (in the workspace), a space topic bound to `libs`, one for another project,
+/// and a global one.
+fn with_topics(fx: &Fx) {
+    let space = fx.brain.join("spaces/demo");
+    write(
+        &space.join("repos/libs/knowledge/fx.md"),
+        "---\ntitle: Blur effects\ndescription: How the fx kernels are wired\npaths: src/fx/\n---\n# Body\n- premultiply before the gaussian pass\n",
+    );
+    write(
+        &space.join("knowledge/layout.md"),
+        "---\ntitle: Layout\ndescription: Where shared code lives\npaths: libs:src\n---\n",
+    );
+    write(
+        &space.join("projects/other-y/knowledge/o.md"),
+        "---\ntitle: Other\ndescription: not this project\npaths: libs:src\n---\n",
+    );
+    write(
+        &fx.brain.join("global/knowledge/ci.md"),
+        "---\ntitle: CI\ndescription: How CI runs\npaths: .github\n---\n",
+    );
+}
+
+#[test]
+fn recall_path_lists_covering_topics_before_the_file_exists() {
+    let fx = setup();
+    with_topics(&fx);
+    let out = fx.recall(&["--path", "libs/src/fx/new_blur.rs"]);
+    let rows: Vec<&str> = out.lines().collect();
+    assert_eq!(rows[0], "Topics", "{out}");
+    assert!(
+        rows[1].starts_with("repo:libs")
+            && rows[1].contains("spaces/demo/repos/libs/knowledge/fx.md"),
+        "{out}"
+    );
+    assert!(
+        rows[1].contains("(src/fx covers libs/src/fx/new_blur.rs)"),
+        "{out}"
+    );
+    assert!(
+        rows[2].starts_with("space:demo") && rows[2].contains("libs:src covers"),
+        "{out}"
+    );
+    assert_eq!(rows.len(), 4, "{out}");
+    assert!(!out.contains("other-y"), "{out}");
+    assert!(!out.contains("premultiply"), "bodies stay on demand: {out}");
+    assert!(
+        out.ends_with("→ cat ~/projectash/spaces/demo/repos/libs/knowledge/fx.md\n"),
+        "{out}"
+    );
+    // From inside the repo, relative to the current folder.
+    let inside = fx.ws.join("libs/src");
+    fs::create_dir_all(&inside).unwrap();
+    let out = fx.env.run_in(&inside, &["recall", "--path", "fx"]);
+    assert!(out.contains("src/fx covers libs/src/fx"), "{out}");
+}
+
+#[test]
+fn recall_path_with_words_shows_topics_and_hits() {
+    let fx = setup();
+    with_topics(&fx);
+    let out = fx.recall(&["--path", "libs/.github/ci.yml", "premultiply"]);
+    assert!(out.starts_with("Topics\nglobal"), "{out}");
+    assert!(
+        out.contains("\n\nHits\nrepo:libs  spaces/demo/repos/libs/knowledge/fx.md:6")
+            && out.contains("fx.md:7  - premultiply"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with("→ projectash recall --archive premultiply\n"),
+        "{out}"
+    );
+    // Words alone match a topic's title or description.
+    let out = fx.recall(&["wired"]);
+    assert!(out.contains("(words in title or description)"), "{out}");
+}
+
+#[test]
+fn recall_path_refuses_outside_paths() {
+    let fx = setup();
+    with_topics(&fx);
+    let ws = fx.ws.display().to_string();
+    for bad in [
+        "libs/../../escape.rs",
+        "/etc/passwd",
+        ".projectash/notes.md",
+        "app/src",
+    ] {
+        let out = fx.env.fail(&["-C", &ws, "recall", "--path", bad], 1);
+        assert!(out.contains("is outside the workspace"), "{bad}: {out}");
+    }
+    let out = fx.env.fail(&["recall", "--path", "libs/src"], 1);
+    assert!(out.contains("recall --path needs a workspace"), "{out}");
+    let out = fx.recall(&["--path", "libs/README.md"]);
+    assert!(out.starts_with("no topics cover libs/README.md\n"), "{out}");
+    assert!(out.ends_with("→ projectash recall \"<words>\"\n"), "{out}");
+}
+
+#[test]
+fn recall_path_json() {
+    let fx = setup();
+    with_topics(&fx);
+    let ws = fx.ws.display().to_string();
+    let out = fx.env.run(&[
+        "-C",
+        &ws,
+        "--json",
+        "recall",
+        "--scope",
+        "repo:libs",
+        "--path",
+        "libs/src/fx",
+    ]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "hits": [],
+            "topics": [{
+                "layer": "repo:libs",
+                "path": "spaces/demo/repos/libs/knowledge/fx.md",
+                "title": "Blur effects",
+                "description": "How the fx kernels are wired",
+                "covers": ["src/fx"],
+                "why": ["src/fx covers libs/src/fx"],
+            }],
+            "next": format!("cat {}", fx.brain.join("spaces/demo/repos/libs/knowledge/fx.md").display()),
+        })
     );
 }
