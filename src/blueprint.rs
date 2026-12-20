@@ -284,6 +284,59 @@ fn knowledge_file(rel: &Path) -> bool {
         && rel.extension().is_some_and(|ext| ext == "md")
 }
 
+/// The direct, plain, visible `knowledge/*.md` documents of project folder `dir`, relative to
+/// `knowledge/`. Symlinks, hidden entries, nested files and other files are skipped.
+fn read_knowledge(dir: &Path) -> Result<Vec<(PathBuf, String)>> {
+    let knowledge = dir.join("knowledge");
+    if !knowledge.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&knowledge)
+        .with_context(|| format!("cannot list {}", knowledge.display()))?
+    {
+        let entry = entry.with_context(|| format!("cannot list {}", knowledge.display()))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let rel = PathBuf::from("knowledge").join(name);
+        if name.starts_with('.') || !knowledge_file(&rel) {
+            continue;
+        }
+        let path = entry.path();
+        if !entry
+            .file_type()
+            .with_context(|| format!("cannot read {}", path.display()))?
+            .is_file()
+        {
+            continue;
+        }
+        files.push((PathBuf::from(name), read_text(&path)?));
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Copy the direct plain visible `knowledge/*.md` documents from project folder `from` to
+/// `to/knowledge`, verbatim, replacing what was there (additions, edits and deletions carry over).
+pub(crate) fn copy_knowledge(l: &BrainLock, from: &Path, to: &Path) -> Result<()> {
+    let files = read_knowledge(from)?;
+    let dest = to.join("knowledge");
+    match dest.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&dest)
+            .with_context(|| format!("cannot replace {}; check its permissions", dest.display()))?,
+        Ok(_) => std::fs::remove_file(&dest)
+            .with_context(|| format!("cannot replace {}; check its permissions", dest.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", dest.display())),
+    }
+    for (rel, text) in files {
+        brain::write(l, &dest.join(rel), &text)?;
+    }
+    Ok(())
+}
+
 /// Write blueprint files under `dest`, keeping knowledge documents literal.
 pub fn apply(l: &BrainLock, bp: &Blueprint, dest: &Path, vars: &[(&str, &str)]) -> Result<()> {
     for (rel, text) in &bp.files {
@@ -530,18 +583,7 @@ pub fn blueprint_save(app: &App, a: &BlueprintSaveArgs) -> Result<()> {
             }
         }
     }
-    let knowledge = project.dir.join("knowledge");
-    if knowledge.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-        for entry in std::fs::read_dir(&knowledge)
-            .with_context(|| format!("cannot list {}", knowledge.display()))?
-        {
-            let entry = entry.with_context(|| format!("cannot list {}", knowledge.display()))?;
-            let rel = PathBuf::from("knowledge").join(entry.file_name());
-            if knowledge_file(&rel) && entry.file_type()?.is_file() {
-                brain::write(&l, &dest.join(rel), &read_text(&entry.path())?)?;
-            }
-        }
-    }
+    copy_knowledge(&l, &project.dir, &dest)?;
     brain::commit(
         &l,
         inst,

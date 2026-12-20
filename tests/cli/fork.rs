@@ -17,6 +17,12 @@ fn project_toml(env: &Env, p: &str) -> toml::Table {
     toml::from_str(&text).unwrap()
 }
 
+fn write_file(dir: &Path, rel: &str, text: &str) {
+    let path = dir.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
 fn head(env: &Env, wt: &Path) -> String {
     env.git(wt, &["rev-parse", "HEAD"])
 }
@@ -388,4 +394,87 @@ fn fork_without_parent_notes() {
         notes.contains("fix-x had no Status or Next steps when forked; its notes: spaces/demo/projects/fix-x/notes.md.\n"),
         "{notes}"
     );
+}
+
+/// The fork gets the parent's current knowledge documents, not the blueprint's stale copies: additions,
+/// edits and deletions carry over, literal text stays literal, and symlinks, hidden entries, nested files
+/// and non-Markdown files are skipped. The parent's knowledge is left untouched.
+#[test]
+fn fork_replaces_blueprint_knowledge_with_parents_current_docs() {
+    let env = Env::new();
+    let code = env.space("demo", &[("app", &[]), ("libs", &[])]);
+    let bp = brain(&env).join("spaces/demo/blueprints/fork-k");
+    write_file(&bp, "blueprint.toml", "kind = \"project\"\n");
+    write_file(&bp, "knowledge/edited.md", "blueprint edit\n");
+    write_file(&bp, "knowledge/removed.md", "blueprint removed\n");
+    write_file(&bp, "knowledge/kept.md", "blueprint kept\n");
+    env.run(&["new", "fix-x", "app", "libs", "--blueprint", "fork-k"]);
+    let ws = code.join("work/fix-x");
+    let pdir = project_dir(&env, "fix-x");
+    fs::remove_dir_all(pdir.join("knowledge")).unwrap();
+    let literal = "# Knowledge\n\nKeep `{{name}}` literal.\n";
+    write_file(&pdir, "knowledge/edited.md", literal);
+    write_file(&pdir, "knowledge/added.md", "added\n");
+    write_file(&pdir, "knowledge/private.log", "secret\n");
+    write_file(&pdir, "knowledge/.hidden.md", "hidden\n");
+    write_file(&pdir, "knowledge/nested/inside.md", "nested\n");
+    std::os::unix::fs::symlink(
+        pdir.join("knowledge/edited.md"),
+        pdir.join("knowledge/link.md"),
+    )
+    .unwrap();
+    env.run(&["save", "-m", "parent knowledge"]);
+
+    env.run_in(&ws, &["fork"]);
+    let ck = project_dir(&env, "fix-x-2").join("knowledge");
+    assert_eq!(fs::read_to_string(ck.join("edited.md")).unwrap(), literal);
+    assert_eq!(fs::read_to_string(ck.join("added.md")).unwrap(), "added\n");
+    for skipped in [
+        "removed.md",
+        "kept.md",
+        "private.log",
+        ".hidden.md",
+        "nested",
+        "link.md",
+    ] {
+        assert!(!ck.join(skipped).exists(), "{skipped} should not be copied");
+    }
+    assert_eq!(
+        fs::read_to_string(pdir.join("knowledge/edited.md")).unwrap(),
+        literal
+    );
+    assert!(pdir.join("knowledge/.hidden.md").is_file());
+    assert!(pdir.join("knowledge/nested/inside.md").is_file());
+    assert!(
+        pdir.join("knowledge/link.md")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(env.git(&brain(&env), &["status", "--porcelain"]), "");
+}
+
+/// Archiving the parent leaves the fork's own copy of its knowledge intact.
+#[test]
+fn fork_knowledge_survives_parent_archive() {
+    let env = Env::new();
+    let (code, ws, _) = parent(&env);
+    let doc = "# Architecture\n\nParent knowledge.\n";
+    write_file(
+        &project_dir(&env, "fix-x"),
+        "knowledge/architecture.md",
+        doc,
+    );
+    env.run(&["save", "-m", "parent knowledge"]);
+    env.run_in(&ws, &["fork"]);
+
+    env.run(&["--yes", "done", "fix-x", "--force"]);
+    assert!(!project_dir(&env, "fix-x").exists());
+    let cdir = project_dir(&env, "fix-x-2");
+    let copy = cdir.join("knowledge/architecture.md");
+    assert!(copy.symlink_metadata().unwrap().is_file());
+    assert_eq!(fs::read_to_string(copy).unwrap(), doc);
+    assert!(code.join("work/fix-x-2/app").is_dir());
+    assert_eq!(env.git(&brain(&env), &["status", "--porcelain"]), "");
 }
