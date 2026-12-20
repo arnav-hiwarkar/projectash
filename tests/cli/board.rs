@@ -207,3 +207,189 @@ fn summary_without_setup_unchanged() {
     let out = env.run(&[]);
     assert_eq!(out, "Projectash isn't set up yet.\n→ projectash setup\n");
 }
+
+/// Write `body` as the `## Assignment` of `project`'s notes.md in `space`.
+fn assign(env: &Env, space: &str, project: &str, body: &str) {
+    let notes = brain(env).join(format!("spaces/{space}/projects/{project}/notes.md"));
+    fs::write(
+        notes,
+        format!("# {project}\n\n## Status\n- started\n\n## Assignment\n{body}\n## Next steps\n"),
+    )
+    .unwrap();
+}
+
+/// Space `alpha` (repos app, lib) with five projects, space `beta` reusing repo name `app`.
+fn assigned_spaces() -> Env {
+    let env = Env::new();
+    let alpha = env.space("alpha", &[("app", &[]), ("lib", &[])]);
+    let beta = env.space("beta", &[("app", &[])]);
+    for p in ["enc", "dec", "sib", "plain", "bad"] {
+        hand_workspace(&env, &alpha, "alpha", p, &["app"]);
+    }
+    hand_workspace(&env, &beta, "beta", "other", &["app"]);
+    fs::create_dir_all(brain(&env).join("spaces/alpha/projects/_archive/2026-01-02-old")).unwrap();
+    assign(
+        &env,
+        "alpha",
+        "enc",
+        "- Owner: ash\n- Paths: app:src/encode/, lib:docs\n- Depends on: dec, old, typo\n\
+         - Acceptance:\n  - cargo test -p app\n  - VT smoke test\n",
+    );
+    // Nested under enc's app path; lib:src is a sibling of lib:docs.
+    assign(
+        &env,
+        "alpha",
+        "dec",
+        "- Owner: bo\n- Paths: app:src/encode/vt.rs, lib:src\n",
+    );
+    // A sibling prefix, not a parent.
+    assign(&env, "alpha", "sib", "- Paths: app:src/enc\n");
+    assign(
+        &env,
+        "alpha",
+        "bad",
+        "- Paths: src/x, nope:y\n- Reviewer: bob\n",
+    );
+    // Same repo name and path in another space: a different repo.
+    assign(&env, "beta", "other", "- Paths: app:src/encode\n");
+    env
+}
+
+#[test]
+fn board_shows_assignments_and_overlaps() {
+    let env = assigned_spaces();
+    let out = env.run(&["board", "--no-fetch"]);
+    let line = |needle: &str| {
+        out.lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("no line with {needle:?} in\n{out}"))
+            .to_string()
+    };
+    assert_eq!(
+        line("owner ash").trim(),
+        "owner ash · app:src/encode, lib:docs · after dec, old (done), typo (missing)"
+    );
+    assert_eq!(
+        line("accept:").trim(),
+        "accept: cargo test -p app; VT smoke test"
+    );
+    assert_eq!(
+        line("overlap").trim(),
+        "overlap in app: dec (src/encode/vt.rs) and enc (src/encode)"
+    );
+    assert_eq!(out.matches("overlap").count(), 1, "{out}");
+    assert!(line("names no repo").contains("\"src/x\""), "{out}");
+    assert!(
+        line("isn't a repo of this space").contains("\"nope\""),
+        "{out}"
+    );
+    assert!(line("unknown field").contains("Reviewer"), "{out}");
+    // A project without the section adds no line under its row.
+    let plain = out
+        .lines()
+        .position(|l| l.trim_start().starts_with("plain "))
+        .unwrap();
+    let next = out.lines().nth(plain + 1).unwrap();
+    assert!(
+        next.starts_with("  ") && !next.starts_with("      "),
+        "{out}"
+    );
+    assert!(
+        out.trim_end().lines().last().unwrap().starts_with("→ "),
+        "{out}"
+    );
+}
+
+#[test]
+fn board_json_assignments() {
+    let env = assigned_spaces();
+    let v = json_in(&env, &env.home, &["board", "--no-fetch"]);
+    let alpha = &v["board"]["spaces"][0];
+    let project = |name: &str| {
+        alpha["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let enc = project("enc");
+    assert_eq!(
+        enc["assignment"],
+        serde_json::json!({
+            "owner": "ash",
+            "paths": [
+                { "repo": "app", "path": "src/encode" },
+                { "repo": "lib", "path": "docs" }
+            ],
+            "depends_on": [
+                { "project": "dec", "state": "open" },
+                { "project": "old", "state": "done" },
+                { "project": "typo", "state": "missing" }
+            ],
+            "acceptance": ["cargo test -p app", "VT smoke test"],
+            "problems": []
+        })
+    );
+    assert_eq!(project("plain")["assignment"], Value::Null);
+    assert_eq!(
+        project("bad")["assignment"]["problems"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        alpha["overlaps"],
+        serde_json::json!([{
+            "repo": "app",
+            "a": { "project": "dec", "path": "src/encode/vt.rs" },
+            "b": { "project": "enc", "path": "src/encode" }
+        }])
+    );
+    assert_eq!(v["board"]["spaces"][1]["overlaps"], serde_json::json!([]));
+    // status carries the same assignment.
+    let ws = env.root.join("code/alpha/work/enc");
+    let s = json_in(&env, &ws, &["status", "--no-fetch"]);
+    assert_eq!(s["project"]["assignment"], enc["assignment"]);
+}
+
+#[test]
+fn merged_and_stale_assignments() {
+    let env = assigned_spaces();
+    let alpha = env.root.join("code/alpha");
+    // dec merges: its work is finished, so it no longer overlaps.
+    let app = alpha.join("work/dec/app");
+    ws::commit(&env, &app, "d.txt", "1");
+    ws::merge_pr(&env, &alpha, &app, "app");
+    let out = env.run(&["board", "--no-fetch"]);
+    assert!(!out.contains("overlap"), "{out}");
+
+    // Stale projects (stale_days = 0 makes every project stale) keep their assignment and overlaps.
+    assign(&env, "alpha", "sib", "- Paths: app:src\n");
+    let cfg = brain(&env).join("projectash.toml");
+    let text = fs::read_to_string(&cfg).unwrap();
+    assert!(text.contains("stale_days = 14"), "{text}");
+    fs::write(&cfg, text.replace("stale_days = 14", "stale_days = 0")).unwrap();
+    let out = env.run(&["board", "--no-fetch"]);
+    let sib = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("sib "))
+        .unwrap();
+    assert!(sib.contains("stale"), "{out}");
+    assert!(out.contains("owner ash"), "{out}");
+    assert!(
+        out.contains("overlap in app: enc (src/encode) and sib (src)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn unreadable_notes_is_a_problem_not_an_error() {
+    let env = assigned_spaces();
+    let notes = brain(&env).join("spaces/alpha/projects/plain/notes.md");
+    fs::write(&notes, [0xff, 0xfe, b'\n']).unwrap();
+    let out = env.run(&["board", "--no-fetch"]);
+    assert!(out.contains("cannot read notes.md"), "{out}");
+}

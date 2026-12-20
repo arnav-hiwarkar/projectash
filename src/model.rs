@@ -12,7 +12,9 @@ use crate::locate::{App, Instance, Space};
 use crate::workspace::Project;
 use crate::{brain, gh, git};
 
+pub mod assignment;
 mod safety;
+pub use assignment::{Assignment, Claim, DepState, Overlap};
 pub use safety::{Cleanup, delete_merged_branch, is_safe_to_remove, preserve, recheck};
 
 /// A git operation left in progress in a worktree.
@@ -98,6 +100,8 @@ pub struct ProjectSummary {
     pub update_paused: Option<Name>,
     pub stale: bool,
     pub merged: bool,
+    /// notes.md `## Assignment` (SPEC §11.4), `None` without one. Advisory: nothing enforces it.
+    pub assignment: Option<Assignment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -107,6 +111,8 @@ pub struct SpaceSummary {
     pub synced: Option<DateTime<Utc>>,
     pub repos: u32,
     pub projects: Vec<ProjectSummary>,
+    /// Open projects whose assigned paths in the same repo contain one another.
+    pub overlaps: Vec<Overlap>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -196,6 +202,7 @@ mod tests {
             update_paused: Some(n("web")),
             stale: false,
             merged: false,
+            assignment: None,
         };
         insta::assert_snapshot!(serde_json::to_string_pretty(&s).unwrap());
     }
@@ -634,6 +641,7 @@ fn gather(
                 update_paused: update_paused(p),
                 stale: now - touched >= stale_after,
                 merged,
+                assignment: assignment_of(space, p),
             })
         })
         .collect())
@@ -697,13 +705,72 @@ pub fn board(app: &App, inst: &Instance, spaces: &[Space]) -> Result<Board> {
             synced,
             repos: count(space.cfg.repos.len()),
             projects: projects(app, space, false)?,
+            overlaps: Vec::new(),
         });
+        if let Some(s) = out.last_mut() {
+            s.overlaps = space_overlaps(&s.projects);
+        }
     }
     Ok(Board {
         instance: inst.name.clone(),
         spaces: out,
         brain: brain_health(inst)?,
     })
+}
+
+/// Overlaps between the space's open projects; a merged project's work is finished.
+fn space_overlaps(ps: &[ProjectSummary]) -> Vec<Overlap> {
+    assignment::overlaps(
+        ps.iter()
+            .filter(|p| !p.merged)
+            .filter_map(|p| p.assignment.as_ref().map(|a| (&p.name, a))),
+    )
+}
+
+/// The project's `## Assignment`. An unreadable notes.md is a problem on the assignment, not an error.
+fn assignment_of(space: &Space, p: &Project) -> Option<Assignment> {
+    let doc = match std::fs::read_to_string(p.dir.join("notes.md")) {
+        Ok(doc) => doc,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            return Some(Assignment {
+                problems: vec![format!(
+                    "cannot read notes.md ({e}): fix or rewrite the file"
+                )],
+                ..Assignment::default()
+            });
+        }
+    };
+    let body = crate::md::section_body(&doc, assignment::HEADING);
+    assignment::parse(
+        body.as_deref(),
+        |r| space.cfg.repos.keys().any(|k| &**k == r),
+        |d| dep_state(space, d),
+    )
+}
+
+/// Open when the space has the project; done when `_archive/<date>-<name>` holds it.
+fn dep_state(space: &Space, name: &Name) -> DepState {
+    if space.project_dir(name).join("project.toml").is_file() {
+        return DepState::Open;
+    }
+    let archived = std::fs::read_dir(space.dir.join("projects/_archive"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| archived_name(&e.file_name().to_string_lossy()) == Some(&**name));
+    if archived {
+        DepState::Done
+    } else {
+        DepState::Missing
+    }
+}
+
+/// `2026-12-02-blur-edge` → `blur-edge`.
+fn archived_name(dir: &str) -> Option<&str> {
+    let (date, name) = (dir.get(..10)?, dir.get(11..)?);
+    (NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok() && dir.as_bytes().get(10) == Some(&b'-'))
+        .then_some(name)
 }
 
 fn count(n: usize) -> u32 {

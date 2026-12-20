@@ -140,14 +140,30 @@ the same name from an earlier origin wins.
     "inbox": 0,
     "update_paused": null,
     "stale": false,
-    "merged": false
+    "merged": false,
+    "assignment": null
   },
   "next": "projectash resume"
 }
 ```
 
 Project (`ProjectSummary` in src/model.rs): `notes_updated` is `null` without notes.md; `update_paused` is the
-repo an `update` stopped on, else `null`; `inbox` counts inbox entries for this project.
+repo an `update` stopped on, else `null`; `inbox` counts inbox entries for this project; `assignment` is
+the notes.md `## Assignment` (SPEC §11.4), `null` without one or when it is empty:
+
+```json
+{
+  "owner": "ash",
+  "paths": [ { "repo": "effectcraft", "path": "src/encode" }, { "repo": "craft-libs", "path": "" } ],
+  "depends_on": [ { "project": "blur-edge", "state": "open" } ],
+  "acceptance": [ "cargo test -p effectcraft" ],
+  "problems": []
+}
+```
+
+`owner` is `null` when not given; a `path` of `""` is the whole repo; dependency `state` is `open`, `done`
+(archived) or `missing`; `problems` lists the lines that couldn't be read, each saying how to fix it.
+Advisory only: nothing enforces an assignment.
 
 Repo (`RepoState`): `branch` is the branch checked out, `null` on a detached HEAD; `unpushed` and
 `diverged` compare it with its own `origin/<branch>` (`unpushed` is `null` when detached or when there is
@@ -316,7 +332,14 @@ contracted). `next` is the text view's `→` line with the brain's absolute path
         "root": "/Users/me/code/demo",
         "synced": "2026-12-02T13:31:01Z",
         "repos": 1,
-        "projects": [ { "space": "demo", "name": "fix-x", "…": "same fields as status.project" } ]
+        "projects": [ { "space": "demo", "name": "fix-x", "…": "same fields as status.project" } ],
+        "overlaps": [
+          {
+            "repo": "app",
+            "a": { "project": "fix-x", "path": "src" },
+            "b": { "project": "fix-y", "path": "src/login.rs" }
+          }
+        ]
       }
     ],
     "brain": {
@@ -334,7 +357,8 @@ contracted). `next` is the text view's `→` line with the brain's absolute path
 
 Every space of the located instance, from local state and the PR cache (no network). Space
 (`SpaceSummary`): `synced` is the newest fetch over its mirrors, `null` before the first; `repos` is the
-registered count. Brain (`BrainHealth`): `inbox_oldest` is the oldest inbox date or `null`;
+registered count; `overlaps` lists pairs of open (not merged) projects whose assigned paths in the same repo
+contain one another (`a` sorts before `b`; `path` `""` is the whole repo), sorted, `[]` when none. Brain (`BrainHealth`): `inbox_oldest` is the oldest inbox date or `null`;
 `import_batches` counts `spaces/*/imported/*` folders; `over_budget` lists memory files over their size
 budget; `unpushed` counts brain commits not on its upstream (0 without one).
 

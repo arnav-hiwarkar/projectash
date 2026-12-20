@@ -383,6 +383,7 @@ mod tests {
             update_paused: None,
             stale: false,
             merged,
+            assignment: None,
         }
     }
 
