@@ -33,12 +33,13 @@ open = true              # launch the agent tool after new, when interactive and
 ```
 Every other file (`notes.md`, `rules.md`, `workflows/…`) is copied, substituted, into the project's brain
 folder. `blueprint save` writes a project blueprint into `spaces/<s>/blueprints/<name>/`: the project's
-repos, its notes headings, `rules.md` and `workflows/`.
+repos, its notes headings, `rules.md`, `workflows/` and direct Markdown files in `knowledge/`.
+Knowledge documents are copied literally, including template-like code examples; symlinks and other files are omitted.
 
 ## Space blueprint (`kind = "space"`)
 `space.toml` is merged into the new space's (repos, owner, branch_prefix, default_blueprint, hooks…);
 `root` comes from `--root`. `rules.md` and `learnings.md` are substituted; `workflows/`, `hooks/` and
-`blueprints/` are copied as they are, exec bits kept. Repos listed in `space.toml` get their mirrors on
+`blueprints/` are copied as they are, exec bits kept. Direct Markdown files in `knowledge/` are copied literally. Repos listed in `space.toml` get their mirrors on
 the next `projectash sync`. Hooks run only after you trust them: run `projectash doctor --fix` in a
 terminal to review each one, or `projectash doctor --fix --trust-hooks` (no terminal needed) to print
 each one's path, sha256 and first lines and trust it. Example: `examples/artcraft/` in the projectash repo.

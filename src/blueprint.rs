@@ -155,8 +155,11 @@ fn read_tree(dir: &Path) -> Result<Tree> {
         for entry in rd {
             let entry = entry.with_context(|| format!("cannot list {}", dir.display()))?;
             let path = entry.path();
-            let meta = std::fs::metadata(&path)
+            let meta = std::fs::symlink_metadata(&path)
                 .with_context(|| format!("cannot read {}", path.display()))?;
+            if meta.file_type().is_symlink() {
+                continue;
+            }
             if meta.is_dir() {
                 walk(root, &path, tree)?;
                 continue;
@@ -275,13 +278,27 @@ fn substitute_toml(text: &str, vars: &[(&str, &str)]) -> Result<DocumentMut, tom
     Ok(doc)
 }
 
-/// Write every file of `bp` except blueprint.toml under `dest`, substituted with `vars`.
+fn knowledge_file(rel: &Path) -> bool {
+    rel.components().count() == 2
+        && rel.starts_with("knowledge")
+        && rel.extension().is_some_and(|ext| ext == "md")
+}
+
+/// Write blueprint files under `dest`, keeping knowledge documents literal.
 pub fn apply(l: &BrainLock, bp: &Blueprint, dest: &Path, vars: &[(&str, &str)]) -> Result<()> {
     for (rel, text) in &bp.files {
         if rel == Path::new("blueprint.toml") {
             continue;
         }
-        brain::write(l, &dest.join(rel), &substitute(text, vars))?;
+        if rel.starts_with("knowledge") && !knowledge_file(rel) {
+            continue;
+        }
+        let body = if knowledge_file(rel) {
+            text.clone()
+        } else {
+            substitute(text, vars)
+        };
+        brain::write(l, &dest.join(rel), &body)?;
         if bp.exec.contains(rel) {
             set_exec(&dest.join(rel))?;
         }
@@ -344,6 +361,7 @@ pub fn apply_space(
         let body = match top {
             Some("rules.md" | "learnings.md") => substitute(text, vars),
             Some("workflows" | "hooks" | "blueprints") if nested => text.clone(),
+            Some("knowledge") if knowledge_file(rel) => text.clone(),
             _ => continue,
         };
         let path = dest.join(rel);
@@ -509,6 +527,18 @@ pub fn blueprint_save(app: &App, a: &BlueprintSaveArgs) -> Result<()> {
             brain::write(&l, &path, &text)?;
             if exec.contains(&rel) {
                 set_exec(&path)?;
+            }
+        }
+    }
+    let knowledge = project.dir.join("knowledge");
+    if knowledge.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        for entry in std::fs::read_dir(&knowledge)
+            .with_context(|| format!("cannot list {}", knowledge.display()))?
+        {
+            let entry = entry.with_context(|| format!("cannot list {}", knowledge.display()))?;
+            let rel = PathBuf::from("knowledge").join(entry.file_name());
+            if knowledge_file(&rel) && entry.file_type()?.is_file() {
+                brain::write(&l, &dest.join(rel), &read_text(&entry.path())?)?;
             }
         }
     }
