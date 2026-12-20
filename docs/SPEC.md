@@ -872,7 +872,7 @@ Keep every file short; these are defaults meant to be edited.
 
 Brain AGENTS.md: what the brain is, its layout, how to triage, budgets, "never edit generated workspace files".
 global/rules.md: work on the project branch; small focused commits; keep notes current; learn non-obvious findings; ask before destructive or publishing actions.
-Workflows: wrap-up, review-pr, triage, extract-to-shared (move code into a shared repo: separate PR, same behaviour and tests, then bump the consumer), start-session (run resume, read notes, confirm the plan).
+Workflows: wrap-up, review-pr, triage, extract-to-shared (move code into a shared repo: separate PR, same behaviour and tests, then bump the consumer), start-session (run resume, read notes, confirm the plan), preflight (check existing work, state and scope), research-round (evidence and challenge), optimize (baseline and compare), pr-factory (coordinate scoped packets and review).
 Project blueprints: fix (single repo; notes: Problem / Fix / Verify; open = true), feature (deps, ask_repos; notes: Goal / Plan / Decisions / Open questions / Next steps / Learnings), review (notes: PR / Summary / Concerns / Verdict, seeded from {{pr_*}}), explore (notes: Question / Findings; no branch work expected).
 Space blueprint default: rules.md with section headers only.
 Repo blueprint basic: README.md, .gitignore, AGENTS.md with a ## This repository stub.

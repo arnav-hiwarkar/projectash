@@ -37,6 +37,12 @@ static FILES: &[(&str, &str)] = &[
     ("brain/global/workflows/triage/SKILL.md", include_str!("builtin/workflows/triage/SKILL.md")),
     ("brain/global/workflows/wrap-up/SKILL.md", include_str!("builtin/workflows/wrap-up/SKILL.md")),
 
+    // M10 playbooks
+    ("brain/global/workflows/preflight/SKILL.md", include_str!("builtin/workflows/preflight/SKILL.md")),
+    ("brain/global/workflows/research-round/SKILL.md", include_str!("builtin/workflows/research-round/SKILL.md")),
+    ("brain/global/workflows/optimize/SKILL.md", include_str!("builtin/workflows/optimize/SKILL.md")),
+    ("brain/global/workflows/pr-factory/SKILL.md", include_str!("builtin/workflows/pr-factory/SKILL.md")),
+
     // M4 repo blueprints
     ("blueprints/basic/blueprint.toml", include_str!("builtin/blueprints/basic/blueprint.toml")),
     ("blueprints/basic/files/.gitignore", include_str!("builtin/blueprints/basic/files/.gitignore")),
