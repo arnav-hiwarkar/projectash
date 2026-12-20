@@ -197,6 +197,45 @@ fn setup_from_existing_brain() {
     assert!(out.contains("exists; not cloning"), "{out}");
 }
 
+#[test]
+fn setup_from_never_saves_local_edits_in_either_instance() {
+    let source = Env::new();
+    source.run(&["init"]);
+    let remote = source.bare("brain");
+    source.git(
+        &brain(&source),
+        &["push", "-q", &remote, "HEAD:refs/heads/main"],
+    );
+
+    let env = Env::new();
+    env.run(&["init"]);
+    let local = brain(&env);
+    let restored = env.home.join("shared");
+    let args = [
+        "setup",
+        "-y",
+        "--from",
+        &remote,
+        "--brain",
+        restored.to_str().unwrap(),
+    ];
+    fs::write(local.join("inbox.md"), "# Inbox\n- pending\n").unwrap();
+    env.run(&args);
+    assert_eq!(
+        env.git(&local, &["status", "--porcelain"]).trim(),
+        "M inbox.md"
+    );
+
+    fs::write(restored.join("inbox.md"), "# Inbox\n- review first\n").unwrap();
+    env.run(&args);
+    for dir in [local, restored] {
+        assert_eq!(
+            env.git(&dir, &["status", "--porcelain"]).trim(),
+            "M inbox.md"
+        );
+    }
+}
+
 /// The cloned brain's name (`main`) is already taken on this machine: it is registered as `main-2`
 /// (or as `-i NAME`), and the printed commands name it.
 #[test]

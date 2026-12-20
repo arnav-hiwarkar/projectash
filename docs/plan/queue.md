@@ -103,6 +103,7 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | [topics](packets/topics.md) | M10 Discover subsystem knowledge | L | — | brain/layers, context, recall, SPEC §10.2 and §10.5 | CLI, JSON docs and focused tests as needed | 45 | queued |
 | [sharing](packets/sharing.md) | M10 Converge shared brain clones | L | — | brain.rs save, sync.rs, SPEC §10.8 | CLI, JSON docs and focused tests as needed | 45 | queued |
 | [assignments](packets/assignments.md) | M10 Coordinate parallel work | L | — | board gather/model/views, SPEC §11 board | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [restore](packets/restore.md) | M10 Isolate second-machine setup | M | — | setup/run.rs and tests | sync_space visibility, SPEC §9.1 | 15 | running |
 | [playbooks](packets/playbooks.md) | M10 Portable factory and learning workflows | L | brief, topics, sharing, assignments | builtin workflows, guides, blueprints, SPEC §19 | CLI, JSON docs and focused tests as needed | 45 | queued |
 | [acceptance](packets/acceptance.md) | M10 Verify cold starts and upgrades | L | playbooks | doctor, CLI acceptance tests, README, SPEC §18 | CLI, JSON docs and focused tests as needed | 45 | queued |
 

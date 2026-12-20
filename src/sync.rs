@@ -165,7 +165,7 @@ fn warn_default(out: &Out, name: &Name, detected: &str, cfg: &RepoConfig) {
 }
 
 /// Fetch (or clone) every mirror of one space and print its block. Returns the number of failures.
-fn sync_space(app: &App, sp: &Space) -> Result<usize> {
+pub(crate) fn sync_space(app: &App, sp: &Space) -> Result<usize> {
     app.out.say(&sp.name);
     let repos: Vec<(Name, RepoConfig)> = sp
         .cfg
