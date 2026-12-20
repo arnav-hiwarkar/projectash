@@ -42,8 +42,9 @@ layer first: `--scope <layer>`, `--archive` for archived projects, `-n` for the 
    what is shared, and runs `projectash save -m triage`.
 
 ## Budgets and sharing
-- Soft limits in `projectash.toml` `[budget]` (rules 4 KB, learnings 12 KB, context 48 KB). Over the
-  context budget, AGENTS.md links global then space learnings instead of inlining them.
+- Soft limits in `projectash.toml` `[budget]` (rules 4 KB, learnings 12 KB, context 48 KB). A
+  learnings file over 2 KiB is linked in AGENTS.md instead of inlined; over the context budget, the
+  remaining learnings are linked general → specific. Rules stay inline.
 - `projectash context --explain` shows which files went into a workspace's AGENTS.md and their sizes.
 - The brain autocommits (`[git] autocommit`). `projectash save [-m MSG]` commits anything left and, with
   `[git] push = true` and a remote, pulls and pushes. `inbox.md` and `learnings.md` merge with

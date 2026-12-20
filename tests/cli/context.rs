@@ -464,3 +464,201 @@ fn context_without_knowledge_has_no_section() {
     fx.context(&[]);
     assert!(!fx.agents().contains("## Knowledge"));
 }
+
+#[test]
+fn context_references_long_learnings_in_repo_and_project_layers() {
+    let fx = setup();
+    fx.all_layers();
+    let repo_long = format!(
+        "## Builds\n{}\n## Testing\n- REPO-LONG-TAIL\n",
+        "- REPO-LONG-BODY a long line of repo advice\n".repeat(70)
+    );
+    write(
+        &fx.brain.join("spaces/demo/repos/libs/learnings.md"),
+        &repo_long,
+    );
+    let project_long = format!(
+        "# fix-x\n\n## Status\nstarted\n\n## Learnings\n### 学び\n{}\n",
+        "- プロジェクトの長い学びの行をここに書く。\n".repeat(90)
+    );
+    write(
+        &fx.brain.join("spaces/demo/projects/fix-x/notes.md"),
+        &project_long,
+    );
+    fx.context(&[]);
+    let t = fx.agents();
+    assert!(!t.contains("REPO-LONG-BODY"), "{t}");
+    assert!(!t.contains("プロジェクトの長い学び"), "{t}");
+    let repo_ref = format!(
+        "See {} (sections: Builds, Testing)",
+        fx.brain
+            .join("spaces/demo/repos/libs/learnings.md")
+            .display()
+    );
+    assert!(t.contains(&repo_ref), "{t}");
+    let project_ref = format!(
+        "See {}",
+        fx.brain
+            .join("spaces/demo/projects/fix-x/notes.md")
+            .display()
+    );
+    assert!(t.contains(&format!("### Project\n{project_ref}\n")), "{t}");
+    // Short learnings and every rule stay inline.
+    for keep in [
+        "LEARN-GLOBAL",
+        "LEARN-SPACE",
+        "RULE-GLOBAL",
+        "RULE-SPACE",
+        "RULE-REPO",
+        "RULE-PROJECT",
+    ] {
+        assert!(t.contains(keep), "{keep}\n{t}");
+    }
+    let out = fx.context(&["--explain"]);
+    for layer in ["Repo: libs", "Project"] {
+        assert!(
+            out.lines().any(|l| l.starts_with(layer)
+                && l.contains("learnings")
+                && l.ends_with("referenced")),
+            "{out}"
+        );
+    }
+    for layer in ["Global", "Space: demo"] {
+        assert!(
+            out.lines()
+                .any(|l| l.starts_with(layer) && l.contains("learnings") && l.ends_with("inlined")),
+            "{out}"
+        );
+    }
+    let ws = fx.ws.display().to_string();
+    let v: serde_json::Value =
+        serde_json::from_str(&fx.env.run(&["-C", &ws, "--json", "context", "--explain"])).unwrap();
+    let inlined = |layer: &str| {
+        v["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["layer"] == layer && f["part"] == "learnings")
+            .unwrap()["inlined"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(!inlined("repo:libs"));
+    assert!(!inlined("project"));
+    assert!(inlined("global"));
+    assert!(inlined("space:demo"));
+}
+
+#[test]
+fn context_budget_spends_global_through_project_across_repos() {
+    let fx = setup();
+    fx.all_layers();
+    let cfg = fx.brain.join("spaces/demo/projects/fix-x/project.toml");
+    let text = fs::read_to_string(&cfg).unwrap();
+    fs::write(
+        &cfg,
+        format!("{text}\n[repos.app]\nbase = \"main\"\nbranch = \"fix-x\"\n"),
+    )
+    .unwrap();
+    let body = |tag: &str| {
+        format!(
+            "## Notes\n- {tag} {}\n## More\n- {tag} tail\n",
+            "long advice line ".repeat(20)
+        )
+    };
+    write(&fx.brain.join("global/learnings.md"), &body("GLOBAL-LONG"));
+    write(
+        &fx.brain.join("spaces/demo/learnings.md"),
+        &body("SPACE-LONG"),
+    );
+    write(
+        &fx.brain.join("spaces/demo/repos/app/learnings.md"),
+        &body("APP-LONG"),
+    );
+    write(
+        &fx.brain.join("spaces/demo/repos/libs/learnings.md"),
+        &body("LIBS-LONG"),
+    );
+    write(
+        &fx.brain.join("spaces/demo/projects/fix-x/notes.md"),
+        &format!(
+            "# fix-x\n\n## Status\nstarted\n\n## Learnings\n### Notes\n- PROJECT-LONG {}\n### More\n- PROJECT-LONG tail\n",
+            "long advice line ".repeat(20)
+        ),
+    );
+    // Under the default 48 KB budget every medium learning stays inline.
+    fx.context(&[]);
+    let t = fx.agents();
+    for keep in [
+        "GLOBAL-LONG",
+        "SPACE-LONG",
+        "APP-LONG",
+        "LIBS-LONG",
+        "PROJECT-LONG",
+    ] {
+        assert!(t.contains(keep), "{keep}\n{t}");
+    }
+    // A 1 KB budget references all five, general → specific.
+    let p = fx.brain.join("projectash.toml");
+    let cfg = fs::read_to_string(&p).unwrap();
+    fs::write(&p, cfg.replace("context_kb = 48", "context_kb = 1")).unwrap();
+    fx.context(&[]);
+    let t = fx.agents();
+    for gone in [
+        "GLOBAL-LONG",
+        "SPACE-LONG",
+        "APP-LONG",
+        "LIBS-LONG",
+        "PROJECT-LONG",
+    ] {
+        assert!(!t.contains(gone), "{gone}\n{t}");
+    }
+    for keep in ["RULE-GLOBAL", "RULE-SPACE", "RULE-REPO", "RULE-PROJECT"] {
+        assert!(t.contains(keep), "{keep}\n{t}");
+    }
+    let out = fx.context(&["--explain"]);
+    let lines: Vec<&str> = out.lines().collect();
+    let mut last = 0;
+    for layer in [
+        "Global",
+        "Space: demo",
+        "Repo: app",
+        "Repo: libs",
+        "Project",
+    ] {
+        let at = lines
+            .iter()
+            .position(|l| {
+                l.starts_with(layer) && l.contains("learnings") && l.ends_with("referenced")
+            })
+            .unwrap_or_else(|| panic!("{layer} not referenced:\n{out}"));
+        assert!(at > last, "{layer} out of order:\n{out}");
+        last = at;
+    }
+    let ws = fx.ws.display().to_string();
+    let v: serde_json::Value =
+        serde_json::from_str(&fx.env.run(&["-C", &ws, "--json", "context", "--explain"])).unwrap();
+    let learnings: Vec<(&str, bool)> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["part"] == "learnings")
+        .map(|f| {
+            (
+                f["layer"].as_str().unwrap(),
+                f["inlined"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        learnings,
+        [
+            ("global", false),
+            ("space:demo", false),
+            ("repo:app", false),
+            ("repo:libs", false),
+            ("project", false),
+        ],
+        "{v}"
+    );
+}

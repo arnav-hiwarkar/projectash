@@ -538,7 +538,7 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 
 The overview (work/main) is titled `# main · <space> (overview)`, shows branches as `(detached)`, adds `Read-only overview: real changes belong in a project: projectash new NAME REPO`, and drops the resume, notes, project-scope and add bullets.
 
-Budget: if the render exceeds budget.context_kb, replace global learnings, then space learnings, with their path and their ## headings. Rules and repo/project learnings are always inlined.
+Budget: a learnings file over 2 KiB is replaced by a reference, `See <path> (sections: A, B)` listing at most 8 of its `##` headings (then `… and N more`), in any layer. A file stays inline when its reference would not be shorter than its body. If the render still exceeds budget.context_kb, spend the remaining budget general → specific: replace global learnings, then space learnings, then each repo's learnings, then the project's. Rules are never replaced.
 
 After the learnings, a ## Knowledge section indexes every topic of the workspace's layers, specific → general: `- Title: description (covers src/encode, src/hdr; read <absolute path>)`, the description cut to 200 characters. Bodies are never inlined and topics never count against the budget's replacements. With no topics the section is left out.
 
