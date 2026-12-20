@@ -251,7 +251,8 @@ when a repo is behind or missing, else `projectash board`.
 
 `files`: each rules/learnings file that went into the workspace AGENTS.md, general to specific. `layer` is
 `global`, `space:<name>`, `repo:<name>` or `project`. `part`: `rules` or `learnings`. `size` is in bytes;
-`inlined` is false when the file was replaced by a reference to fit the budget. `workflows`: the winning
+`inlined` is false when the file was replaced by a reference because it is over 2 KiB or to fit the
+budget. `workflows`: the winning
 workflow of each name, with the less specific layers it `overrides`. Top-level `size` is the rendered
 AGENTS.md in bytes; `budget_kb` is `budget.context_kb`. `topics`: each `knowledge/*.md` indexed in the
 AGENTS.md, general to specific; `covers` are its normalized `paths:` (`src/fx`, `libs:src`, `.`), `size` is
