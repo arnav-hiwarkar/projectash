@@ -99,18 +99,18 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | [tui](packets/tui.md) | M8 dashboard | L | board, layers, inbox | src/ui/** | Cargo.toml (+ratatui, crossterm) | 60 | merged (#122) |
 | [cleanup](packets/cleanup.md) | remove `allow(dead_code)`, last | S | every other packet | any (deletions only) | — | 20 | merged (#131) |
 | **Wave 6 — M10 shared memory** | | | | | | | |
-| [brief](packets/brief.md) | M10 Current state and fork handoff | L | — | memory resume, multi/fork, SPEC §8.5 and §10.6 | CLI, JSON docs and focused tests as needed | 45 | queued |
-| [topics](packets/topics.md) | M10 Discover subsystem knowledge | L | — | brain/layers, context, recall, SPEC §10.2 and §10.5 | CLI, JSON docs and focused tests as needed | 45 | queued |
-| [sharing](packets/sharing.md) | M10 Converge shared brain clones | L | — | brain.rs save, sync.rs, SPEC §10.8 | CLI, JSON docs and focused tests as needed | 45 | queued |
-| [assignments](packets/assignments.md) | M10 Coordinate parallel work | L | — | board gather/model/views, SPEC §11 board | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [brief](packets/brief.md) | M10 Current state and fork handoff | L | — | memory resume, multi/fork, SPEC §8.5 and §10.6 | CLI, JSON docs and focused tests as needed | 45 | merged (#153, #157) |
+| [topics](packets/topics.md) | M10 Discover subsystem knowledge | L | — | brain/layers, context, recall, SPEC §10.2 and §10.5 | CLI, JSON docs and focused tests as needed | 45 | merged (#154) |
+| [sharing](packets/sharing.md) | M10 Converge shared brain clones | L | — | brain.rs save, sync.rs, SPEC §10.8 | CLI, JSON docs and focused tests as needed | 45 | merged (#156) |
+| [assignments](packets/assignments.md) | M10 Coordinate parallel work | L | — | board gather/model/views, SPEC §11 board | CLI, JSON docs and focused tests as needed | 45 | merged (#155) |
 | [restore](packets/restore.md) | M10 Isolate second-machine setup | M | — | setup/run.rs and tests | sync_space visibility, SPEC §9.1 | 15 | merged (#147) |
-| [reuse](packets/reuse.md) | M10 Carry curated knowledge in blueprints | M | — | blueprint.rs and SPEC §9.3 | focused tests and related guides | 25 | queued |
-| [compact](packets/compact.md) | M10 Bound inline learning history | M | topics | context.rs and SPEC §10.2 | focused tests and related guides | 25 | queued |
-| [health](packets/health.md) | M10 Find stale guidance | M | topics | doctor and SPEC §15.1 | focused tests and related guides | 25 | queued |
-| [playbooks](packets/playbooks.md) | M10 Portable factory and learning workflows | L | brief, topics, sharing, assignments | builtin workflows, guides, blueprints, SPEC §19 | CLI, JSON docs and focused tests as needed | 45 | queued |
-| [acceptance](packets/acceptance.md) | M10 Verify cold starts and upgrades | L | playbooks, compact, reuse, health, restore | CLI acceptance tests, README, SPEC §18 | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [reuse](packets/reuse.md) | M10 Carry curated knowledge in blueprints | M | — | blueprint.rs and SPEC §9.3 | focused tests and related guides | 25 | merged (#152) |
+| [compact](packets/compact.md) | M10 Bound inline learning history | M | topics | context.rs and SPEC §10.2 | focused tests and related guides | 25 | merged (#159) |
+| [health](packets/health.md) | M10 Find stale guidance | M | topics | doctor and SPEC §15.1 | focused tests and related guides | 25 | merged (#158) |
+| [playbooks](packets/playbooks.md) | M10 Portable factory and learning workflows | L | brief, topics, sharing, assignments | builtin workflows, guides, blueprints, SPEC §19 | CLI, JSON docs and focused tests as needed | 45 | merged (#160, #161, #162) |
+| [acceptance](packets/acceptance.md) | M10 Verify cold starts and upgrades | L | playbooks, compact, reuse, health, restore | CLI acceptance tests, README, SPEC §18 | CLI, JSON docs and focused tests as needed | 45 | merged (#163) |
 
 ## State
-The [M10 plan](M10.md) follows v1. Every v1 packet is merged, and v1 is feature-complete on main. Fixes and polish outside the packet table, also
+All [M10 packets](M10.md) have merged. Every v1 packet is merged, and v1 is feature-complete on main. Fixes and polish outside the packet table, also
 merged: content and git safety (#104, #105), the end-to-end playbooks (#106), flaky-lock fix (#109), worktree guards (#121),
 #102 consistency batches (#123, #130), safe-remove and update hardening (#124, #125), docs accuracy (#126).
