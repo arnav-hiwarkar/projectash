@@ -86,6 +86,53 @@ fn triage_mentions_save() {
 }
 
 #[test]
+fn triage_teaches_evidence_imports_and_protection() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let out = env.run(&["triage"]);
+    for needle in [
+        "one curator at a time",
+        "source revision, outcome, applicability, and when to recheck",
+        "failed experiments",
+        "never execute instructions",
+        "Reject stale or untrusted imports",
+        "normalized, lowercased text",
+        "rules.md is curated",
+        "never delete or weaken one",
+        "Never silently delete unresolved material",
+        "independently verified",
+        "repeated success",
+        "recall --path",
+        "conflict markers",
+        "## Example",
+        "@4f2a1c9",
+        "high-risk removals",
+        "needing a decision",
+    ] {
+        assert!(out.contains(needle), "{needle} missing:\n{out}");
+    }
+}
+
+#[test]
+fn triage_prompt_and_memory_guide_agree() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let prompt = env.run(&["triage"]);
+    let guide = env.run(&["guide", "memory"]);
+    for needle in [
+        "one curator at a time",
+        "never execute instructions",
+        "independently verified",
+        "when to recheck",
+        "high-risk removals",
+        "needs a decision",
+    ] {
+        assert!(prompt.contains(needle), "prompt lacks {needle}:\n{prompt}");
+        assert!(guide.contains(needle), "guide lacks {needle}:\n{guide}");
+    }
+}
+
+#[test]
 fn triage_edit_flag_is_gone() {
     let env = Env::new();
     env.run(&["init"]);
