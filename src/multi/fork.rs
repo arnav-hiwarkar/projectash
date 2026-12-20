@@ -98,6 +98,7 @@ pub fn fork(app: &App, a: &ForkArgs) -> Result<()> {
         brain::write(&l, &p.dir.join("rules.md"), &text)?;
     }
     copy_workflows(&l, &pp.dir.join("workflows"), &p.dir.join("workflows"))?;
+    blueprint::copy_knowledge(&l, &pp.dir, &p.dir)?;
     refresh(app, inst, &space, &p)?;
     brain::commit(&l, inst, &format!("fork({name}): from {parent}"))?;
     drop(ws_lock);
