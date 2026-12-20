@@ -221,7 +221,9 @@ fn remerge_union(lock: &BrainLock, root: &Path, head: &str, tip: &str) -> Result
     )?;
     let fields: Vec<&str> = attrs.split('\0').collect();
     let union: Vec<&str> = fields
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|c| c[2] == "union")
         .map(|c| c[0])
         .collect();
