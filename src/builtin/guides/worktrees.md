@@ -24,7 +24,7 @@ marks the PRs ready for review.
 ```sh
 projectash main                       # work/main: every repo detached at origin/<default>
 projectash review app 412 --open      # project review-app-412 with the PR checked out
-projectash fork                       # sibling project from this one's heads
+projectash fork                       # sibling from this one's heads; notes start with a Handoff
 projectash drop libs                  # remove one repo, refusing unmerged work
 ```
 Two agents must never edit the same worktree. Give the second one its own project; bring a winning

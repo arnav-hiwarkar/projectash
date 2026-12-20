@@ -1,0 +1,25 @@
+---
+source: src/memory/brief.rs
+expression: n
+---
+# fix-x-2
+
+Forked from fix-x at 2026-03-10.
+
+## Handoff
+
+fix-x's present state when forked; its full history stays in spaces/demo/projects/fix-x/notes.md.
+
+Status:
+- [2026-03-05] entry 5
+- [2026-03-06] entry 6
+- [2026-03-07] entry 7
+- [2026-03-08] entry 8
+- [2026-03-09] entry 9
+- [2026-03-10] entry 10
+Next steps:
+- run app/test.sh
+
+## Status
+
+## Next steps

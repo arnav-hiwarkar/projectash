@@ -1,5 +1,6 @@
 //! Memory: learn, recall, resume, note, triage, log (SPEC §10).
 
+pub mod brief;
 mod log;
 mod resume;
 mod text;
@@ -41,14 +42,28 @@ pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
             });
         }
     };
-    let lines = |heading: &str| -> Vec<String> {
-        crate::md::section_body(&notes, heading)
-            .unwrap_or_default()
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(String::from)
-            .collect()
+    let mut earlier = std::collections::BTreeMap::new();
+    let mut current = |heading: &str, key: &str, entries: usize, bytes: usize| -> Vec<String> {
+        let body = crate::md::section_body(&notes, heading).unwrap_or_default();
+        let c = brief::current(&body, entries, bytes);
+        if c.earlier > 0 {
+            earlier.insert(key.to_string(), c.earlier);
+        }
+        c.lines
     };
+    let status = current("Status", "status", brief::MAX_ENTRIES, brief::MAX_BYTES);
+    let next_steps = current(
+        "Next steps",
+        "next_steps",
+        brief::MAX_ENTRIES,
+        brief::MAX_BYTES,
+    );
+    let handoff = current(
+        "Handoff",
+        "handoff",
+        brief::HANDOFF_ENTRIES,
+        brief::HANDOFF_BYTES,
+    );
     let mut commits = std::collections::BTreeMap::new();
     for r in summary.repos.iter().filter(|r| r.present) {
         let log = crate::git::run(
@@ -75,8 +90,11 @@ pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
     let now = chrono::Utc::now();
     let next = crate::views::render::next_for_resume(&summary);
     let r = Resume {
-        status: lines("Status"),
-        next_steps: lines("Next steps"),
+        status,
+        next_steps,
+        handoff,
+        earlier,
+        notes_file,
         commits,
         inbox,
         warnings: warnings(&summary, now),

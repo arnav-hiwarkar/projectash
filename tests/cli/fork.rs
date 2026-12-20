@@ -307,3 +307,85 @@ fn review_unknown_repo_exits_2() {
     let err = env.fail(&["review", "nope", "7"], 2);
     assert!(err.contains("unknown repo 'nope'"), "{err}");
 }
+
+/// The child gets the parent's present state (newest Status and Next steps, paths into the parent's
+/// workspace made repo-relative), its project rules and workflows, but none of the parent's history.
+/// `resume` in the child shows the handoff.
+#[test]
+fn fork_hands_off_present_state_without_history() {
+    let env = Env::new();
+    let (code, ws, _) = parent(&env);
+    let pdir = project_dir(&env, "fix-x");
+    let status: Vec<String> = (1..=20)
+        .map(|i| format!("- [2026-01-{i:02}] attempt {i:02} failed"))
+        .collect();
+    fs::write(
+        pdir.join("notes.md"),
+        format!(
+            "# fix-x\n\n## Status\n\n{}\n\n## Decisions\n\n- parent-only decision\n\n## Next steps\n\n- profile {}/app/src/main.rs\n",
+            status.join("\n"),
+            ws.display()
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(pdir.join("workflows/bench")).unwrap();
+    fs::write(
+        pdir.join("workflows/bench/SKILL.md"),
+        "---\nname: bench\ndescription: run the benchmark\n---\nRun it.\n",
+    )
+    .unwrap();
+    env.run(&["save", "-m", "parent notes"]);
+
+    env.run_in(&ws, &["fork"]);
+    let cdir = project_dir(&env, "fix-x-2");
+    let notes = fs::read_to_string(cdir.join("notes.md")).unwrap();
+    assert!(
+        notes.starts_with("# fix-x-2\n\nForked from fix-x at "),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("## Handoff\n\nfix-x's present state when forked; its full history stays in spaces/demo/projects/fix-x/notes.md.\n"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("attempt 20 failed") && notes.contains("attempt 15 failed"),
+        "{notes}"
+    );
+    assert!(!notes.contains("attempt 14 failed"), "{notes}");
+    assert!(!notes.contains("parent-only decision"), "{notes}");
+    assert!(notes.contains("- profile app/src/main.rs\n"), "{notes}");
+    assert!(!notes.contains("work/fix-x"), "{notes}");
+    assert!(notes.ends_with("\n## Status\n\n## Next steps\n"), "{notes}");
+    assert_eq!(
+        fs::read_to_string(cdir.join("workflows/bench/SKILL.md")).unwrap(),
+        fs::read_to_string(pdir.join("workflows/bench/SKILL.md")).unwrap()
+    );
+    let t = project_toml(&env, "fix-x-2");
+    assert!(t.get("owner").is_none(), "{t:?}");
+
+    let fws = code.join("work/fix-x-2");
+    let out = env.run_in(&fws, &["--no-fetch", "resume"]);
+    assert!(out.contains("## Handoff\n\nfix-x's present state"), "{out}");
+    assert!(out.contains("- profile app/src/main.rs"), "{out}");
+    assert!(!out.contains("## Status"), "{out}");
+
+    // The child stands alone: closing the parent with done leaves its handoff readable.
+    env.run(&["--yes", "done", "fix-x", "--force"]);
+    let out = env.run_in(&fws, &["--no-fetch", "resume"]);
+    assert!(out.contains("attempt 20 failed"), "{out}");
+}
+
+/// A parent without notes.md still forks; the handoff says there was nothing to carry.
+#[test]
+fn fork_without_parent_notes() {
+    let env = Env::new();
+    let (_, ws, _) = parent(&env);
+    fs::remove_file(project_dir(&env, "fix-x").join("notes.md")).unwrap();
+    env.run(&["save", "-m", "no notes"]);
+    env.run_in(&ws, &["fork"]);
+    let notes = fs::read_to_string(project_dir(&env, "fix-x-2").join("notes.md")).unwrap();
+    assert!(
+        notes.contains("fix-x had no Status or Next steps when forked; its notes: spaces/demo/projects/fix-x/notes.md.\n"),
+        "{notes}"
+    );
+}
