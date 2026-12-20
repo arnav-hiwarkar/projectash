@@ -862,7 +862,9 @@ pa new first-cut texturecraft-cli --deps --open
 
 Weekly routine: pa board → pa gc → pa triage in a brain session → pa save.
 
-Second machine: projectash setup --from git@github.com:me/projectash-brain.git, then pa open hardware-encoding (pushed branches come back).
+Second machine: projectash setup --from git@github.com:me/projectash-brain.git, then pa open hardware-encoding (pushed branches come back). The brain remote is opt-in: set git.push = true and save before cloning; run sync on the second machine to receive later curation and refresh context. Project branches need their own explicit push.
+
+Acceptance: exercise a two-repo project with a long journal, bounded fork handoff and advisory assignment; discover a path-matched topic without loading its body, file a worker learning from the inbox into that topic, and retrieve it after one sync on a second clone. Mandatory rules remain present. Existing focused tests cover topic health and sharing conflicts. This validates isolated local git fixtures, not network availability or recovery of unpushed work.
 
 Non-artCraft work: pa space new personal --root ~/Projects/personal. Global knowledge applies there too; artcraft knowledge stays out.
 

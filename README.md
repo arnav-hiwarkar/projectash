@@ -144,6 +144,41 @@ unmerged or dirty work without `--force`. Publishing (`push`, `pr`) is always ex
 once trusted: at a prompt, or with `pa doctor --fix --trust-hooks`, which shows each hook's path, sha256
 and first lines before trusting it.
 
+## Starting an agent session
+
+Open the project workspace and start with `pa resume` and `pa board`. The generated `AGENTS.md`
+contains mandatory rules and a topic index; run `pa recall --path effectcraft/src/encode` before
+editing, then read the relevant topic file. Topic bodies are loaded on demand. Use `pa learn --to
+repo:effectcraft "observation"` to send a learning to the inbox; a human reviews and files it into
+rules, learnings or a topic during `pa triage`. Rules belong in rules files, not only in topics.
+
+For parallel work, run `pa fork worker-name` from the parent workspace. The fork carries a bounded
+handoff; the full history remains in the parent notes. Record `Owner`, `Paths`, `Depends on` and
+`Acceptance` under `## Assignment` in the worker's notes. Assignments are advisory: they do not
+reserve paths or coordinate disconnected machines. See `pa guide agents` for hosts without automatic
+AGENTS.md support and for using memory with a host-owned worktree.
+
+## Sharing, upgrades and recovery
+
+A brain is local by default. To share it, configure a private git remote and explicitly set
+`[git] push = true` in the brain's `projectash.toml`, then run `pa save`. Only opt in after checking
+what the brain contains. On another machine install projectash and run `projectash setup --from
+<brain-git-url>`; open the project and run `pa sync` to fetch later brain changes and refresh context.
+Project branches must be pushed separately and explicitly if they need to be restored elsewhere.
+
+After upgrading projectash, run `projectash init` to add missing starter files. Existing customized
+starters are preserved: compare them with the current shipped versions and adopt changes deliberately.
+Use the `wrap-up` workflow in the brain's `global/workflows` before handing off a long session;
+keep the full journal and essential rules, and carry forward current status and next steps. `pa resume`
+and the fork handoff provide bounded context for the next session.
+
+If a shared brain save reports a conflict, follow its printed recovery command in the brain directory,
+resolve the files and continue the rebase, then `pa save` again. Commits are retained when a push
+fails. Run `pa doctor` to diagnose stale mirrors, hooks and knowledge metadata. For partial imports,
+inspect the reported errors and existing repos and imported memory before retrying. Workspaces can be
+rebuilt from the brain and available remote branches, but unpushed work and local-only files are not
+backups; preserve them before removing a workspace or machine.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your
