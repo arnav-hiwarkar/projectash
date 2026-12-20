@@ -279,3 +279,33 @@ fn schedule_is_gone() {
     env.fail(&["schedule", "on"], 2);
     env.fail(&["schedule", "status"], 2);
 }
+
+#[test]
+fn doctor_reports_topic_metadata_and_available_scoped_paths() {
+    let env = Env::new();
+    let code = healthy(&env);
+    let dir = env.home.join("projectash/spaces/demo/knowledge");
+    fs::create_dir_all(&dir).unwrap();
+    let topic = dir.join("stale.md");
+    let content = "---\npaths: app:gone, absent:missing, ../bad\n---\n# Topic\n";
+    fs::write(&topic, content).unwrap();
+    let (exit, out, err) = doctor(&env, &[]);
+    assert_eq!(exit, 0, "{out}\n{err}");
+    assert!(out.contains("no description"), "{out}");
+    assert!(out.contains("'../bad' ignored"), "{out}");
+    assert!(out.contains("app:gone"), "{out}");
+    assert!(!out.contains("absent:missing"), "{out}");
+    assert_eq!(fs::read_to_string(&topic).unwrap(), content);
+    let (_, json, _) = doctor(&env, &["--json"]);
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(
+        value["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "topics" && c["detail"].as_str().unwrap().contains("app:gone"))
+    );
+    fs::remove_dir_all(code.join("work/h1/app")).unwrap();
+    let (_, out, _) = doctor(&env, &[]);
+    assert!(!out.contains("app:gone"), "{out}");
+}
