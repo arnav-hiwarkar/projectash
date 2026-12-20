@@ -9,8 +9,8 @@ use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs,
 
 use super::app::{App, Tab};
 use crate::brain::Layer;
-use crate::model::{Checks, PrState, ProjectSummary, RepoState};
-use crate::out::{self, Sym};
+use crate::model::{Checks, PrState, ProjectSummary, RepoState, SpaceSummary};
+use crate::out::{self, Sym, Tone};
 use crate::paths;
 use crate::views::fmt::age;
 
@@ -218,7 +218,7 @@ fn projects(f: &mut Frame, area: Rect, app: &App, now: DateTime<Utc>) {
     }
 
     match app.project() {
-        Some((_, p)) => detail(f, right, app, p, now),
+        Some((s, p)) => detail(f, right, app, s, p, now),
         None => f.render_widget(placeholder(app, "").block(Block::bordered()), right),
     }
 }
@@ -245,7 +245,14 @@ fn project_line<'a>(app: &App, p: &'a ProjectSummary) -> Line<'a> {
     Line::from(spans)
 }
 
-fn detail(f: &mut Frame, area: Rect, app: &App, p: &ProjectSummary, now: DateTime<Utc>) {
+fn detail(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    s: &SpaceSummary,
+    p: &ProjectSummary,
+    now: DateTime<Utc>,
+) {
     let dot = sym(app, Sym::Dot);
     let title = format!(
         " {} {dot} {} {dot} {} ",
@@ -276,6 +283,28 @@ fn detail(f: &mut Frame, area: Rect, app: &App, p: &ProjectSummary, now: DateTim
     if !notes.is_empty() {
         lines.push(Line::raw(""));
         lines.extend(notes.into_iter().map(|n| Line::styled(n, dim())));
+    }
+    // Assignment and the overlaps it is part of (SPEC §11.4); advisory, like on the board.
+    let mut assigned: Vec<(Tone, String)> = p
+        .assignment
+        .as_ref()
+        .map(crate::views::board::assignment_lines)
+        .unwrap_or_default();
+    assigned.extend(
+        s.overlaps
+            .iter()
+            .filter(|x| x.a.project == p.name || x.b.project == p.name)
+            .map(|x| (Tone::Warn, crate::views::board::overlap_line(x))),
+    );
+    if !assigned.is_empty() {
+        lines.push(Line::styled("── assignment", dim()));
+        lines.extend(assigned.into_iter().map(|(tone, l)| {
+            let style = match tone {
+                Tone::Warn => Style::new().fg(Color::Yellow),
+                _ => dim(),
+            };
+            Line::styled(l, style)
+        }));
     }
     let p = Paragraph::new(lines)
         .wrap(Wrap { trim: false })

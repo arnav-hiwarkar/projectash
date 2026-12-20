@@ -72,7 +72,7 @@ Inbox	inbox.md at the brain root. Agents append learnings here and triage files 
 Blueprint	A reusable starting point for a space, a project or a new repo. Built-ins ship in the binary; yours live in the brain.
 rules.md: short, must-follow instructions. Curated, rarely changes.
 learnings.md: facts, gotchas, how things work. Grows, and triage compresses it.
-notes.md (project only): status, decisions, open questions, next steps, project learnings.
+notes.md (project only): status, decisions, open questions, next steps, project learnings, and an optional ## Assignment (§11.4).
 knowledge/<topic>.md: optional, one subsystem per file (how it works, its contract, past experiments). Only its title and description are loaded; the body is read on demand (§10.1).
 4. On-disk layout
 4.1 User config: ~/.config/projectash/config.toml
@@ -626,6 +626,22 @@ personal   ~/Projects/personal   synced 3h ago   2 repos
 
 brain ~/projectash: inbox 7 (oldest 9d) · 1 import batch · 2 files over budget · 3 commits unpushed
 → pa triage
+
+Assignments. A coordinator records who does what before parallel edits in an optional ## Assignment section of the project's notes.md:
+
+## Assignment
+- Owner: ash (agent 2)
+- Paths: effectcraft:src/encode, craft-libs:kernels/blur.rs
+- Depends on: blur-edge
+- Acceptance:
+  - cargo test -p effectcraft
+  - VT smoke test passes
+
+Fields are Owner (one), Paths and Depends on (comma-separated, or one per indented bullet) and Acceptance (one criterion per value or indented bullet), case-insensitive. A path is repo:path, or a bare repo name for the whole repo; the repo must be registered in the space. Paths are normalised (no ./, leading or trailing /), a glob component stands for its folder (src/**/*.rs → src), and .. is refused. A dependency names a project: open in the space, done (in projects/_archive/<date>-<name>), or missing. Board rows with an assignment get dim lines underneath: owner · paths · after deps (done/missing marked, missing in yellow), then accept: criteria joined by ;. Each line it can't read becomes a yellow notes.md ## Assignment: … line saying how to fix it, and the rest still counts; an unreadable notes.md is such a line, never a failed board. No section, or an empty one, shows nothing.
+
+Overlap: within one space, two open (not merged) projects whose paths in the same repo contain one another by whole path components (a parent folder, the same file, or the whole repo) get one yellow line after that space's projects: overlap in effectcraft: hardware-encoding (src/encode) and blur-edge (src/encode/vt.rs) ((all) for a whole repo). src/enc and src/encode don't overlap, nor do the same path in two repos, nor the same repo name in two spaces. Stale projects still count. The TUI's detail pane shows the same lines; --json carries assignment on each project (also in status) and overlaps on each space.
+
+Assignments are advisory. They reserve nothing, take no lock and change no command's behaviour or → line. Agents choose and coordinate work; projectash only shows what the notes say. Notes travel with the brain, so two disconnected clones can assign the same work until they sync; the overlap line then shows it.
 11.5 log
 
 A readable view of the brain's git history: date, kind (learn / note / triage / project new / done / blueprint), scope, one-line summary. --project P follows one project, including its archived notes. projectash's own brain commits use the subject format kind(scope): summary (e.g. learn(repo:effectcraft): …), which log parses.
@@ -899,3 +915,4 @@ Which commands have no --json? (Answer: guide, whose output is the guide itself;
 What URL does repo create register? (Answer: the one repo add NAME would, git@github.com:<owner>/<NAME>.git, whatever URL gh prints. §9.4.)
 What does a review project's notes say when gh is missing or cannot read the PR? (Answer: the title falls back to <repo>#<pr> and the PR line leaves out the author and URL; the review still starts. §8.4, §9.3.)
 Which commands were cut from v1 during the build? (Answer: rename and schedule, and the smaller items in §20's "Deferred from v1" list. The CLI and docs list only working commands.)
+Can an assignment reserve work? (Answer: no. ## Assignment in notes.md is advisory: board, the TUI and --json show it and warn on overlapping paths in the same repo of a space, but nothing locks, refuses or changes a → line, and disconnected brain clones can't see each other's assignments until they sync. §11.4.)

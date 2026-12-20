@@ -2,7 +2,9 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::model::{Board, BrainHealth, PrState, ProjectSummary, SpaceSummary};
+use crate::model::{
+    Assignment, Board, BrainHealth, DepState, Overlap, PrState, ProjectSummary, SpaceSummary,
+};
 use crate::out::{self, Out, Sym, Tone};
 use crate::paths;
 use crate::views::fmt::age;
@@ -24,11 +26,23 @@ pub fn render_board(b: &Board, now: DateTime<Utc>, o: &Out) -> Vec<String> {
     let mut lines = Vec::new();
     for (s, line) in b.spaces.iter().zip(space_lines) {
         lines.push(line);
-        for _ in &s.projects {
+        for p in &s.projects {
             if let Some(l) = project_lines.next() {
                 lines.push(format!("  {l}"));
             }
+            if let Some(a) = &p.assignment {
+                lines.extend(
+                    assignment_lines(a)
+                        .into_iter()
+                        .map(|(tone, l)| format!("      {}", o.paint(tone, &l))),
+                );
+            }
         }
+        lines.extend(
+            s.overlaps
+                .iter()
+                .map(|x| format!("  {}", o.paint(Tone::Warn, &overlap_line(x)))),
+        );
     }
     if !lines.is_empty() {
         lines.push(String::new());
@@ -81,6 +95,55 @@ pub fn next_for_board(b: &Board, many_instances: bool) -> String {
         Some((s, p)) => format!("projectash open {} -s {}{inst}", p.name, s.name),
         None => "projectash new NAME REPO".into(),
     }
+}
+
+/// A project's assignment under its board row: owner, paths and dependencies; acceptance; then one
+/// line per problem in its notes. Shared with the TUI's detail pane.
+pub fn assignment_lines(a: &Assignment) -> Vec<(Tone, String)> {
+    let mut out = Vec::new();
+    let mut head = Vec::new();
+    if let Some(o) = &a.owner {
+        head.push(format!("owner {o}"));
+    }
+    if !a.paths.is_empty() {
+        let paths: Vec<String> = a.paths.iter().map(ToString::to_string).collect();
+        head.push(paths.join(", "));
+    }
+    if !a.depends_on.is_empty() {
+        let deps: Vec<String> = a
+            .depends_on
+            .iter()
+            .map(|d| match d.state {
+                DepState::Open => d.project.to_string(),
+                DepState::Done => format!("{} (done)", d.project),
+                DepState::Missing => format!("{} (missing)", d.project),
+            })
+            .collect();
+        head.push(format!("after {}", deps.join(", ")));
+    }
+    if !head.is_empty() {
+        let missing = a.depends_on.iter().any(|d| d.state == DepState::Missing);
+        let tone = if missing { Tone::Warn } else { Tone::Dim };
+        out.push((tone, head.join(" · ")));
+    }
+    if !a.acceptance.is_empty() {
+        out.push((Tone::Dim, format!("accept: {}", a.acceptance.join("; "))));
+    }
+    out.extend(
+        a.problems
+            .iter()
+            .map(|p| (Tone::Warn, format!("notes.md ## Assignment: {p}"))),
+    );
+    out
+}
+
+/// `overlap in effectcraft: a (src/encode) and b (src/encode/vt.rs)`; the whole repo is `(all)`.
+pub fn overlap_line(x: &Overlap) -> String {
+    let side = |c: &crate::model::Claim| {
+        let path = if c.path.is_empty() { "all" } else { &c.path };
+        format!("{} ({path})", c.project)
+    };
+    format!("overlap in {}: {} and {}", x.repo, side(&x.a), side(&x.b))
 }
 
 fn space_row(s: &SpaceSummary, now: DateTime<Utc>) -> Vec<String> {
@@ -211,7 +274,8 @@ mod tests {
 
     use super::*;
     use crate::config::Name;
-    use crate::model::{Checks, Pr, RepoState};
+    use crate::model::assignment::{AssignedPath, Dependency};
+    use crate::model::{Checks, Claim, Pr, RepoState};
 
     fn n(s: &str) -> Name {
         s.parse().unwrap()
@@ -272,6 +336,7 @@ mod tests {
             update_paused: None,
             stale: false,
             merged: false,
+            assignment: None,
         }
     }
 
@@ -303,6 +368,51 @@ mod tests {
             vec![repo(0, 0, None)],
         );
         stale.stale = true;
+        stale.assignment = Some(Assignment {
+            owner: Some("reviewer".into()),
+            paths: vec![AssignedPath {
+                repo: n("effectcraft"),
+                path: String::new(),
+            }],
+            ..Assignment::default()
+        });
+        let mut hw = project(
+            "artcraft",
+            "hardware-encoding",
+            "feature",
+            1,
+            vec![
+                repo(3, 0, Some(PrState::Open)),
+                repo(5, 1, Some(PrState::Draft)),
+            ],
+        );
+        hw.assignment = Some(Assignment {
+            owner: Some("ash".into()),
+            paths: vec![
+                AssignedPath {
+                    repo: n("effectcraft"),
+                    path: "src/encode".into(),
+                },
+                AssignedPath {
+                    repo: n("craft-libs"),
+                    path: "kernels".into(),
+                },
+            ],
+            depends_on: vec![
+                Dependency {
+                    project: n("blur-edge"),
+                    state: DepState::Open,
+                },
+                Dependency {
+                    project: n("old-work"),
+                    state: DepState::Done,
+                },
+            ],
+            acceptance: vec!["cargo test -p effectcraft".into(), "VT smoke test".into()],
+            problems: vec![
+                "unknown field \"Reviewer\": use Owner, Paths, Depends on or Acceptance".into(),
+            ],
+        });
         Board {
             instance: n("main"),
             spaces: vec![
@@ -311,20 +421,18 @@ mod tests {
                     root: PathBuf::from("/srv/Projects/artCraft"),
                     synced: Some(now() - Duration::minutes(12)),
                     repos: 8,
-                    projects: vec![
-                        project(
-                            "artcraft",
-                            "hardware-encoding",
-                            "feature",
-                            1,
-                            vec![
-                                repo(3, 0, Some(PrState::Open)),
-                                repo(5, 1, Some(PrState::Draft)),
-                            ],
-                        ),
-                        merged,
-                        stale,
-                    ],
+                    projects: vec![hw, merged, stale],
+                    overlaps: vec![Overlap {
+                        repo: n("effectcraft"),
+                        a: Claim {
+                            project: n("hardware-encoding"),
+                            path: "src/encode".into(),
+                        },
+                        b: Claim {
+                            project: n("review-effectcraft-412"),
+                            path: String::new(),
+                        },
+                    }],
                 },
                 SpaceSummary {
                     name: n("personal"),
@@ -338,6 +446,7 @@ mod tests {
                         4,
                         vec![repo(2, 0, None)],
                     )],
+                    overlaps: vec![],
                 },
             ],
             brain: BrainHealth {

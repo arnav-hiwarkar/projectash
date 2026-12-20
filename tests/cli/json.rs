@@ -184,6 +184,7 @@ fn json_documented_row_keys() {
 fn json_documented_project_keys() {
     let (env, _, ws) = setup();
     let project = [
+        "assignment",
         "blueprint",
         "created",
         "inbox",
@@ -227,7 +228,10 @@ fn json_documented_project_keys() {
     let b = json(&env, &ws, &["board"]);
     assert_eq!(keys(&b["board"]), board);
     let space = &b["board"]["spaces"][0];
-    assert_eq!(keys(space), ["name", "projects", "repos", "root", "synced"]);
+    assert_eq!(
+        keys(space),
+        ["name", "overlaps", "projects", "repos", "root", "synced"]
+    );
     assert_eq!(keys(&space["projects"][0]), project);
     assert_eq!(
         keys(&b["board"]["brain"]),

@@ -494,6 +494,7 @@ pub mod tests {
             update_paused: None,
             stale: false,
             merged: false,
+            assignment: None,
         }
     }
 
@@ -519,6 +520,29 @@ pub mod tests {
         );
         hw.inbox = 2;
         hw.update_paused = Some(n("effectcraft"));
+        let effectcraft_src = crate::model::assignment::AssignedPath {
+            repo: n("effectcraft"),
+            path: "src".into(),
+        };
+        hw.assignment = Some(crate::model::Assignment {
+            owner: Some("ash".into()),
+            paths: vec![effectcraft_src.clone()],
+            acceptance: vec!["VT smoke test".into()],
+            ..crate::model::Assignment::default()
+        });
+        blur.assignment = Some(crate::model::Assignment {
+            paths: vec![effectcraft_src],
+            ..crate::model::Assignment::default()
+        });
+        let claim = |p: &str| crate::model::Claim {
+            project: n(p),
+            path: "src".into(),
+        };
+        let overlap = crate::model::Overlap {
+            repo: n("effectcraft"),
+            a: claim("blur-edge"),
+            b: claim("hardware-encoding"),
+        };
         let board = Board {
             instance: n("main"),
             spaces: vec![
@@ -528,6 +552,7 @@ pub mod tests {
                     synced: Some(now() - chrono::Duration::minutes(12)),
                     repos: 3,
                     projects: vec![blur, hw],
+                    overlaps: vec![overlap],
                 },
                 SpaceSummary {
                     name: n("personal"),
@@ -535,6 +560,7 @@ pub mod tests {
                     synced: None,
                     repos: 1,
                     projects: vec![project("site", 20, vec![repo("blog", 0, 0, 0, None)])],
+                    overlaps: vec![],
                 },
             ],
             brain: BrainHealth {

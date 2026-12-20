@@ -43,5 +43,6 @@ expression: "serde_json::to_string_pretty(&s).unwrap()"
   "inbox": 0,
   "update_paused": "web",
   "stale": false,
-  "merged": false
+  "merged": false,
+  "assignment": null
 }

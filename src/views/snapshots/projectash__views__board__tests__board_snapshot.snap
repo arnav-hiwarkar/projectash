@@ -4,8 +4,13 @@ expression: "render_board(&sample(), now(), &Out::default()).join(\"\\n\")"
 ---
 artcraft  /srv/Projects/artCraft  synced 12m ago  8 repos
   hardware-encoding       feature  ↑8  ● 1    PR 1 open · 1 draft  1d
+      owner ash · effectcraft:src/encode, craft-libs:kernels · after blur-edge, old-work (done)
+      accept: cargo test -p effectcraft; VT smoke test
+      notes.md ## Assignment: unknown field "Reviewer": use Owner, Paths, Depends on or Acceptance
   blur-edge               fix      ✓ merged                        2d   → done
   review-effectcraft-412  review   stale                           21d
+      owner reviewer · effectcraft
+  overlap in effectcraft: hardware-encoding (src/encode) and review-effectcraft-412 (all)
 personal  /srv/Projects/personal  synced 3h ago   2 repos
   site-redesign           feature  ↑2  clean                       4d
 

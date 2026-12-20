@@ -90,7 +90,8 @@ expression: "serde_json::to_string_pretty(&full()).unwrap()"
     "inbox": 0,
     "update_paused": "api",
     "stale": false,
-    "merged": false
+    "merged": false,
+    "assignment": null
   },
   "status": [
     "- [2026-03-09] login form posts twice; fix in web"

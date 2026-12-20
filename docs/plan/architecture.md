@@ -80,14 +80,16 @@ pub struct RepoState { pub repo: Name, pub path: PathBuf, pub present: bool, pub
     pub merged: bool /*display only*/, pub op: Option<GitOp>, pub pr: Option<Pr> }
 pub struct ProjectSummary { pub space: Name, pub name: Name, pub blueprint: String, pub created: NaiveDate,
     pub touched: DateTime<Utc>, pub notes_updated: Option<DateTime<Utc>>, pub repos: Vec<RepoState>,
-    pub issues: Vec<String>, pub inbox: u32, pub update_paused: Option<Name>, pub stale: bool, pub merged: bool }
+    pub issues: Vec<String>, pub inbox: u32, pub update_paused: Option<Name>, pub stale: bool, pub merged: bool,
+    pub assignment: Option<Assignment> }  // M10: notes.md ## Assignment, model/assignment.rs
 // model/safety.rs (SPEC §7.6), called in this order by done and drop; gc --apply uses only the last:
 pub enum Cleanup { Done, Drop }
 pub fn is_safe_to_remove(s: &RepoState, by: Cleanup) -> Result<(), Vec<String>>; // the one check; review exception for Done only
 pub fn recheck(s: &RepoState) -> Result<()>;                // after hooks: tip/branch/dirty/op/blockers unchanged, else exit 3
 pub fn preserve(mirror: &Path, project: &Name, repo: &Name, path: &Path) -> Result<Option<String>>; // archive refs, before removal
 pub fn delete_merged_branch(mirror: &Path, project: &Name, repo: &Name, branch: &str, base: &str) -> Result<bool>; // after a fetch
-// M6: SpaceSummary { name, root, synced: Option<DateTime<Utc>>, repos: u32, projects: Vec<ProjectSummary> }
+// M6: SpaceSummary { name, root, synced: Option<DateTime<Utc>>, repos: u32, projects: Vec<ProjectSummary>,
+//     overlaps: Vec<Overlap> }  // M10
 //     BrainHealth { root, inbox: u32, inbox_oldest: Option<NaiveDate>, import_batches: u32, over_budget: Vec<PathBuf>, unpushed: u32 }
 //     Board { instance: Name, spaces: Vec<SpaceSummary>, brain: BrainHealth }
 ```

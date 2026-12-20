@@ -305,6 +305,7 @@ mod tests {
             update_paused: None,
             stale: false,
             merged: false,
+            assignment: None,
         }
     }
 
