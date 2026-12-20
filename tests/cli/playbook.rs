@@ -1259,3 +1259,132 @@ fn non_artcraft_work() {
     assert!(explain.contains("global/rules.md"), "{explain}");
     assert!(!explain.contains("artcraft"), "{explain}");
 }
+
+/// A worker hands off bounded context, then a curated learning reaches a fresh machine.
+#[test]
+fn acceptance_cold_start_shared_learning() {
+    let a = Env::new();
+    let libs = a.remote("libs");
+    let app = a.remote("app");
+    let root = a.home.join("code/demo");
+    let brain = a.home.join("projectash");
+    step(
+        &a,
+        &[
+            "setup",
+            "-y",
+            "--brain",
+            &s(&brain),
+            "-s",
+            "demo",
+            "--root",
+            &s(&root),
+            "--owner",
+            "tester",
+            "--repos",
+            &format!("{libs},{app}"),
+        ],
+    );
+    step(&a, &["-s", "demo", "new", "feature", "libs", "app"]);
+    let ws = root.join("work/feature");
+    let notes = brain.join("spaces/demo/projects/feature/notes.md");
+    let history = (1..=40)
+        .map(|i| format!("- attempt {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    write(
+        &notes,
+        &format!("# feature\n\n## Status\n{history}\n\n## Next steps\n- inspect libs/src/encode\n"),
+    );
+    write(
+        &brain.join("global/rules.md"),
+        "# Rules\n- Always verify the shared contract.\n",
+    );
+    write(
+        &brain.join("spaces/demo/repos/libs/knowledge/encode.md"),
+        "---\ntitle: Encoding\ndescription: Encoder contract\npaths: src/encode\n---\n# Encoding\n- unrelated private body marker\n",
+    );
+    step(&a, &["-C", &s(&ws), "fork", "worker"]);
+    let child = root.join("work/worker");
+    let child_notes = brain.join("spaces/demo/projects/worker/notes.md");
+    let handoff = read(&child_notes);
+    assert!(
+        handoff.contains("attempt 40") && !handoff.contains("attempt 01"),
+        "{handoff}"
+    );
+    let mut assignment = handoff;
+    assignment.push_str("\n## Assignment\nOwner: worker\nPaths: libs:src/encode\nAcceptance: preserve the contract\n");
+    write(&child_notes, &assignment);
+    let board = step(&a, &["-s", "demo", "board"]);
+    assert!(
+        board.contains("worker") && board.contains("src/encode"),
+        "{board}"
+    );
+    let topics = step(
+        &a,
+        &[
+            "-C",
+            &s(&child),
+            "recall",
+            "--path",
+            "libs/src/encode/new.rs",
+        ],
+    );
+    assert!(
+        topics.contains("Encoder contract") && !topics.contains("unrelated private body marker"),
+        "{topics}"
+    );
+    step(
+        &a,
+        &[
+            "-C",
+            &s(&child),
+            "learn",
+            "--to",
+            "repo:libs",
+            "Encoder requires a session per thread",
+        ],
+    );
+    let inbox = brain.join("inbox.md");
+    assert!(read(&inbox).contains("Encoder requires a session per thread"));
+    let url = a.bare("brain");
+    a.git(&brain, &["remote", "add", "origin", &url]);
+    edit(
+        &brain.join("projectash.toml"),
+        "push = false",
+        "push = true",
+    );
+    step(&a, &["save", "-m", "initial handoff"]);
+    for repo in ["libs", "app"] {
+        a.git(&child.join(repo), &["push", "-q", "origin", "worker"]);
+    }
+    let b = Env::new();
+    let second = b.home.join("projectash");
+    step(&b, &["setup", "-y", "--from", &url, "--brain", &s(&second)]);
+    step(&b, &["-s", "demo", "open", "worker"]);
+    // A human moves the inbox observation into the topic and publishes it.
+    write(&inbox, "# Inbox\n\n");
+    write(
+        &brain.join("spaces/demo/repos/libs/knowledge/encode.md"),
+        "---\ntitle: Encoding\ndescription: Encoder contract\npaths: src/encode\n---\n# Encoding\n- Encoder requires a session per thread.\n",
+    );
+    step(&a, &["save", "-m", "curate encoder learning"]);
+    step(&b, &["-s", "demo", "sync"]);
+    let second_ws = b.home.join("code/demo/work/worker");
+    let found = step(
+        &b,
+        &[
+            "-C",
+            &s(&second_ws),
+            "recall",
+            "--path",
+            "libs/src/encode/new.rs",
+        ],
+    );
+    assert!(found.contains("Encoder contract"), "{found}");
+    assert!(
+        read(&second.join("spaces/demo/repos/libs/knowledge/encode.md"))
+            .contains("Encoder requires a session per thread")
+    );
+    assert!(read(&second_ws.join("AGENTS.md")).contains("Always verify the shared contract"));
+}
