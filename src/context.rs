@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::brain::{Doc, Layer, LayerId, Workflow};
+use crate::brain::{Doc, Layer, LayerId, Topic, Workflow};
 use crate::config::Name;
 use crate::md;
 
@@ -61,6 +61,8 @@ pub struct Rendered {
     pub report: Vec<Explain>,
     /// Sorted by name.
     pub workflows: Vec<WinningWorkflow>,
+    /// Every knowledge topic indexed, general → specific; bodies are never inlined.
+    pub topics: Vec<(LayerId, Topic)>,
 }
 
 const ASK_FIRST: &str = "- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`, `doctor --fix --trust-hooks`.";
@@ -91,10 +93,16 @@ pub fn render(input: &ContextInput) -> Rendered {
         }
     }
     let report = report(&input.layers, &referenced);
+    let topics = input
+        .layers
+        .iter()
+        .flat_map(|l| l.knowledge.iter().map(|t| (l.id.clone(), t.clone())))
+        .collect();
     Rendered {
         text,
         report,
         workflows,
+        topics,
     }
 }
 
@@ -148,6 +156,9 @@ fn compose(input: &ContextInput, workflows: &[WinningWorkflow], referenced: &[us
         })
         .collect();
     push_section(&mut out, "Learnings", learnings);
+    if let Some(k) = knowledge(&input.layers) {
+        out.push(k);
+    }
 
     if !workflows.is_empty() {
         let mut s = String::from("## Workflows\n");
@@ -233,6 +244,50 @@ fn space_repos_line(repos: &[Name]) -> Option<String> {
             names.join(", ")
         )
     })
+}
+
+const KNOWLEDGE_INTRO: &str = "Topic files are read on demand, not inlined here. Before you change files, run \
+`projectash recall --path <file>` to list the topics that cover them, and read those first.\n";
+
+/// The topic index, specific layer first: title, description, covered paths and the file to read.
+/// `None` when no layer has a topic.
+fn knowledge(layers: &[Layer]) -> Option<String> {
+    let parts: Vec<String> = layers
+        .iter()
+        .rev()
+        .filter(|l| !l.knowledge.is_empty())
+        .map(|l| {
+            let lines: Vec<String> = l.knowledge.iter().map(topic_line).collect();
+            format!("### {}\n{}\n", l.id.heading(), lines.join("\n"))
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "## Knowledge\n\n{KNOWLEDGE_INTRO}\n{}",
+        parts.join("\n")
+    ))
+}
+
+fn topic_line(t: &Topic) -> String {
+    let desc = t.short_description();
+    let mut s = if desc.is_empty() {
+        format!("- {}", t.title)
+    } else {
+        format!("- {}: {desc}", t.title)
+    };
+    let covers: Vec<&str> = t.covers.iter().map(|c| c.text.as_str()).collect();
+    if covers.is_empty() {
+        s.push_str(&format!(" (read {})", t.path.display()));
+    } else {
+        s.push_str(&format!(
+            " (covers {}; read {})",
+            covers.join(", "),
+            t.path.display()
+        ));
+    }
+    s
 }
 
 fn push_section(out: &mut Vec<String>, heading: &str, parts: Vec<String>) {
@@ -375,7 +430,12 @@ mod tests {
             rules: None,
             learnings: None,
             workflows: Vec::new(),
+            knowledge: Vec::new(),
         }
+    }
+
+    fn topic(path: &str, text: &str, repo: Option<&str>) -> Topic {
+        Topic::parse(PathBuf::from(path), text, repo)
     }
 
     fn row(folder: &str, slug: &str, branch: &str) -> RepoRow {
@@ -692,6 +752,63 @@ mod tests {
         );
         let learn = md::section_body(&t, "Learnings").unwrap();
         assert!(learn.contains("### Project\n"), "{learn}");
+    }
+
+    fn with_topics() -> ContextInput {
+        let b = "/home/me/projectash";
+        let mut input = full_input();
+        input.layers[0].knowledge = vec![topic(
+            &format!("{b}/global/knowledge/git.md"),
+            "---\ntitle: Git hygiene\ndescription: Rebase, never merge main into a branch\n---\nlong body: SECRET-BODY\n",
+            None,
+        )];
+        input.layers[2].knowledge = vec![
+            topic(
+                &format!("{b}/spaces/artcraft/repos/effectcraft/knowledge/encode.md"),
+                "---\ntitle: Video encoding\ndescription: How the encode pipeline is wired\npaths: src/encode/, src/hdr\n---\nbody: SECRET-BODY\n",
+                Some("effectcraft"),
+            ),
+            topic(
+                &format!("{b}/spaces/artcraft/repos/effectcraft/knowledge/stale.md"),
+                "# Stale\n",
+                Some("effectcraft"),
+            ),
+        ];
+        input
+    }
+
+    #[test]
+    fn knowledge_index_snapshot() {
+        let r = render(&with_topics());
+        let k = &r.text[r.text.find("## Knowledge").unwrap()..r.text.find("## Workflows").unwrap()];
+        insta::assert_snapshot!(k);
+        assert!(!r.text.contains("SECRET-BODY"));
+        assert_eq!(r.topics.len(), 3);
+        assert_eq!(r.topics[0].0, LayerId::Global);
+        assert!(r.topics[2].1.problems[0].starts_with("no description"));
+        // Rules and learnings are unchanged by topics.
+        let plain = render(&full_input()).text;
+        assert!(!plain.contains("## Knowledge"));
+        let before = |t: &str| t[..t.find("## Workflows").unwrap()].to_string();
+        assert!(before(&r.text).starts_with(&before(&plain)));
+    }
+
+    #[test]
+    fn knowledge_never_displaces_rules_under_budget() {
+        let mut input = with_topics();
+        input.budget_bytes = 100;
+        let r = render(&input);
+        assert!(r.text.contains("Never commit secrets"));
+        assert!(
+            r.text
+                .contains("- Video encoding: How the encode pipeline is wired")
+        );
+        assert!(
+            r.report
+                .iter()
+                .filter(|e| e.part == "rules")
+                .all(|e| e.inlined)
+        );
     }
 
     #[test]

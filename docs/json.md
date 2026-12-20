@@ -216,6 +216,17 @@ when a repo is behind or missing, else `projectash board`.
   "workflows": [
     { "name": "review-pr", "layer": "global", "overrides": [] }
   ],
+  "topics": [
+    {
+      "layer": "repo:libs",
+      "path": "/Users/me/projectash/spaces/demo/repos/libs/knowledge/fx.md",
+      "title": "Blur effects",
+      "description": "How the fx kernels are wired",
+      "covers": ["src/fx"],
+      "size": 118,
+      "problems": []
+    }
+  ],
   "size": 2592,
   "budget_kb": 48,
   "next": "projectash context"
@@ -226,7 +237,9 @@ when a repo is behind or missing, else `projectash board`.
 `global`, `space:<name>`, `repo:<name>` or `project`. `part`: `rules` or `learnings`. `size` is in bytes;
 `inlined` is false when the file was replaced by a reference to fit the budget. `workflows`: the winning
 workflow of each name, with the less specific layers it `overrides`. Top-level `size` is the rendered
-AGENTS.md in bytes; `budget_kb` is `budget.context_kb`.
+AGENTS.md in bytes; `budget_kb` is `budget.context_kb`. `topics`: each `knowledge/*.md` indexed in the
+AGENTS.md, general to specific; `covers` are its normalized `paths:` (`src/fx`, `libs:src`, `.`), `size` is
+the file in bytes, and `problems` says what is wrong with its metadata and how to fix it (empty when none).
 
 ## M3
 
@@ -252,13 +265,26 @@ entries are learnings, else `null`.
   "hits": [
     { "layer": "global", "path": "global/learnings.md", "line": 1, "text": "- run cargo test before pushing" }
   ],
+  "topics": [
+    {
+      "layer": "repo:libs",
+      "path": "spaces/demo/repos/libs/knowledge/fx.md",
+      "title": "Blur effects",
+      "description": "How the fx kernels are wired",
+      "covers": ["src/fx"],
+      "why": ["src/fx covers libs/src/fx/blur.rs"]
+    }
+  ],
   "next": "projectash recall --archive cargo"
 }
 ```
 
 `path` is relative to the brain; `line` is 1-based. Most specific layer first. `next` is never `null`:
 without `--archive` it is `projectash recall --archive <query>`; with it, `projectash log --project <p>`
-for the first archived project hit, else `projectash log`.
+for the first archived project hit, else `projectash log`. `topics` (empty when none): knowledge topics whose
+title or description holds every word, or whose `paths:` reach a `--path`, most specific layer first; `path`
+is relative to the brain and `why` lists each reason. With `--path` and no words, `next` is
+`cat <absolute path of the first topic>`, or `projectash recall "<words>"` when no topic matched.
 
 ### `triage`
 

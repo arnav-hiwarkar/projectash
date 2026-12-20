@@ -452,8 +452,11 @@ pub struct LearnArgs {
 
 #[derive(Args, Debug)]
 pub struct RecallArgs {
-    #[arg(required = true, value_name = "QUERY")]
+    #[arg(required_unless_present = "path", value_name = "QUERY")]
     pub query: Vec<String>,
+    /// A file or folder you are about to change: list the knowledge topics that cover it (repeatable)
+    #[arg(long, value_name = "PATH")]
+    pub path: Vec<String>,
     /// project, space, global or repo:<name>
     #[arg(long, value_name = "SCOPE")]
     pub scope: Option<Scope>,

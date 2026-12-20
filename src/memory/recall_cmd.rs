@@ -1,18 +1,23 @@
 //! `projectash recall` (SPEC §10.5): gather the brain's memory files as `Source`s, then search and print.
 
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 
-use super::recall::{Hit, Source, render_hits, search};
+use super::recall::{Hit, Source, Target, TopicHit, render_hits, render_topics, search, topics};
+use crate::brain::topic;
 use crate::cli::RecallArgs;
+use crate::config::Name;
 use crate::locate::App;
+use crate::paths;
+use crate::workspace::Project;
 
 #[derive(Serialize)]
 struct Hits {
     hits: Vec<Hit>,
+    topics: Vec<TopicHit>,
     next: Option<String>,
 }
 
@@ -24,22 +29,152 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
         .as_ref()
         .zip(loc.project.as_ref())
         .map(|(s, p)| (s.name.to_string(), p.to_string()));
+    let targets = targets(app, &a.path)?;
     let sources = gather(&inst.root, here.as_ref(), a.archive)?;
     let hits = search(&sources, &a.query, a.scope.as_ref(), a.n);
-    let next = Some(next_for(&hits, &a.query, a.archive));
+    let space = loc.space.as_ref().map(|s| s.name.to_string());
+    let topics = topics(
+        &sources,
+        &a.query,
+        &targets,
+        space.as_deref(),
+        a.scope.as_ref(),
+        a.n,
+    );
+    let words = !a.query.iter().all(|w| w.trim().is_empty());
+    // JSON paths are absolute, text contracts `~` (docs/json.md).
+    let next = |abs: bool| {
+        Some(if words {
+            next_for(&hits, &a.query, a.archive)
+        } else {
+            match topics.first() {
+                Some(t) if abs => format!("cat {}", inst.root.join(&t.path).display()),
+                Some(t) => format!("cat {}", paths::contract(&inst.root.join(&t.path))),
+                None => "projectash recall \"<words>\"".to_string(),
+            }
+        })
+    };
     if app.g.json {
-        return app.out.json(&Hits { hits, next });
+        let next = next(true);
+        return app.out.json(&Hits { hits, topics, next });
     }
-    for line in render_hits(&hits) {
-        app.out.row(&line);
+    let next = next(false);
+    if !topics.is_empty() {
+        app.out.row("Topics");
+        for line in render_topics(&topics) {
+            app.out.row(&line);
+        }
+        if words {
+            app.out.row("");
+            app.out.row("Hits");
+        }
     }
-    if hits.is_empty() {
-        app.out.row("no hits");
+    if words {
+        for line in render_hits(&hits) {
+            app.out.row(&line);
+        }
+        if hits.is_empty() {
+            app.out.row("no hits");
+        }
+    } else if topics.is_empty() {
+        app.out
+            .row(&format!("no topics cover {}", a.path.join(", ")));
     }
     if let Some(n) = &next {
         app.out.next(n);
     }
     Ok(())
+}
+
+/// Resolve each `--path` against the current folder into (repo, repo-relative path) of the located
+/// workspace. The path need not exist yet; it must stay inside one of the workspace's repos.
+fn targets(app: &App, args: &[String]) -> Result<Vec<Target>> {
+    if args.is_empty() {
+        return Ok(Vec::new());
+    }
+    let loc = app.loc()?;
+    let (Some(ws), Some(name)) = (&loc.workspace, &loc.project) else {
+        bail!("recall --path needs a workspace; cd into one or pass -C DIR");
+    };
+    let space = app.space()?;
+    let repos: Vec<Name> = if &**name == "main" {
+        space.cfg.repos.keys().cloned().collect()
+    } else {
+        Project::load(space, name)?
+            .cfg
+            .repos
+            .keys()
+            .cloned()
+            .collect()
+    };
+    args.iter()
+        .map(|arg| target(ws, &app.cwd, arg, &repos))
+        .collect()
+}
+
+fn target(ws: &Path, cwd: &Path, arg: &str, repos: &[Name]) -> Result<Target> {
+    let names: Vec<&str> = repos.iter().map(|r| &**r).collect();
+    let outside = || {
+        anyhow!(
+            "{arg} is outside the workspace {}; pass a path inside one of its repos ({})",
+            paths::contract(ws),
+            names.join(", ")
+        )
+    };
+    let abs = lexical(&cwd.join(arg)).ok_or_else(outside)?;
+    let rel = within(ws, &abs).ok_or_else(outside)?;
+    let mut segs: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if segs.is_empty() || !names.contains(&segs[0].as_str()) {
+        return Err(outside());
+    }
+    let repo = segs.remove(0);
+    let rel = segs.join("/");
+    // The same rule topic paths follow: no `..` left, nothing absolute.
+    let rel = topic::segments(&rel).ok_or_else(outside)?;
+    let shown = if rel.is_empty() {
+        format!("{repo}/")
+    } else {
+        format!("{repo}/{}", rel.join("/"))
+    };
+    Ok(Target { repo, rel, shown })
+}
+
+/// `.` and `..` resolved without touching the disk. `None` if `..` climbs above the root.
+fn lexical(p: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() || out.as_os_str().is_empty() {
+                    return None;
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// `abs` relative to `ws`, also when one of them is spelled through a symlink (`/var` vs
+/// `/private/var`): the deepest existing ancestor of `abs` is resolved, the rest appended.
+fn within(ws: &Path, abs: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = abs.strip_prefix(ws) {
+        return Some(rel.to_path_buf());
+    }
+    let real_ws = ws.canonicalize().ok()?;
+    let mut base = abs;
+    let mut rest = Vec::new();
+    while base.symlink_metadata().is_err() {
+        rest.push(base.file_name()?);
+        base = base.parent()?;
+    }
+    let mut real = base.canonicalize().ok()?;
+    real.extend(rest.iter().rev());
+    real.strip_prefix(&real_ws).ok().map(Path::to_path_buf)
 }
 
 /// Every view ends with a `→` line (SPEC §22): widen to the archive first; after an archive
@@ -124,6 +259,9 @@ impl Gather<'_> {
         for w in dirs(&self.root.join(dir).join("workflows"))? {
             self.add(label, format!("{dir}/workflows/{w}/SKILL.md"), true)?;
         }
+        for k in md_files(&self.root.join(dir).join("knowledge"))? {
+            self.add_file(label, format!("{dir}/knowledge/{k}"), false, true)?;
+        }
         Ok(())
     }
 
@@ -142,6 +280,16 @@ impl Gather<'_> {
     }
 
     fn add(&mut self, label: &str, path: String, description_only: bool) -> Result<()> {
+        self.add_file(label, path, description_only, false)
+    }
+
+    fn add_file(
+        &mut self,
+        label: &str,
+        path: String,
+        description_only: bool,
+        knowledge: bool,
+    ) -> Result<()> {
         let full = self.root.join(&path);
         match std::fs::read_to_string(&full) {
             Ok(text) => {
@@ -150,6 +298,7 @@ impl Gather<'_> {
                     path,
                     text,
                     description_only,
+                    knowledge,
                 });
                 Ok(())
             }
@@ -175,6 +324,28 @@ fn dirs(dir: &Path) -> Result<Vec<String>> {
         let entry = entry.with_context(|| format!("cannot list {}", dir.display()))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.starts_with('.') && entry.path().is_dir() {
+            out.push(name);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// `.md` file names directly in `dir`, sorted, dotfiles skipped. Missing dir → empty.
+fn md_files(dir: &Path) -> Result<Vec<String>> {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(e)
+                .with_context(|| format!("cannot list {}; check its permissions", dir.display()));
+        }
+    };
+    let mut out = Vec::new();
+    for entry in rd {
+        let entry = entry.with_context(|| format!("cannot list {}", dir.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with('.') && name.ends_with(".md") && entry.path().is_file() {
             out.push(name);
         }
     }
@@ -208,6 +379,33 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn names(v: &[&str]) -> Vec<Name> {
+        v.iter().map(|n| n.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn target_resolves_inside_a_repo() {
+        let ws = Path::new("/w/proj");
+        let repos = names(&["web", "api"]);
+        let t = |cwd: &str, arg: &str| target(ws, Path::new(cwd), arg, &repos);
+        let got = t("/w/proj", "web/src/./new/file.rs").unwrap();
+        assert_eq!(got.repo, "web");
+        assert_eq!(got.rel, ["src", "new", "file.rs"]);
+        assert_eq!(got.shown, "web/src/new/file.rs");
+        assert_eq!(t("/w/proj/web/src", "../../api").unwrap().shown, "api/");
+        assert_eq!(t("/elsewhere", "/w/proj/api/x").unwrap().shown, "api/x");
+        for (cwd, bad) in [
+            ("/w/proj", "web/../../etc/passwd"),
+            ("/w/proj", ".projectash/notes.md"),
+            ("/w/proj", "ghost/x"),
+            ("/w/proj", "."),
+            ("/", "../.."),
+        ] {
+            let e = t(cwd, bad).unwrap_err().to_string();
+            assert!(e.contains("outside the workspace"), "{bad}: {e}");
+        }
+    }
 
     #[test]
     fn archived_project_strips_date() {

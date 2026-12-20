@@ -578,6 +578,7 @@ pub mod tests {
                         description: "Update notes at session end".into(),
                         dir: PathBuf::from("/brain/global/workflows/wrap-up"),
                     }],
+                    knowledge: Vec::new(),
                 },
                 Layer {
                     id: LayerId::Space(n("artcraft")),
@@ -587,6 +588,7 @@ pub mod tests {
                         "- Build with -j3 on the laptop.\n",
                     ),
                     workflows: Vec::new(),
+                    knowledge: Vec::new(),
                 },
                 Layer {
                     id: LayerId::Repo(n("effectcraft")),
@@ -596,6 +598,7 @@ pub mod tests {
                     ),
                     learnings: None,
                     workflows: Vec::new(),
+                    knowledge: Vec::new(),
                 },
             ],
             shortcut: "pa".into(),

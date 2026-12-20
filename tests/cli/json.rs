@@ -62,10 +62,10 @@ fn json_documented_top_level_keys() {
         (&["ls", "--names"], &["next", "projects"]),
         (&["ls", "--archived"], &["archived", "next"]),
         (&["log"], &["entries", "next"]),
-        (&["recall", "cargo"], &["hits", "next"]),
+        (&["recall", "cargo"], &["hits", "next", "topics"]),
         (
             &["context", "--explain"],
-            &["budget_kb", "files", "next", "size", "workflows"],
+            &["budget_kb", "files", "next", "size", "topics", "workflows"],
         ),
         (&["board"], &["board", "next"]),
         (&["board", "--all"], &["boards", "next"]),
