@@ -1,8 +1,8 @@
 # M10 — Verify cold starts and upgrades
 
-See [the delivery plan](../M10.md). Dependencies — playbooks.
+See [the delivery plan](../M10.md). Dependencies — playbooks, compact, reuse, health, restore.
 
-Own doctor, CLI acceptance tests, README, SPEC §18, related tests and necessary shared wiring.
+Own CLI acceptance tests, README, SPEC §18, related tests and necessary shared wiring.
 
 ## Done
 
