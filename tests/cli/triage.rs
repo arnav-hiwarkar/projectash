@@ -126,6 +126,7 @@ fn triage_prompt_and_memory_guide_agree() {
         "when to recheck",
         "high-risk removals",
         "needs a decision",
+        "Keep unresolved imports in their original batch",
     ] {
         assert!(prompt.contains(needle), "prompt lacks {needle}:\n{prompt}");
         assert!(guide.contains(needle), "guide lacks {needle}:\n{guide}");
