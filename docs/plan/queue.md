@@ -98,8 +98,15 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | [json-m6](packets/json-m6.md) | docs/json.md board + `--json` audit | S | board, json-m2 | docs/json.md | — | 10 | merged (#117) |
 | [tui](packets/tui.md) | M8 dashboard | L | board, layers, inbox | src/ui/** | Cargo.toml (+ratatui, crossterm) | 60 | merged (#122) |
 | [cleanup](packets/cleanup.md) | remove `allow(dead_code)`, last | S | every other packet | any (deletions only) | — | 20 | merged (#131) |
+| **Wave 6 — M10 shared memory** | | | | | | | |
+| [brief](packets/brief.md) | M10 Current state and fork handoff | L | — | memory resume, multi/fork, SPEC §8.5 and §10.6 | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [topics](packets/topics.md) | M10 Discover subsystem knowledge | L | — | brain/layers, context, recall, SPEC §10.2 and §10.5 | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [sharing](packets/sharing.md) | M10 Converge shared brain clones | L | — | brain.rs save, sync.rs, SPEC §10.8 | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [assignments](packets/assignments.md) | M10 Coordinate parallel work | L | — | board gather/model/views, SPEC §11 board | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [playbooks](packets/playbooks.md) | M10 Portable factory and learning workflows | L | brief, topics, sharing, assignments | builtin workflows, guides, blueprints, SPEC §19 | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [acceptance](packets/acceptance.md) | M10 Verify cold starts and upgrades | L | playbooks | doctor, CLI acceptance tests, README, SPEC §18 | CLI, JSON docs and focused tests as needed | 45 | queued |
 
 ## State
-Complete: every packet above is merged, and v1 is feature-complete on main. Fixes and polish outside the packet table, also
+The [M10 plan](M10.md) follows v1. Every v1 packet is merged, and v1 is feature-complete on main. Fixes and polish outside the packet table, also
 merged: content and git safety (#104, #105), the end-to-end playbooks (#106), flaky-lock fix (#109), worktree guards (#121),
 #102 consistency batches (#123, #130), safe-remove and update hardening (#124, #125), docs accuracy (#126).
