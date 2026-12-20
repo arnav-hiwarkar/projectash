@@ -83,7 +83,7 @@ pub enum Cmd {
     Path(PathArgs),
     /// Safe cleanup and archive
     Done(DoneArgs),
-    /// Fetch every mirror, refresh main, regenerate contexts, save the brain
+    /// Save the brain, fetch every mirror, refresh main, regenerate contexts
     Sync(SyncArgs),
     /// Rebase/merge every project repo onto its base, in dependency order
     Update(UpdateArgs),

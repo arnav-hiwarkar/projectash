@@ -700,14 +700,20 @@ fn save_reports_rebase_conflicts() {
     let url = env.remote("brain");
     env.commit_to("brain", "main", "global/rules.md", "# theirs\n");
     publishable(&env, &url);
-    let e = env.fail(&["save"], 1);
-    assert!(e.contains("conflicts in: global/rules.md"), "{e}");
-    assert!(
-        e.contains("then: git rebase --continue && projectash save"),
-        "{e}"
-    );
-    let e = env.fail(&["save"], 1);
-    assert!(e.contains("the brain has a rebase in progress"), "{e}");
+    for _ in 0..2 {
+        let e = env.fail(&["save"], 3);
+        assert!(
+            e.contains("the brain and origin both changed global/rules.md"),
+            "{e}"
+        );
+        assert!(
+            e.contains(
+                "git rebase --continue (git rebase --abort backs out), then: projectash save"
+            ),
+            "{e}"
+        );
+        assert!(!brain(&env).join(".git/rebase-merge").exists());
+    }
 }
 
 #[test]
