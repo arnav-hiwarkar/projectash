@@ -105,19 +105,19 @@ def milestone_of(row):
     if row["id"] in MILESTONE_OVERRIDES:
         return MILESTONE_OVERRIDES[row["id"]]
     # Title first ("M3 §1", "M0–M2" -> the highest), then the id (m1), then the brief's first M<n>.md.
-    in_title = [int(d) for d in re.findall(r"\bM(\d)", row["raw_title"])]
+    in_title = [int(d) for d in re.findall(r"\bM(\d+)", row["raw_title"])]
     if in_title:
         return max(in_title)
-    m = re.match(r"m(\d)$", row["id"])
+    m = re.match(r"m(\d+)$", row["id"])
     if not m and row["brief"]:
-        m = re.search(r"\bM(\d)[ab]?\.md", row["brief"].read_text())
+        m = re.search(r"\bM(\d+)[ab]?\.md", row["brief"].read_text())
     return int(m.group(1)) if m else None
 
 
 def milestone_descriptions():
     out = {}
     for line in README.read_text().splitlines():
-        m = re.match(r"\|\s*M(\d)[ab]?\s*\|([^|]+)\|", line)
+        m = re.match(r"\|\s*M(\d+)[ab]?\s*\|([^|]+)\|", line)
         if m:
             n = int(m.group(1))
             out[n] = (out[n] + "; " if n in out else "") + m.group(2).strip()
@@ -205,11 +205,11 @@ def main():
         if name not in have:
             gh("label", "create", name, *R, "--color", color, "--description", desc, mutate=True)
 
-    # Milestones M0..M9.
+    # Milestones M0..M10.
     ms = json.loads(gh("api", f"repos/{REPO}/milestones?state=all&per_page=100"))
     have_ms = {m["title"] for m in ms}
     descs = milestone_descriptions()
-    for n in range(10):
+    for n in range(11):
         if f"M{n}" not in have_ms:
             gh("api", f"repos/{REPO}/milestones", "-f", f"title=M{n}", "-f", f"description={descs.get(n, '')}",
                mutate=True)
