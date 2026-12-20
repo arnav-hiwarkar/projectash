@@ -802,7 +802,7 @@ Release builds for aarch64-apple-darwin (Apple Silicon only; Intel Macs build fr
 17. Milestones
 
 Each milestone ends green (fmt, clippy, tests, --no-default-features build) and usable on its own. Don't build ahead.
-Status: M0–M9 done. v1 is feature-complete; docs/plan/README.md lists each milestone's PRs.
+Status: M0–M10 done. v1 is feature-complete; docs/plan/README.md lists each milestone's PRs.
 
 	Milestone	Contents
 M0	Skeleton (done)	clap tree with every command (unimplemented → "not yet implemented", exit 1), config, init (brain skeleton incl. .gitattributes), instance, context detection, ask, lock, output/style helpers, prompt, test harness
@@ -815,7 +815,7 @@ M6	Views & shell (done)	no-argument summary, board, --json conventions (+docs/js
 M7	Maintenance (done)	hooks (+trust), doctor --fix, gc
 M8	Dashboard (done)	ui (Projects, Inbox, Knowledge tabs; every action; CLI footer)
 M9	Ship (done)	README from §18, guides + the guide command, install script, release workflow, Homebrew tap, examples/artcraft/ space blueprint
-M10	Shared memory (planned)	Compact handoff, topic discovery, sharing, assignments, reusable workflows and acceptance tests (docs/plan/M10.md)
+M10	Shared memory (done)	Compact handoff, topic discovery, sharing, assignments, reusable workflows and acceptance tests (docs/plan/M10.md)
 18. Playbooks (acceptance tests in prose)
 
 First run (migrating from a common folder)

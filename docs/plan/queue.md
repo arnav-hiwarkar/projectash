@@ -107,10 +107,10 @@ Est. = minutes of agent time. Every packet has a brief; the allocator refreshes 
 | [reuse](packets/reuse.md) | M10 Carry curated knowledge in blueprints | M | — | blueprint.rs and SPEC §9.3 | focused tests and related guides | 25 | merged (#152) |
 | [compact](packets/compact.md) | M10 Bound inline learning history | M | topics | context.rs and SPEC §10.2 | focused tests and related guides | 25 | merged (#159) |
 | [health](packets/health.md) | M10 Find stale guidance | M | topics | doctor and SPEC §15.1 | focused tests and related guides | 25 | merged (#158) |
-| [playbooks](packets/playbooks.md) | M10 Portable factory and learning workflows | L | brief, topics, sharing, assignments | builtin workflows, guides, blueprints, SPEC §19 | CLI, JSON docs and focused tests as needed | 45 | queued |
-| [acceptance](packets/acceptance.md) | M10 Verify cold starts and upgrades | L | playbooks, compact, reuse, health, restore | CLI acceptance tests, README, SPEC §18 | CLI, JSON docs and focused tests as needed | 45 | queued |
+| [playbooks](packets/playbooks.md) | M10 Portable factory and learning workflows | L | brief, topics, sharing, assignments | builtin workflows, guides, blueprints, SPEC §19 | CLI, JSON docs and focused tests as needed | 45 | merged (#160, #161, #162) |
+| [acceptance](packets/acceptance.md) | M10 Verify cold starts and upgrades | L | playbooks, compact, reuse, health, restore | CLI acceptance tests, README, SPEC §18 | CLI, JSON docs and focused tests as needed | 45 | merged (#163) |
 
 ## State
-The [M10 plan](M10.md) follows v1. Every v1 packet is merged, and v1 is feature-complete on main. Fixes and polish outside the packet table, also
+All [M10 packets](M10.md) have merged. Every v1 packet is merged, and v1 is feature-complete on main. Fixes and polish outside the packet table, also
 merged: content and git safety (#104, #105), the end-to-end playbooks (#106), flaky-lock fix (#109), worktree guards (#121),
 #102 consistency batches (#123, #130), safe-remove and update hardening (#124, #125), docs accuracy (#126).

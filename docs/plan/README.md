@@ -21,7 +21,7 @@ the planner updates this table and writes the next briefs from the implementer's
 | M7 | Hooks + trust, doctor, gc | D | merged | [M7.md](M7.md) | [#80](https://github.com/arnav-hiwarkar/projectash/pull/80), [#84](https://github.com/arnav-hiwarkar/projectash/pull/84), [#88](https://github.com/arnav-hiwarkar/projectash/pull/88), [#108](https://github.com/arnav-hiwarkar/projectash/pull/108), [#116](https://github.com/arnav-hiwarkar/projectash/pull/116), [#129](https://github.com/arnav-hiwarkar/projectash/pull/129) |
 | M8 | Dashboard (ui) | E | merged | [packets/tui.md](packets/tui.md) | [#122](https://github.com/arnav-hiwarkar/projectash/pull/122) |
 | M9 | Ship: README, guides + `guide` command, install, release, examples, playbooks, polish, cleanup | E | merged | [packets/cleanup.md](packets/cleanup.md) | [#2](https://github.com/arnav-hiwarkar/projectash/pull/2), [#3](https://github.com/arnav-hiwarkar/projectash/pull/3), [#83](https://github.com/arnav-hiwarkar/projectash/pull/83), [#106](https://github.com/arnav-hiwarkar/projectash/pull/106), [#123](https://github.com/arnav-hiwarkar/projectash/pull/123), [#126](https://github.com/arnav-hiwarkar/projectash/pull/126), [#130](https://github.com/arnav-hiwarkar/projectash/pull/130), [#131](https://github.com/arnav-hiwarkar/projectash/pull/131) |
-| M10 | Shared memory across agents and machines | F | planned | [M10.md](M10.md) | [queue](queue.md) |
+| M10 | Shared memory across agents and machines | F | merged | [M10.md](M10.md) | [queue](queue.md) |
 
 Waves run in order (A→E). Milestones inside one wave run in parallel git worktrees (architecture.md, Concurrency plan).
 Statuses: not planned → planned → in progress → in review → merged. Out of v1 (SPEC §20): rename, schedule, triage --edit,
