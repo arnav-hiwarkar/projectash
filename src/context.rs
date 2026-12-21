@@ -68,7 +68,7 @@ pub struct Rendered {
 const ASK_FIRST: &str = "- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`, `doctor --fix --trust-hooks`.";
 const RUN: &str =
     "- Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.";
-const RECALL: &str = "- Looking for past knowledge? `projectash recall \"<words>\"`.";
+const RECALL: &str = "- Before editing, run `projectash recall --path <file>` relative to your current folder. Read the matching topics. Search by task with `projectash recall \"<words>\"`.";
 
 /// A learnings file larger than this is always replaced by a reference (SPEC §10.2).
 const INLINE_MAX: usize = 2 * 1024;
@@ -210,28 +210,15 @@ fn table(input: &ContextInput) -> String {
 
 fn working(input: &ContextInput) -> String {
     let mut lines = vec!["## Working with projectash".to_string()];
-    if input.overview {
-        lines.push(
-            "- Learned something a future session needs? `projectash learn --to <scope> \"<one line>\"` \
-             (scopes: repo:<name> · space · global; use the narrowest true one)."
-                .into(),
-        );
-        lines.push(RECALL.into());
-    } else {
-        lines.push(
-            "- Start of session: run `projectash resume` for live state (branches, behind/ahead, PRs, next steps)."
-                .into(),
-        );
-        lines.push(
-            "- Project notes: `.projectash/notes.md`. Keep Status, Decisions and Next steps current before you finish."
-                .into(),
-        );
-        lines.push(
-            "- Learned something a future session needs? `projectash learn --to <scope> \"<one line>\"` \
-             (scopes: project · repo:<name> · space · global; use the narrowest true one)."
-                .into(),
-        );
-        lines.push(RECALL.into());
+    if !input.overview {
+        lines.push("- Start with `projectash resume --no-fetch`. Check `projectash board --no-fetch` before taking parallel work.".into());
+    }
+    lines.push(RECALL.into());
+    lines.push("- Open only the relevant workflow's SKILL.md. Paths here start at the workspace root (`projectash path`). For help run `projectash guide agents`.".into());
+    lines.push("- Check the code before trusting a past finding. If a missing decision changes the work, ask one specific question and explain the tradeoff.".into());
+    if !input.overview {
+        lines.push("- Before handoff, record decisions with `projectash note --section decisions \"<choice and why>\"` and leave `projectash note \"<next step>\"` in `.projectash/notes.md`.".into());
+        lines.push("- Save a verified, reusable finding once with `projectash learn --to repo:<name> \"<finding and evidence>\"`. Use project for local facts, space or global only when proven more broadly. Never store secrets.".into());
         lines.push(
             "- Code belongs in another repo? `projectash add <repo>`, then put it there.".into(),
         );
@@ -263,8 +250,7 @@ fn space_repos_line(repos: &[Name]) -> Option<String> {
     })
 }
 
-const KNOWLEDGE_INTRO: &str = "Topic files are read on demand, not inlined here. Before you change files, run \
-`projectash recall --path <file>` to list the topics that cover them, and read those first.\n";
+const KNOWLEDGE_INTRO: &str = "Read the listed files on demand.\n";
 
 /// The topic index, specific layer first: title, description, covered paths and the file to read.
 /// `None` when no layer has a topic.

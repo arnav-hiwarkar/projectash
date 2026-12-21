@@ -1,5 +1,9 @@
 # Projectash: rules for agents working on this repo
 
+If Projectash is installed, run `projectash prompt` once in the checkout. If it prints a
+space/project and you haven't loaded the workspace instructions, run `projectash context --print`
+and follow the session steps. Respect this repo's own conventions.
+
 Projectash is a Rust CLI (macOS + Linux): a shared markdown "brain" for coding agents plus disposable
 multi-repo git-worktree workspaces. `docs/SPEC.md` is the source of truth for vocabulary, layout,
 command behaviour and milestones (§17). Read the sections your task touches before changing code. If

@@ -90,6 +90,8 @@ fn agents_guide_includes_host_bootstrap_and_safe_memory_workflow() {
     let out = env.run(&["guide", "agents"]);
     for text in [
         "Muse, Dot, or any host",
+        "projectash prompt",
+        "projectash context --print",
         "instance ls",
         "space ls",
         "setup --yes",

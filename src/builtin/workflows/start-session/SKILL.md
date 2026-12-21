@@ -5,9 +5,11 @@ description: Start a session with bounded project state and targeted knowledge b
 
 # Start a session
 
-1. Verify the intended instance, space and project. Run `projectash resume` and `projectash board`;
-   check ownership and coordinate before taking work. Use `--json` when consuming structured output.
-2. Before editing, run `projectash recall --path <repo/path>` for each affected path, and read relevant
+1. If workspace instructions are missing, run `projectash prompt`. For a recognized workspace,
+   read `projectash context --print` once. Respect read-only overviews. In a project start with
+   `projectash resume --no-fetch`. Before parallel work check `projectash board --no-fetch`.
+   Check live upstream state before relying on cached results. Use `--json` for structured output.
+2. Before editing, run `projectash recall --path <repo/path>` relative to the current directory, and read relevant
    topics. Search with `projectash recall "<words>"` when needed. Resume bounds recent notes; read older
    journal entries only if relevant, never as a required startup step.
 3. If the host owns an external worktree, use `projectash -C <paired-workspace>` for memory only. Verify

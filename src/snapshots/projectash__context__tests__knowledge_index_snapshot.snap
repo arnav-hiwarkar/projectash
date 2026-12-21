@@ -4,7 +4,7 @@ expression: k
 ---
 ## Knowledge
 
-Topic files are read on demand, not inlined here. Before you change files, run `projectash recall --path <file>` to list the topics that cover them, and read those first.
+Read the listed files on demand.
 
 ### Repo: effectcraft
 - Video encoding: How the encode pipeline is wired (covers src/encode, src/hdr; read /home/me/projectash/spaces/artcraft/repos/effectcraft/knowledge/encode.md)

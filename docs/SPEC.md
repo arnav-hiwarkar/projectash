@@ -516,10 +516,12 @@ You are in a projectash workspace: a folder of git worktrees, not a single repo.
 Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 
 ## Working with projectash
-- Start of session: run `projectash resume` for live state (branches, behind/ahead, PRs, next steps).
-- Project notes: `.projectash/notes.md`. Keep Status, Decisions and Next steps current before you finish.
-- Learned something a future session needs? `projectash learn --to <scope> "<one line>"` (scopes: project · repo:<name> · space · global; use the narrowest true one).
-- Looking for past knowledge? `projectash recall "<words>"`.
+- Start with `projectash resume --no-fetch`. Check `projectash board --no-fetch` before taking parallel work.
+- Before editing, run `projectash recall --path <file>` relative to your current folder. Read the matching topics. Search by task with `projectash recall "<words>"`.
+- Open only the relevant workflow's SKILL.md. Paths here start at the workspace root (`projectash path`). For help run `projectash guide agents`.
+- Check the code before trusting a past finding. If a missing decision changes the work, ask one specific question and explain the tradeoff.
+- Before handoff, record decisions with `projectash note --section decisions "<choice and why>"` and leave `projectash note "<next step>"` in `.projectash/notes.md`.
+- Save a verified, reusable finding once with `projectash learn --to repo:<name> "<finding and evidence>"`. Use project for local facts, space or global only when proven more broadly. Never store secrets.
 - Code belongs in another repo? `projectash add <repo>`, then put it there.
   Repos in this space: craft-libs, effectcraft, filmcraft, vectorcraft.
 - Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.
@@ -537,7 +539,7 @@ Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 
 `Repos in this space` lists at most 12 names (the space order), then `… and N more (projectash repo ls)`.
 
-The overview (work/main) is titled `# main · <space> (overview)`, shows branches as `(detached)`, adds `Read-only overview: real changes belong in a project: projectash new NAME REPO`, and drops the resume, notes, project-scope and add bullets.
+The overview (work/main) is titled `# main · <space> (overview)`, shows branches as `(detached)`, adds `Read-only overview: real changes belong in a project: projectash new NAME REPO`, and drops project startup, note, learn and add bullets.
 
 Budget: a learnings file over 2 KiB is replaced by a reference, `See <path> (sections: A, B)` listing at most 8 of its `##` headings (then `… and N more`), in any layer. A file stays inline when its reference would not be shorter than its body. If the render still exceeds budget.context_kb, spend the remaining budget general → specific: replace global learnings, then space learnings, then each repo's learnings, then the project's. Rules are never replaced.
 
@@ -698,7 +700,8 @@ guide [concepts|worktrees|memory|blueprints|agents|views] prints embedded markdo
 -C DIR works like git's.
 13. Using it with agent tools
 Any tool: open the workspace folder (pa open NAME). AGENTS.md and its CLAUDE.md symlink provide context where supported; hosts without native support can be given the copyable bootstrap in guide agents and can read workflow SKILL.md files manually. Verify instance and space before setup; an agent uses explicit setup flags and obtains permission. Recover partial imports from their reported errors, checking existing repos and imported memory before retrying.
-Start with resume and board (including ownership), then recall --path for affected files before edits. Resume is bounded; reading the full journal is never required at startup. Read commands offer --json. Guided users get an explanation of state and next steps; experienced users work under their existing instructions.
+The basic repo blueprint and Projectash's own AGENTS.md teach one discovery check. If installed, run projectash prompt from the checkout. Empty output means skip it. When a workspace is detected and the host did not load the ancestor instructions, read projectash context --print once. This also works from nested sources and never installs files inside existing repos.
+In projects start with resume --no-fetch and check board --no-fetch before parallel work. Verify upstream freshness separately. Use recall --path relative to the current directory before editing, even when no topics are indexed. Ask for missing decisions after checking available evidence, then record decisions and verified findings separately. Resume is bounded; reading the full journal is never required at startup. Read commands offer --json. Guided users get an explanation of state and next steps; experienced users work under their existing instructions.
 For host-owned external worktrees, use -C with a verified paired project for memory only, translate repo-relative paths for recall, and verify the actual external Git root, branch, HEAD and status. Projectash workspace lifecycle commands must not operate on the host checkout. Existing customized starters survive init; compare and update them deliberately when adopting newer workflows.
 T3 Code: one T3 Code project per long-lived projectash project, one for work/main, and one for the brain itself (triage, editing rules). Short projects (fix, review): --open, then delete the T3 Code project after done. For parallel threads on the same work, pa fork first.
 Claude Code: reads CLAUDE.md and the linked .claude/skills/; gets global rules everywhere via ~/.claude/CLAUDE.md (setup step 6).
@@ -889,7 +892,7 @@ Keep every file short; these are defaults meant to be edited.
 
 Brain AGENTS.md: what the brain is, its layout, how to triage, budgets, "never edit generated workspace files".
 global/rules.md: work on the project branch; small focused commits; keep notes current; learn non-obvious findings; ask before destructive or publishing actions.
-Workflows: wrap-up, review-pr, triage, extract-to-shared (move code into a shared repo: separate PR, same behaviour and tests, then bump the consumer), start-session (run resume, read notes, confirm the plan), preflight (check existing work, state and scope), research-round (evidence and challenge), optimize (baseline and compare), pr-factory (coordinate scoped packets and review).
+Workflows: wrap-up, review-pr, triage, extract-to-shared (move code into a shared repo: separate PR, same behaviour and tests, then bump the consumer), start-session (detect the workspace, resume and look up relevant paths), preflight (check existing work, state and scope), research-round (evidence and challenge), optimize (baseline and compare), pr-factory (coordinate scoped packets and review).
 Project blueprints: fix (single repo; notes: Problem / Fix / Verify; open = true), feature (deps, ask_repos; notes: Goal / Plan / Decisions / Open questions / Next steps / Learnings), review (notes: PR / Summary / Concerns / Verdict, seeded from {{pr_*}}), explore (notes: Question / Findings; no branch work expected).
 Space blueprint default: rules.md with section headers only.
 Repo blueprint basic: README.md, .gitignore, AGENTS.md with a ## This repository stub.

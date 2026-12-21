@@ -1,18 +1,23 @@
 # Using projectash with agents
 
-Open the projectash workspace folder, not a repo inside it. Its generated `AGENTS.md` contains the
-repo table, layered rules and workflow index; `CLAUDE.md` links to it. Change brain files and run
-`projectash context`, rather than editing generated context. A host may not read either file or discover
-skills automatically. For Muse, Dot, or any host, paste this into its instructions or first message:
+Open the workspace root so the host can read its generated `AGENTS.md` or `CLAUDE.md`. For
+Muse, Dot, or any host that starts inside a repo, save this once in its agent instructions:
 
-> Use projectash for shared memory. First identify the intended instance, space and project; do not
-> create or set up anything until those are verified. Read the workspace AGENTS.md, run
-> `projectash resume` and `projectash board`, and before editing run `projectash recall --path <path>`
-> for each affected path. Read only relevant returned topics. Check board ownership before taking work.
-> If this host owns the checkout, use a known paired projectash workspace with `-C` for memory only;
-> translate paths and verify the actual checkout's Git branch and HEAD before changing it. Ask before
-> setup, publishing, destructive operations or trusting hooks. If a workflow is not discovered, read
-> its `SKILL.md` from the workspace's `.claude/skills/<workflow>/` directory and follow it.
+> If Projectash is installed, run `projectash prompt` once in the checkout. If it prints a
+> space/project and you haven't loaded the workspace instructions, run `projectash context --print`
+> and follow the session steps. Respect this repo's own conventions.
+
+The check works in a nested source folder. Empty output means skip automatic discovery.
+`context --print` reads the current brain without writing files. If a host restricts parent access, open the workspace root or use a verified pairing
+as described below. If the CLI is unavailable, read the workspace instructions directly and report
+the missing capability. Never guess which brain to use or initialize one on an unrelated checkout.
+
+For example, from `editor/src`, use `projectash recall --path render.rs`. From the workspace root use
+`projectash recall --path editor/src/render.rs`. Both select the same topics, even before a file exists.
+Read only the relevant topic or workflow. When guidance is missing, search by task, then check the
+implementation and tests. Ask about unresolved choices that affect the result. Record the answer and
+reason with `projectash note --section decisions "…"`. Capture a reusable finding with evidence via
+`projectash learn --to repo:editor "…"`. Repo, space and global findings wait for review in the inbox.
 
 ## Find or set up the right context
 
@@ -38,8 +43,8 @@ information. Original clones are left in place.
 ## Start work
 
 ```sh
-projectash resume                         # bounded current state, notes and next step
-projectash board                          # assignments and ownership
+projectash resume --no-fetch              # local state, notes and next step
+projectash board --no-fetch               # before taking parallel work
 projectash recall --path <repo/path>      # relevant topics before editing; repeat --path as needed
 projectash recall "<words>"               # search when paths are not enough
 projectash status                         # branches, dirty state and PRs

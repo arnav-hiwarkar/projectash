@@ -15,10 +15,12 @@ You are in a projectash workspace: a folder of git worktrees, not a single repo.
 Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 
 ## Working with projectash
-- Start of session: run `projectash resume` for live state (branches, behind/ahead, PRs, next steps).
-- Project notes: `.projectash/notes.md`. Keep Status, Decisions and Next steps current before you finish.
-- Learned something a future session needs? `projectash learn --to <scope> "<one line>"` (scopes: project · repo:<name> · space · global; use the narrowest true one).
-- Looking for past knowledge? `projectash recall "<words>"`.
+- Start with `projectash resume --no-fetch`. Check `projectash board --no-fetch` before taking parallel work.
+- Before editing, run `projectash recall --path <file>` relative to your current folder. Read the matching topics. Search by task with `projectash recall "<words>"`.
+- Open only the relevant workflow's SKILL.md. Paths here start at the workspace root (`projectash path`). For help run `projectash guide agents`.
+- Check the code before trusting a past finding. If a missing decision changes the work, ask one specific question and explain the tradeoff.
+- Before handoff, record decisions with `projectash note --section decisions "<choice and why>"` and leave `projectash note "<next step>"` in `.projectash/notes.md`.
+- Save a verified, reusable finding once with `projectash learn --to repo:<name> "<finding and evidence>"`. Use project for local facts, space or global only when proven more broadly. Never store secrets.
 - Code belongs in another repo? `projectash add <repo>`, then put it there.
   Repos in this space: craft-libs, effectcraft, filmcraft, vectorcraft.
 - Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.

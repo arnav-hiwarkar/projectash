@@ -17,8 +17,9 @@ Read-only overview: real changes belong in a project: projectash new NAME REPO
 Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
 
 ## Working with projectash
-- Learned something a future session needs? `projectash learn --to <scope> "<one line>"` (scopes: repo:<name> · space · global; use the narrowest true one).
-- Looking for past knowledge? `projectash recall "<words>"`.
+- Before editing, run `projectash recall --path <file>` relative to your current folder. Read the matching topics. Search by task with `projectash recall "<words>"`.
+- Open only the relevant workflow's SKILL.md. Paths here start at the workspace root (`projectash path`). For help run `projectash guide agents`.
+- Check the code before trusting a past finding. If a missing decision changes the work, ask one specific question and explain the tradeoff.
 - Run something everywhere: `projectash run -- <cmd>`. See state: `projectash status`.
 - Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`, `doctor --fix --trust-hooks`.
 
