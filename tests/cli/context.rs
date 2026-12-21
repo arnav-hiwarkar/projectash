@@ -662,3 +662,60 @@ fn context_budget_spends_global_through_project_across_repos() {
         "{v}"
     );
 }
+
+#[test]
+fn nested_agent_discovers_context_and_records_a_decision_without_repo_edits() {
+    let fx = setup();
+    let repo = fx.ws.join("libs");
+    let src = repo.join("src");
+    fs::create_dir_all(&src).unwrap();
+    write(&repo.join("AGENTS.md"), "Repo instructions\n");
+    assert!(fx.env.run(&["prompt"]).trim().is_empty());
+    assert_eq!(fx.env.run_in(&src, &["prompt"]).trim(), "demo/fix-x");
+    let intro = fx.env.run_in(&src, &["context", "--print"]);
+    for step in [
+        "resume --no-fetch",
+        "recall --path <file>",
+        "guide agents",
+        "note --section decisions",
+        "learn --to repo:<name>",
+    ] {
+        assert!(intro.contains(step), "{step}: {intro}");
+    }
+    assert!(!fx.ws.join("AGENTS.md").exists());
+    write(
+        &fx.brain.join("spaces/demo/repos/libs/knowledge/render.md"),
+        "---\ndescription: Read before rendering\npaths: src\n---\n# Renderer\nFull history stays here.\n",
+    );
+    let hit = fx.env.run_in(&src, &["recall", "--path", "new.rs"]);
+    assert!(
+        hit.contains("Read before rendering") && !hit.contains("Full history"),
+        "{hit}"
+    );
+    fx.env.run_in(
+        &src,
+        &[
+            "note",
+            "--section",
+            "decisions",
+            "Keep output stable for consumers",
+        ],
+    );
+    fx.env.run_in(
+        &src,
+        &[
+            "learn",
+            "--to",
+            "repo:libs",
+            "Fixtures require linear color",
+        ],
+    );
+    let notes = fs::read_to_string(fx.brain.join("spaces/demo/projects/fix-x/notes.md")).unwrap();
+    assert!(notes.contains("Keep output stable for consumers"));
+    let inbox = fs::read_to_string(fx.brain.join("inbox.md")).unwrap();
+    assert!(inbox.contains("to=repo:libs") && inbox.contains("Fixtures require linear color"));
+    assert_eq!(
+        fs::read_to_string(repo.join("AGENTS.md")).unwrap(),
+        "Repo instructions\n"
+    );
+}

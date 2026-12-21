@@ -125,7 +125,7 @@ Unrelated work: `pa space new personal --root ~/Projects/personal` (global knowl
 
 ## Using it with agent tools
 
-- **Any tool:** open the workspace folder (`pa open NAME`). The tool reads the generated `AGENTS.md`
+- **Any tool:** open the workspace folder (`pa open NAME`). Hosts that support instruction files read the generated `AGENTS.md`
   (or `CLAUDE.md`, a symlink to it). Set `[agents] open` in the brain's `projectash.toml` (or
   `setup --open-cmd`) to launch your tool directly; without it, `open` prints the path.
 - **Claude Code:** reads `CLAUDE.md` and the linked `.claude/skills/`. For global rules in every session,
@@ -146,7 +146,12 @@ and first lines before trusting it.
 
 ## Starting an agent session
 
-Open the project workspace and start with `pa resume` and `pa board`. The generated `AGENTS.md`
+If your host opens a repo without reading its parent instructions, save the three lines at the top of
+[the agent guide](docs/guide/agents.md) in the host once. The same check ships with new basic repos.
+From any source folder, `projectash prompt` prints the space and project when available. In a recognized
+workspace, `projectash context --print` reads the current instructions without writing files.
+
+Start with `pa resume --no-fetch`. Check `pa board --no-fetch` before parallel work. The generated `AGENTS.md`
 contains mandatory rules and a topic index; run `pa recall --path effectcraft/src/encode` before
 editing, then read the relevant topic file. Topic bodies are loaded on demand. Use `pa learn --to
 repo:effectcraft "observation"` to send a learning to the inbox; a human reviews and files it into
