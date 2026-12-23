@@ -443,6 +443,9 @@ pub struct PrArgs {
 
 #[derive(Args, Debug)]
 pub struct LearnArgs {
+    /// Optional contributor label for inbox observations, e.g. muse or dot
+    #[arg(long, value_name = "NAME")]
+    pub by: Option<Name>,
     #[arg(required = true, value_name = "TEXT")]
     pub text: Vec<String>,
     /// project, space, global or repo:<name>

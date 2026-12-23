@@ -49,6 +49,14 @@ pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
         }
         Scope::Global => (inst.root.join("global/learnings.md"), scope.to_string()),
     };
+    if let Some(by) = &a.by {
+        if scope == Scope::Project {
+            return Err(usage(
+                "--by labels inbox observations; pass --to repo:<r>|space|global",
+            ));
+        }
+        check_secret(by)?;
+    }
     check_learning(&text)?;
     check_secret(&text)?;
 
@@ -76,6 +84,7 @@ pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
             date,
             to: commit_scope.clone(),
             from: here,
+            by: a.by.clone(),
             text: text.clone(),
         });
         brain::write(&l, &inbox, &append_line(&inbox_doc, &line))?;

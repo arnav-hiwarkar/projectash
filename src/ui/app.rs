@@ -575,6 +575,7 @@ pub mod tests {
         let entry = |to: &str, from: Option<&str>, text: &str| InboxEntry {
             date: NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(),
             to: to.into(),
+            by: None,
             from: from.map(n),
             text: text.into(),
         };

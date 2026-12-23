@@ -31,6 +31,10 @@ learnings go straight into notes.md. Other scopes go to `inbox.md` as
 layer, and `recall`, only after triage. A learning is one line of at most 300 chars. Duplicates are
 skipped, and anything that looks like a credential is refused.
 
+When all readers support contributor labels, `projectash learn --to global --by muse "…"` adds
+`by=muse` before the separator. Pick a short non-secret label. It identifies the reporting lead
+independently of the source project. It does not prove identity or grant permissions.
+
 Every learning keeps its evidence: source revision, outcome, applicability and when to recheck, e.g.
 `projectash learn --to repo:effectcraft "Blur needs premultiplied alpha (effectcraft@4f2a1c9: tests pass; recheck on Metal upgrade)"`.
 A failed experiment is a learning too: record what was tried, why it failed and what to try instead;

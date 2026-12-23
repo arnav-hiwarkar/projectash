@@ -297,6 +297,7 @@ fn copy_memory(
     let line = brain::inbox_line(&InboxEntry {
         date: today,
         to: format!("space:{}", space.name),
+        by: None,
         from: "import".parse::<Name>().ok(),
         text: format!(
             "{} from {} in {rel_dest}/; file them into layers",

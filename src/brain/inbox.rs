@@ -15,6 +15,9 @@ pub struct InboxEntry {
     pub date: NaiveDate,
     pub to: String,
     pub from: Option<Name>,
+    /// Self-reported label, never an authority or a credential.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<Name>,
     pub text: String,
 }
 
@@ -27,8 +30,12 @@ pub fn inbox_line(e: &InboxEntry) -> String {
         .as_ref()
         .map(|f| format!(" from={f}"))
         .unwrap_or_default();
+    let by =
+        e.by.as_ref()
+            .map(|n| format!(" by={n}"))
+            .unwrap_or_default();
     format!(
-        "- [{}] to={}{from}{SEP}{}",
+        "- [{}] to={}{from}{by}{SEP}{}",
         e.date.format("%Y-%m-%d"),
         e.to,
         e.text
@@ -41,6 +48,10 @@ pub fn parse_line(line: &str) -> Option<InboxEntry> {
     let (date, rest) = rest.split_once("] to=")?;
     let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
     let (head, text) = rest.split_once(SEP)?;
+    let (head, by) = match head.split_once(" by=") {
+        Some((prefix, by)) => (prefix, Some(by.parse::<Name>().ok()?)),
+        None => (head, None),
+    };
     let (to, from) = match head.split_once(" from=") {
         Some((to, from)) => (to, Some(from.parse::<Name>().ok()?)),
         None => (head, None),
@@ -52,6 +63,7 @@ pub fn parse_line(line: &str) -> Option<InboxEntry> {
         date,
         to: to.to_string(),
         from,
+        by,
         text: text.to_string(),
     })
 }
@@ -134,6 +146,7 @@ mod tests {
         InboxEntry {
             date: NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(),
             to: "repo:x".into(),
+            by: None,
             from: from.map(|f| f.parse().unwrap()),
             text: text.into(),
         }
@@ -153,6 +166,16 @@ mod tests {
         let line = inbox_line(&without);
         assert_eq!(line, "- [2026-12-02] to=repo:x · use the mirror");
         assert_eq!(parse_line(&line), Some(without));
+    }
+
+    #[test]
+    fn contributor_round_trip() {
+        for from in [None, Some("p")] {
+            let mut e = entry(from, "sample · by=not-metadata");
+            e.by = Some("muse".parse().unwrap());
+            assert_eq!(parse_line(&inbox_line(&e)), Some(e));
+        }
+        assert!(parse_line("- [2026-12-02] to=global by=bad name · x").is_none());
     }
 
     #[test]
