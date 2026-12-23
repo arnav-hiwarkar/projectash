@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common::Env;
 
-const WORKFLOWS: [&str; 9] = [
+const WORKFLOWS: [&str; 10] = [
     "extract-to-shared",
     "review-pr",
     "start-session",
@@ -15,6 +15,7 @@ const WORKFLOWS: [&str; 9] = [
     "research-round",
     "optimize",
     "pr-factory",
+    "teach-workflow",
 ];
 
 fn brain(env: &Env) -> PathBuf {

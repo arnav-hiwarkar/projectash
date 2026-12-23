@@ -18,7 +18,7 @@ pub struct Source {
     /// Path relative to the brain.
     pub path: String,
     pub text: String,
-    /// Workflow SKILL.md: only `description:` lines can hit, and there are no section hits.
+    /// Workflow SKILL.md: match the folder name and description on the description line, and there are no section hits.
     pub description_only: bool,
     /// A `knowledge/*.md` topic of a layer: its body is searched like any file, and its front
     /// matter makes it a topic that words or a target path can match.
@@ -105,8 +105,9 @@ fn cut(line: &str) -> String {
 /// 0-based indexes of the lines that hit in one file: line hits, then section heading hits.
 fn hit_lines(src: &Source, words: &[String]) -> Vec<usize> {
     if src.description_only {
+        let name = src.path.rsplit('/').nth(1).unwrap_or_default();
         return description_line(&src.text)
-            .filter(|(_, v)| has_all(&v.to_lowercase(), words))
+            .filter(|(_, v)| has_all(&format!("{name} {v}").to_lowercase(), words))
             .map(|(i, _)| i)
             .into_iter()
             .collect();

@@ -18,7 +18,8 @@ description: End of a session. Bring project notes up to date and record what a 
    Record a failed experiment the same way: what was tried, why it failed, what to try instead. Never file a
    guess, a secret, or what the code or its docs already say.
 5. A procedure that worked twice is a workflow or blueprint change, not just a learning: name the workflow
-   or blueprint, and change it in the brain during triage. Do not edit the brain from a workspace.
+   or blueprint, and change it in the brain during triage. For an explicit request to teach or correct a
+   procedure, follow `teach-workflow` in the source brain instead.
 6. Keep notes bounded: `projectash resume` shows each section's newest 6 entries / 1200 bytes (a fork
    Handoff 18 / 3600), so write short entries and let `projectash fork` build the Handoff from Status and
    Next steps.

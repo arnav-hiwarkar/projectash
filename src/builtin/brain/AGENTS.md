@@ -8,7 +8,7 @@ A git repo of markdown and TOML: shared, layered memory for coding agents. Docs:
   Each can hold `rules.md` (short, must-follow), `learnings.md` (facts, gotchas) and `workflows/<name>/SKILL.md`.
 - `spaces/<s>/space.toml`: a space's code root and repos. `projects/<p>/notes.md`: project status and decisions.
 - `spaces/<s>/imported/<date>/`: memory brought in by `repo import`, waiting for triage.
-- `global/workflows/`: starter skills (start-session, wrap-up, review-pr, triage, extract-to-shared, preflight, research-round, optimize, pr-factory). Edit freely;
+- `global/workflows/`: starter skills (start-session, wrap-up, review-pr, triage, extract-to-shared, preflight, research-round, optimize, pr-factory, teach-workflow). Edit freely;
   `projectash init` only restores ones that are missing.
 
 ## Triage (when asked to maintain this brain)

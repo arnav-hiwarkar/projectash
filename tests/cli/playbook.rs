@@ -1354,6 +1354,17 @@ fn acceptance_cold_start_shared_learning() {
         "push = false",
         "push = true",
     );
+    // The user teaches a procedure after the fork. Both parts should reach the existing worker.
+    let compare = brain.join("spaces/demo/repos/libs/workflows/compare/SKILL.md");
+    write(
+        &compare,
+        "---\nname: compare\ndescription: Compare encoder results\n---\nUse measure for the baseline.\n",
+    );
+    let measure = brain.join("spaces/demo/workflows/measure/SKILL.md");
+    write(
+        &measure,
+        "---\nname: measure\ndescription: Collect samples\n---\nTake two readings.\n",
+    );
     step(&a, &["save", "-m", "initial handoff"]);
     for repo in ["libs", "app"] {
         a.git(&child.join(repo), &["push", "-q", "origin", "worker"]);
@@ -1362,6 +1373,23 @@ fn acceptance_cold_start_shared_learning() {
     let second = b.home.join("projectash");
     step(&b, &["setup", "-y", "--from", &url, "--brain", &s(&second)]);
     step(&b, &["-s", "demo", "open", "worker"]);
+    let second_ws = b.home.join("code/demo/work/worker");
+    let skills = second_ws.join(".claude/skills");
+    let index = step(&b, &["-C", &s(&second_ws), "context", "--print"]);
+    for trigger in [
+        "teach-workflow",
+        "Compare encoder results",
+        "Collect samples",
+    ] {
+        assert!(index.contains(trigger), "{index}");
+    }
+    assert!(
+        !index.contains("Use measure for the baseline") && !index.contains("Take two readings")
+    );
+    assert!(read(&skills.join("compare/SKILL.md")).contains("Use measure for the baseline"));
+    assert!(read(&skills.join("measure/SKILL.md")).contains("Take two readings"));
+    edit(&measure, "Take two readings", "Take three readings");
+    edit(&measure, "Collect samples", "Collect repeated samples");
     // A human moves the inbox observation into the topic and publishes it.
     write(&inbox, "# Inbox\n\n");
     write(
@@ -1370,7 +1398,14 @@ fn acceptance_cold_start_shared_learning() {
     );
     step(&a, &["save", "-m", "curate encoder learning"]);
     step(&b, &["-s", "demo", "sync"]);
-    let second_ws = b.home.join("code/demo/work/worker");
+    let refreshed = read(&second_ws.join("AGENTS.md"));
+    assert_eq!(refreshed.matches("- `measure`:").count(), 1);
+    assert!(
+        refreshed.contains("Collect repeated samples")
+            && !refreshed.contains("Take three readings")
+    );
+    let updated = read(&skills.join("measure/SKILL.md"));
+    assert!(updated.contains("Take three readings") && !updated.contains("Take two readings"));
     let found = step(
         &b,
         &[

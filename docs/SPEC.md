@@ -551,6 +551,8 @@ context --explain prints which files were included, from which layer, their size
 
 workflows/<name>/SKILL.md with frontmatter name and description. The workflows visible in a workspace are global + space + the project's repos + the project; the most specific layer wins a name clash. Each is symlinked into every agents.skills_dirs entry and listed in AGENTS.md.
 
+The teach-workflow starter captures an explicitly requested procedure or correction in the narrowest intended layer. A workflow can refer to other workflows by name, with a handoff and a stop condition. The host resolves those names in the workspace and runs authorized steps. Projectash does not schedule or execute them. Recall matches the workflow folder name and frontmatter description together, returning the description line once. Workflow bodies stay out of search results and generated context.
+
 10.4 learn
 --to project (the default inside a project) appends to notes.md ## Learnings. Other scopes append one line to inbox.md: - [2026-12-02] to=repo:effectcraft from=hardware-encoding · TEXT. The space scope is written with its name, to=space:artcraft, the same form repo import uses.
 Dedupe: skip (and say so) if the normalized text, lowercased with whitespace collapsed, already exists in the target file or the inbox.
@@ -559,7 +561,7 @@ One line, at most 300 chars; longer text is refused with a hint to put details i
 Autocommit; with git.push = true, the push happens on the next save/sync, so learn stays fast and works offline.
 10.5 recall
 
-A case-insensitive search over rules, learnings, notes, knowledge topics and workflow descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section.
+A case-insensitive search over rules, learnings, notes, knowledge topics and workflow names and descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section.
 
 Topics are listed first, under Topics, as layer  path  title: description  (why): a topic matches when every word is in its title or description, or when --path names a file or folder its paths reach. recall --path PATH (repeatable; the query is then optional) resolves PATH against the current folder inside the located workspace, and the file need not exist yet: list the topics before the first edit. A path covered by a topic matches (`src/encode covers effectcraft/src/encode/vt.rs`), and so does a folder that holds a covered path (`src/encode is inside effectcraft/src`). Only the workspace's own layers match a path: global, its space, its repos, its project; a path outside the workspace's repos (.., another repo, .projectash/) is refused. Without words it ends with → cat <first topic>, or → projectash recall "<words>" when nothing matched. Output: layer  path:line  text, most specific layer first, limited to 30 results (-n). It ends with → projectash recall --archive QUERY; after --archive, → projectash log --project P for the first archived project hit, else → projectash log. --json for tools. No index; a plain walk is fast enough for a brain.
 
@@ -584,7 +586,7 @@ source revision, outcome, applicability and when to recheck, e.g.
 experiment is recorded the same way (what was tried, why it failed, what to try instead), never as a rule.
 Wrap up at session end: the wrap-up workflow updates Status and Next steps and records anything general with
 learn, with the same evidence, keeping notes short so resume stays bounded; a fork's Handoff is built by
-fork from Status and Next steps (18 entries / 3600 bytes, keeping the newest entry whole). A procedure that worked twice is named for a
+fork from Status and Next steps (18 entries / 3600 bytes, keeping the newest entry whole). Explicitly taught procedures use teach-workflow (§10.3). An inferred procedure that worked twice is named for a
 workflow or blueprint change.
 Triage weekly, or when done or board shows a backlog: open the brain in your agent tool and run projectash
 triage. One curator at a time. The prompt tells the agent to:
@@ -892,7 +894,7 @@ Keep every file short; these are defaults meant to be edited.
 
 Brain AGENTS.md: what the brain is, its layout, how to triage, budgets, "never edit generated workspace files".
 global/rules.md: work on the project branch; small focused commits; keep notes current; learn non-obvious findings; ask before destructive or publishing actions.
-Workflows: wrap-up, review-pr, triage, extract-to-shared (move code into a shared repo: separate PR, same behaviour and tests, then bump the consumer), start-session (detect the workspace, resume and look up relevant paths), preflight (check existing work, state and scope), research-round (evidence and challenge), optimize (baseline and compare), pr-factory (coordinate scoped packets and review).
+Workflows: wrap-up, review-pr, triage, extract-to-shared (move code into a shared repo: separate PR, same behaviour and tests, then bump the consumer), start-session (detect the workspace, resume and look up relevant paths), preflight (check existing work, state and scope), research-round (evidence and challenge), optimize (baseline and compare), pr-factory (coordinate scoped packets and review), teach-workflow (capture or correct a reusable procedure).
 Project blueprints: fix (single repo; notes: Problem / Fix / Verify; open = true), feature (deps, ask_repos; notes: Goal / Plan / Decisions / Open questions / Next steps / Learnings), review (notes: PR / Summary / Concerns / Verdict, seeded from {{pr_*}}), explore (notes: Question / Findings; no branch work expected).
 Space blueprint default: rules.md with section headers only.
 Repo blueprint basic: README.md, .gitignore, AGENTS.md with a ## This repository stub.

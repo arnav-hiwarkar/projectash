@@ -73,11 +73,20 @@ ownership and lifecycle instructions. Never infer the external branch or HEAD fr
 ## Workflows and tools
 
 Built-ins: `start-session`, `wrap-up`, `review-pr`, `extract-to-shared`, `triage`, `preflight`,
-`research-round`, `optimize`, `pr-factory`. Availability depends on the installed brain version. A
+`research-round`, `optimize`, `pr-factory`, `teach-workflow`. Availability depends on the installed brain version. A
 workflow is `workflows/<name>/SKILL.md` in a layer; the most specific layer wins. If the host cannot
 discover it, read `.claude/skills/<name>/SKILL.md` or the matching brain file directly. Existing brains
 and customized starters are preserved by init: update their workflow files deliberately after comparing
 them with the shipped versions; init does not overwrite customizations.
+
+To teach an agent, say e.g. “Remember how we compare results in this repo. Reuse our existing
+measurement workflow, report the before/after evidence and stop before publishing.” Open
+`teach-workflow` for that request. Give the new workflow a short trigger in the user's language.
+A later session can ask for the comparison alone or include it in a larger workflow by name.
+Resolve references against the workspace list at use time. `projectash recall "<name or words>"`
+also finds workflows outside this workspace, so check `projectash context --explain` before use.
+Keep the procedure in the repo layer for other projects to share updates. Project workflows are
+copied at fork time. Record one-off exceptions in notes and propose inferred changes at triage.
 
 T3 Code can open the workspace as a project. Claude Code can use `CLAUDE.md` and `.claude/skills/`;
 other hosts may support `AGENTS.md` or configured `[agents] skills_dirs`. Use the pasted bootstrap and

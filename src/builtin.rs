@@ -41,6 +41,7 @@ static FILES: &[(&str, &str)] = &[
     ("brain/global/workflows/preflight/SKILL.md", include_str!("builtin/workflows/preflight/SKILL.md")),
     ("brain/global/workflows/research-round/SKILL.md", include_str!("builtin/workflows/research-round/SKILL.md")),
     ("brain/global/workflows/optimize/SKILL.md", include_str!("builtin/workflows/optimize/SKILL.md")),
+    ("brain/global/workflows/teach-workflow/SKILL.md", include_str!("builtin/workflows/teach-workflow/SKILL.md")),
     ("brain/global/workflows/pr-factory/SKILL.md", include_str!("builtin/workflows/pr-factory/SKILL.md")),
 
     // M4 repo blueprints
