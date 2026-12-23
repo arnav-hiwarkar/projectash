@@ -1,0 +1,74 @@
+---
+source: src/context.rs
+expression: render(&input).text
+---
+<!-- Printed by projectash from ~/projectash; nothing was written. -->
+# hardware-encoding · artcraft (briefing)
+
+Read-only briefing from the shared brain. There is no projectash workspace here: work in the checkout your host gave you.
+
+| Folder | Repo | Branch | Base |
+|---|---|---|---|
+| craft-libs/ | storytold/craft-libs | hardware-encoding | main |
+| effectcraft/ | storytold/effectcraft | hardware-encoding | main |
+
+Each repo may have its own AGENTS.md/CLAUDE.md; inside that repo, its rules win.
+
+## Working from this briefing
+- Don't run `setup`, `new`, `open`, `main` or `sync` to get a workspace. The table is what the brain records: check your checkout's root, branch, HEAD and status yourself.
+- State and next steps: `projectash -i main -s artcraft resume hardware-encoding --no-fetch`.
+- Search by task with `projectash -i main -s artcraft recall "<words>"`. `recall --path` needs a workspace: compare your files with the paths listed under Knowledge, and read the matching topics.
+- Open only the relevant workflow's SKILL.md, at the path listed under Workflows.
+- Check the code before trusting a past finding. If a missing decision changes the work, ask one specific question and explain the tradeoff.
+- Before committing, check `git config user.name` and `git config user.email` in your checkout. If they are unset or wrong, ask, then set them with `git config --local`, never `--global`.
+- Put decisions and verified findings in your handoff. `learn` commits to the brain: ask first, and never store secrets.
+- Ask the user before: `push`, `pr`, `done`, `drop`, `repo create`, `setup`, `doctor --fix --trust-hooks`.
+
+## Rules
+
+### Global
+- Never commit secrets.
+- Prefer small PRs.
+
+### Space: artcraft
+Shared code goes in craft-libs, never copied into an app.
+
+### Repo: effectcraft
+#### Testing
+- Snapshot tests: `cargo insta review`.
+
+### Project
+- Target macOS 14+ only (VideoToolbox).
+
+#### Bench
+````sh
+cargo bench
+```
+````
+
+## Learnings
+
+### Project
+- [2026-12-01] HEVC needs the main10 profile for HDR.
+
+### Repo: craft-libs
+- `VideoEncoder` is not Send; keep it on the encode thread.
+
+### Repo: effectcraft
+- Metal shaders recompile on first run; the first frame is slow.
+
+### Space: artcraft
+#### Builds
+- Apps pin craft-libs by git rev; bump the rev after merging a lib change.
+
+### Global
+#### Git
+- `git worktree prune` fixes stale worktree errors.
+
+#### Rust
+- Run `cargo fmt` before committing.
+
+## Workflows
+- `bench` (read /home/me/projectash/spaces/artcraft/projects/hardware-encoding/workflows/bench/SKILL.md)
+- `review`: review with effectcraft's perf checklist (read /home/me/projectash/spaces/artcraft/repos/effectcraft/workflows/review/SKILL.md)
+- `wrap-up`: end-of-session notes and learnings (read /home/me/projectash/global/workflows/wrap-up/SKILL.md)

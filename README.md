@@ -151,6 +151,10 @@ If your host opens a repo without reading its parent instructions, save the thre
 From any source folder, `projectash prompt` prints the space and project when available. In a recognized
 workspace, `projectash context --print` reads the current instructions without writing files.
 
+On a cloud machine with only a brain clone and a checkout, no setup is needed:
+`projectash instance add main <brain-path> --default`, then
+`projectash -s <space> context --project <name> --print`. See the agent guide for Git identity.
+
 Start with `pa resume --no-fetch`. Check `pa board --no-fetch` before parallel work. The generated `AGENTS.md`
 contains mandatory rules and a topic index; run `pa recall --path effectcraft/src/encode` before
 editing, then read the relevant topic file. Topic bodies are loaded on demand. Use `pa learn --to

@@ -1,6 +1,7 @@
 //! M0: init, instance, exit codes, prompt, -C, config location, ASCII output.
 
 use std::fs;
+use std::path::Path;
 
 use crate::common::Env;
 
@@ -156,6 +157,65 @@ fn instance_add_use_ls() {
     fs::rename(env.home.join("team"), env.home.join("team-moved")).unwrap();
     let out = env.run(&["instance", "ls"]);
     assert!(out.contains("  work  ~/team        missing\n"), "{out}");
+}
+
+/// Every file under `dir` with its bytes, to prove a command changed nothing.
+fn snapshot(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(snapshot(&p));
+        } else {
+            out.insert(p.clone(), fs::read(&p).unwrap());
+        }
+    }
+    out
+}
+
+#[test]
+fn instance_add_default_registers_and_selects_without_touching_the_brain() {
+    let env = Env::new();
+    env.run(&["init"]);
+    env.run(&["init", "~/team", "--name", "team"]);
+    let main_only = "default = \"main\"\n\n[instances]\nmain = \"~/projectash\"\n";
+    fs::write(env.home.join(".config/projectash/config.toml"), main_only).unwrap();
+    let before = snapshot(&env.home.join("team"));
+    let gitconfig = fs::read(env.home.join(".gitconfig")).unwrap();
+
+    let add = ["instance", "add", "work", "~/team", "--default"];
+    assert_eq!(env.run(&add), "added instance work  ~/team (default)\n");
+    assert!(config(&env).contains("default = \"work\""));
+    // A provisioning script can run it again, also after another default was picked.
+    env.run(&["instance", "use", "main"]);
+    assert_eq!(env.run(&add), "default instance: work\n");
+    assert!(config(&env).contains("default = \"work\""));
+
+    // The name can't be moved to another brain, and a refusal leaves the default alone.
+    let err = env.fail(&["instance", "add", "main", "~/team", "--default"], 2);
+    assert!(err.contains("instance 'main' already exists"), "{err}");
+    assert!(config(&env).contains("default = \"work\""));
+
+    assert_eq!(snapshot(&env.home.join("team")), before);
+    assert_eq!(fs::read(env.home.join(".gitconfig")).unwrap(), gitconfig);
+}
+
+#[test]
+fn instance_add_reports_a_brain_git_refuses_to_read() {
+    let env = Env::new();
+    env.run(&["init"]);
+    // What git does when another user owns the clone, e.g. a brain mounted into a container.
+    let out = env
+        .cmd()
+        .current_dir(&env.home)
+        .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+        .args(["instance", "add", "x", "~/projectash"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("safe.directory"), "{err}");
+    assert!(!err.contains("projectash init"), "{err}");
 }
 
 #[test]

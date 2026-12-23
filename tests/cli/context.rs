@@ -746,3 +746,142 @@ fn context_reports_actual_rendered_bytes_even_over_budget() {
     assert_eq!(v["over_budget_bytes"], v["size"].as_u64().unwrap() - 1024);
     assert!(fx.context(&["--explain"]).contains("over budget by"));
 }
+
+/// Paths (and file bytes) under `dir`, links not followed.
+fn snapshot(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in fs::read_dir(dir).unwrap() {
+        let e = e.unwrap();
+        let p = e.path();
+        if e.file_type().unwrap().is_dir() {
+            out.insert(p.clone(), Vec::new());
+            out.extend(snapshot(&p));
+        } else {
+            out.insert(p.clone(), fs::read(&p).unwrap_or_default());
+        }
+    }
+    out
+}
+
+/// A cloud machine: the brain is there, the space's code root is not, and the cwd is a plain checkout.
+fn cloud() -> (Fx, PathBuf) {
+    let fx = setup();
+    fx.all_layers();
+    fs::remove_dir_all(fx.env.root.join("code")).unwrap();
+    let checkout = fx.env.home.join("checkout");
+    fs::create_dir_all(&checkout).unwrap();
+    (fx, checkout)
+}
+
+#[test]
+fn context_project_briefs_without_a_workspace() {
+    let (fx, checkout) = cloud();
+    fx.skill("global", "review", "review a branch");
+    // The folder and the front matter name differ: the pointer must follow the folder.
+    let d = fx.brain.join("spaces/demo/repos/libs/workflows/bench-dir");
+    write(
+        &d.join("SKILL.md"),
+        "---\nname: bench\ndescription: compare timings\n---\n",
+    );
+    let before = snapshot(&fx.env.root);
+    let brief = ["-s", "demo", "context", "--project", "fix-x", "--print"];
+    let t = fx.env.run_in(&checkout, &brief);
+
+    assert!(t.contains("# fix-x · demo (briefing)\n"), "{t}");
+    assert!(t.contains("| libs/ | me/libs | fix-x | main |"), "{t}");
+    for s in ["GLOBAL", "SPACE", "REPO", "PROJECT"] {
+        assert!(t.contains(&format!("RULE-{s}")), "{s}: {t}");
+        assert!(t.contains(&format!("LEARN-{s}")), "{s}: {t}");
+    }
+    let skill = d.join("SKILL.md");
+    assert!(
+        t.contains(&format!(
+            "- `bench`: compare timings (read {})",
+            skill.display()
+        )),
+        "{t}"
+    );
+    for line in t.lines().filter(|l| l.contains("SKILL.md)")) {
+        let path = line.rsplit_once("(read ").unwrap().1.trim_end_matches(')');
+        assert!(Path::new(path).is_file(), "{line}");
+    }
+    // Nothing that only holds inside a workspace.
+    for no in [
+        ".claude/skills",
+        "You are in a projectash workspace",
+        "projectash path",
+        ".projectash/",
+    ] {
+        assert!(!t.contains(no), "{no}: {t}");
+    }
+    // The commands it names work from here, without a code root.
+    for cmd in [
+        "projectash -i main -s demo resume fix-x --no-fetch",
+        "projectash -i main -s demo recall \"<words>\"",
+    ] {
+        assert!(t.contains(cmd), "{cmd}: {t}");
+    }
+    assert_eq!(snapshot(&fx.env.root), before, "a briefing wrote something");
+    fx.env.run_in(
+        &checkout,
+        &["-i", "main", "-s", "demo", "resume", "fix-x", "--no-fetch"],
+    );
+    fx.env.run_in(
+        &checkout,
+        &["-i", "main", "-s", "demo", "recall", "LEARN-REPO"],
+    );
+    assert!(!fx.code.exists());
+}
+
+#[test]
+fn context_project_explains_without_a_workspace() {
+    let (fx, checkout) = cloud();
+    let skill = fx.skill("global", "review", "review a branch");
+    write(
+        &fx.brain.join("spaces/demo/repos/libs/knowledge/fx.md"),
+        "---\ndescription: Kernels\npaths: src/fx\n---\n# Fx\n",
+    );
+    let before = snapshot(&fx.env.root);
+    let args = ["-s", "demo", "context", "--project", "fix-x", "--explain"];
+    let next = "projectash -i main -s demo context --project fix-x --print";
+    let t = fx.env.run_in(&checkout, &args);
+    assert!(t.trim_end().ends_with(&format!("→ {next}")), "{t}");
+    assert!(
+        t.contains("~/projectash/global/workflows/review/SKILL.md"),
+        "{t}"
+    );
+    // Without a checkout, a covered path can't be called missing.
+    assert!(!t.contains("problem"), "{t}");
+
+    let json = fx.env.run_in(&checkout, &[&args[..], &["--json"]].concat());
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["next"], next);
+    assert_eq!(v["topics"][0]["problems"], serde_json::json!([]));
+    let review = v["workflows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["name"] == "review")
+        .unwrap();
+    assert_eq!(review["path"], skill.join("SKILL.md").display().to_string());
+    assert_eq!(snapshot(&fx.env.root), before, "explain wrote something");
+}
+
+#[test]
+fn context_project_is_read_only_and_needs_a_real_project() {
+    let (fx, _) = cloud();
+    // Writing needs a workspace, so --project alone is a usage error.
+    let err = fx
+        .env
+        .fail(&["-s", "demo", "context", "--project", "fix-x"], 2);
+    assert!(
+        err.contains("--print") && err.contains("--explain"),
+        "{err}"
+    );
+    let err = fx.env.fail(
+        &["-s", "demo", "context", "--project", "nope", "--print"],
+        1,
+    );
+    assert!(err.contains("no project 'nope' in space demo"), "{err}");
+    assert!(!fx.code.exists());
+}

@@ -22,14 +22,14 @@ use crate::{error, git};
 /// workspace lock. Real files where a link belongs are warned about and left alone.
 pub fn refresh(app: &App, inst: &Instance, space: &Space, p: &Project) -> Result<()> {
     let notes = p.dir.join("notes.md");
-    let rendered = render(inst, space, p)?;
+    let rendered = render(inst, space, p, None)?;
     files(app, inst, space, &p.ws, &p.name, Some(&notes), &rendered)
 }
 
 /// The overview's generated files (SPEC §7.3): as `refresh`, for project `main`, without a notes link.
 /// The caller holds the workspace lock.
 pub fn refresh_main(app: &App, inst: &Instance, space: &Space, main: &Name) -> Result<()> {
-    let rendered = render_main(inst, space)?;
+    let rendered = render_main(inst, space, None)?;
     files(
         app,
         inst,
@@ -149,7 +149,12 @@ fn inside(ws: &Path, dir: &Path) -> bool {
 }
 
 /// Gather the layers and repo rows of `p` and render its AGENTS.md.
-fn render(inst: &Instance, space: &Space, p: &Project) -> Result<Rendered> {
+fn render(
+    inst: &Instance,
+    space: &Space,
+    p: &Project,
+    briefing: Option<String>,
+) -> Result<Rendered> {
     let names: Vec<_> = p.cfg.repos.keys().cloned().collect();
     let layers = brain::layers(inst, space, &names, Some(p))?;
     let repos = p
@@ -158,11 +163,13 @@ fn render(inst: &Instance, space: &Space, p: &Project) -> Result<Rendered> {
         .iter()
         .map(|(name, r)| row(space, name, &r.branch, &r.base))
         .collect();
-    Ok(compose(inst, space, &p.ws, &p.name, repos, layers, false))
+    Ok(compose(
+        inst, space, &p.ws, &p.name, repos, layers, false, briefing,
+    ))
 }
 
 /// The overview's AGENTS.md: every space repo at its default branch, every repo's layers, no project layer.
-fn render_main(inst: &Instance, space: &Space) -> Result<Rendered> {
+fn render_main(inst: &Instance, space: &Space, briefing: Option<String>) -> Result<Rendered> {
     let names: Vec<_> = space.cfg.repos.keys().cloned().collect();
     let layers = brain::layers(inst, space, &names, None)?;
     let repos = space
@@ -179,6 +186,7 @@ fn render_main(inst: &Instance, space: &Space) -> Result<Rendered> {
         repos,
         layers,
         true,
+        briefing,
     ))
 }
 
@@ -195,6 +203,7 @@ fn row(space: &Space, name: &Name, branch: &str, base: &str) -> RepoRow {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compose(
     inst: &Instance,
     space: &Space,
@@ -203,6 +212,7 @@ fn compose(
     repos: Vec<RepoRow>,
     layers: Vec<brain::Layer>,
     overview: bool,
+    briefing: Option<String>,
 ) -> Rendered {
     let skills_dir = inst
         .cfg
@@ -222,6 +232,7 @@ fn compose(
         skills_dir,
         budget_bytes: inst.cfg.budget.context_kb as usize * 1024,
         overview,
+        briefing,
     })
 }
 
@@ -293,12 +304,18 @@ fn skills(app: &App, inst: &Instance, dir: &Path, wanted: &BTreeMap<&str, &Path>
     Ok(())
 }
 
-/// `projectash context [--print|--explain]` (SPEC §10.2).
+/// `projectash context [--print|--explain] [--project P]` (SPEC §10.2). With `--project` it reads the brain
+/// only: no workspace, code root, lock or git.
 pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
     let loc = app.loc()?;
-    let name = match (&loc.workspace, &loc.project) {
-        (Some(_), Some(n)) => n.clone(),
-        _ => return Err(anyhow!("no workspace here; cd into one or pass -C")),
+    let name = match (&a.project, &loc.workspace, &loc.project) {
+        (Some(n), _, _) | (None, Some(_), Some(n)) => n.clone(),
+        _ => {
+            return Err(anyhow!(
+                "no workspace here; cd into one or pass -C (to read a project without one: \
+                 projectash -s SPACE context --project NAME --print)"
+            ));
+        }
     };
     let inst = app.instance()?;
     let space = app.space()?;
@@ -308,9 +325,13 @@ pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
     } else {
         Some(Project::load(space, &name)?)
     };
+    let briefing = a
+        .project
+        .as_ref()
+        .map(|_| format!("projectash -i {} -s {}", inst.name, space.name));
     let rendered = || match &p {
-        Some(p) => render(inst, space, p),
-        None => render_main(inst, space),
+        Some(p) => render(inst, space, p, briefing.clone()),
+        None => render_main(inst, space, briefing.clone()),
     };
     if a.print {
         print!("{}", rendered()?.text);
@@ -321,8 +342,17 @@ pub fn context(app: &App, a: &ContextArgs) -> Result<()> {
             Some(p) => p.cfg.repos.keys().cloned().collect(),
             None => space.cfg.repos.keys().cloned().collect(),
         };
-        let ws = space.workspace(&name);
-        return explain(app, inst, &rendered()?, &ws, &repos);
+        let r = rendered()?;
+        return match &briefing {
+            Some(cmd) => {
+                let next = format!("{cmd} context --project {name} --print");
+                explain(app, inst, &r, None, &repos, &next)
+            }
+            None => {
+                let ws = space.workspace(&name);
+                explain(app, inst, &r, Some(&ws), &repos, "projectash context")
+            }
+        };
     }
     let _lock = lock::workspace(&space.name, &name)?;
     match &p {
@@ -364,7 +394,15 @@ fn topic_problems(t: &Topic, ws: &Path, repos: &[Name]) -> Vec<String> {
     out
 }
 
-fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) -> Result<()> {
+/// `ws` is None for a briefing: covered paths can't be checked, and workflows show their source instead.
+fn explain(
+    app: &App,
+    inst: &Instance,
+    r: &Rendered,
+    ws: Option<&Path>,
+    repos: &[Name],
+    next: &str,
+) -> Result<()> {
     let excess = r
         .text
         .len()
@@ -372,7 +410,10 @@ fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) 
     let problems: Vec<Vec<String>> = r
         .topics
         .iter()
-        .map(|(_, t)| topic_problems(t, ws, repos))
+        .map(|(_, t)| match ws {
+            Some(ws) => topic_problems(t, ws, repos),
+            None => t.problems.clone(),
+        })
         .collect();
     if app.out.json {
         let topics: Vec<serde_json::Value> = r
@@ -414,6 +455,7 @@ fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) 
                     "name": w.wf.name,
                     "layer": w.layer.label(),
                     "overrides": overrides,
+                    "path": w.wf.dir.join("SKILL.md"),
                 })
             })
             .collect();
@@ -425,7 +467,7 @@ fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) 
             "budget_kb": inst.cfg.budget.context_kb,
             "section_bytes": r.section_bytes,
             "over_budget_bytes": excess,
-            "next": "projectash context",
+            "next": next,
         }));
     }
     let mut rows: Vec<Vec<String>> = r
@@ -473,6 +515,9 @@ fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) 
         .iter()
         .map(|w| {
             let mut row = vec!["workflow".into(), w.wf.name.clone(), w.layer.heading()];
+            if ws.is_none() {
+                row.push(paths::contract(&w.wf.dir.join("SKILL.md")));
+            }
             if !w.overrides.is_empty() {
                 let beaten: Vec<String> = w.overrides.iter().map(|l| l.heading()).collect();
                 row.push(format!("(overrides {})", beaten.join(", ")));
@@ -498,7 +543,7 @@ fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) 
         kb(r.text.len() as u64),
         inst.cfg.budget.context_kb
     ));
-    app.out.next("projectash context");
+    app.out.next(next);
     Ok(())
 }
 

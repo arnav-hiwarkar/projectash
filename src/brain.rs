@@ -593,7 +593,19 @@ pub fn instance_use(app: &App, a: &InstanceUseArgs) -> Result<()> {
 pub fn instance_add(app: &App, a: &InstanceAddArgs) -> Result<()> {
     let path = absolute(app, &a.path)?;
     if let Ok(root) = path.canonicalize() {
-        refuse_nested(&root, toplevel(&root)?.as_deref())?;
+        let top = toplevel(&root)?;
+        if top.is_none() && root.join(".git").exists() {
+            // Not "no brain here": git won't read it (say, another user owns the clone). Show git's reason.
+            git::run(&root, ["rev-parse", "--show-toplevel"]).with_context(|| {
+                format!(
+                    "git cannot read the brain {} → fix what git reports, then: projectash instance add {} {}",
+                    paths::contract(&root),
+                    a.name,
+                    a.path
+                )
+            })?;
+        }
+        refuse_nested(&root, top.as_deref())?;
         let toml = root.join("projectash.toml");
         if toml.is_file() {
             config::read::<InstanceConfig>(&toml)?;
@@ -609,20 +621,36 @@ pub fn instance_add(app: &App, a: &InstanceAddArgs) -> Result<()> {
     let root = path
         .canonicalize()
         .with_context(|| format!("cannot resolve {}", path.display()))?;
-    edit_user(app, |user, doc| {
-        if user.instances.contains_key(&a.name) {
+    let added = edit_user(app, |user, doc| {
+        let known = user.instances.get(&a.name);
+        // With --default, naming this same brain again just selects it, so scripts can re-run.
+        let same = known.is_some_and(|p| {
+            paths::expand(p).is_ok_and(|p| p.canonicalize().is_ok_and(|p| p == root))
+        });
+        if known.is_some() && !(a.default && same) {
             return Err(error::usage(format!(
                 "instance '{}' already exists → projectash instance ls",
                 a.name
             )));
         }
-        register(user, doc, &a.name, &root)
+        if known.is_none() {
+            register(user, doc, &a.name, &root)?;
+        }
+        if a.default {
+            doc["default"] = toml_edit::value(a.name.to_string());
+        }
+        Ok(known.is_none())
     })?;
-    app.out.say(&format!(
-        "added instance {}  {}",
-        a.name,
-        paths::contract(&root)
-    ));
+    if added {
+        app.out.say(&format!(
+            "added instance {}  {}{}",
+            a.name,
+            paths::contract(&root),
+            if a.default { " (default)" } else { "" }
+        ));
+    } else {
+        app.out.say(&format!("default instance: {}", a.name));
+    }
     Ok(())
 }
 
