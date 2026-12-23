@@ -667,6 +667,8 @@ fn context_budget_spends_global_through_project_across_repos() {
 #[test]
 fn nested_agent_discovers_context_and_records_a_decision_without_repo_edits() {
     let fx = setup();
+    // `new` commits the project it creates; this one is written by hand.
+    fx.env.run(&["save"]);
     let repo = fx.ws.join("libs");
     let src = repo.join("src");
     fs::create_dir_all(&src).unwrap();
