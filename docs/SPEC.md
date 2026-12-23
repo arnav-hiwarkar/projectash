@@ -244,7 +244,7 @@ Setup and structure
 Command	Purpose	§
 setup [--from URL|PATH] [flags in §9.1]	Guided first run; idempotent; --from rebuilds from an existing brain	9.1
 init [PATH] [--name N]	Non-interactive brain creation/registration	9.1
-instance ls | use NAME | add NAME PATH	Manage instances	
+instance ls | use NAME | add NAME PATH [--default]	Manage instances; add registers an existing brain without changing it, --default also selects it	
 space new NAME --root DIR [--owner O] [--blueprint B] / space ls	Spaces	9.3
 repo add URL|NAME… [--deps a,b] [--partial] / repo ls [--names] / repo rm NAME	Register repos, make mirrors; rm refuses while any workspace uses the repo	7.1
 repo import DIR [--no-memory]	Register existing clones and bring their memory in	9.2
@@ -274,7 +274,7 @@ recall QUERY [--scope S] [--archive] [-n N]	Search the brain	10.5
 resume [NAME]	Session brief for agents and humans	10.6
 note [--section S] TEXT	Append to a section of notes.md (default: Next steps)	10.6
 triage	Print the triage prompt	10.7
-context [--print|--explain]	Regenerate / print / explain the workspace AGENTS.md	10.2
+context [--print|--explain] [--project P]	Regenerate / print / explain the workspace AGENTS.md; --project briefs on P without a workspace	10.2
 save [-m MSG]	Commit (and push) the brain	10.8
 Views
 Command	Purpose	§
@@ -549,6 +549,8 @@ context --explain prints which files were included, from which layer, their size
 
 The explain report accounts for exact rendered UTF-8 bytes by section (orientation, rules, learnings, knowledge and workflows), including separators. It reports any excess after compression and suggests ways to reduce it without dropping mandatory rules. Host instructions and conversation history are outside this budget.
 
+context --project P with --print or --explain (one is required, else exit 2) reads P from the brain alone, for a cloud machine or any checkout outside a workspace. The workspace and the space's code root need not exist, and nothing is written, locked, fetched or created. -i and -s select as usual, and P may be main for the overview's layers. The text is titled `# P · <space> (briefing)`, names only commands that work without a workspace, and lists each workflow with the absolute path of its source SKILL.md instead of a skill link. --explain shows those paths too, and leaves out covered-path checks because there is no checkout to compare with.
+
 10.3 Workflows
 
 workflows/<name>/SKILL.md with frontmatter name and description. The workflows visible in a workspace are global + space + the project's repos + the project; the most specific layer wins a name clash. Each is symlinked into every agents.skills_dirs entry and listed in AGENTS.md.
@@ -709,6 +711,7 @@ Any tool: open the workspace folder (pa open NAME). AGENTS.md and its CLAUDE.md 
 The basic repo blueprint and Projectash's own AGENTS.md teach one discovery check. If installed, run projectash prompt from the checkout. Empty output means skip it. When a workspace is detected and the host did not load the ancestor instructions, read projectash context --print once. This also works from nested sources and never installs files inside existing repos.
 In projects start with resume --no-fetch and check board --no-fetch before parallel work. Verify upstream freshness separately. Use recall --path relative to the current directory before editing, even when no topics are indexed. Ask for missing decisions after checking available evidence, then record decisions and verified findings separately. Resume is bounded; reading the full journal is never required at startup. Read commands offer --json. Guided users get an explanation of state and next steps; experienced users work under their existing instructions.
 For host-owned external worktrees, use -C with a verified paired project for memory only, translate repo-relative paths for recall, and verify the actual external Git root, branch, HEAD and status. Projectash workspace lifecycle commands must not operate on the host checkout. Existing customized starters survive init; compare and update them deliberately when adopting newer workflows.
+On a cloud or disposable machine with a brain clone and a host-provided checkout, instance add NAME PATH --default then context --project P --print is the whole onboarding. Neither command changes the brain or any Git identity. An agent checks user.name and user.email in its checkout and, once told which to use, sets them with git config --local.
 T3 Code: one T3 Code project per long-lived projectash project, one for work/main, and one for the brain itself (triage, editing rules). Short projects (fix, review): --open, then delete the T3 Code project after done. For parallel threads on the same work, pa fork first.
 Claude Code: reads CLAUDE.md and the linked .claude/skills/; gets global rules everywhere via ~/.claude/CLAUDE.md (setup step 6).
 Codex and others: read AGENTS.md; add their skills folder to agents.skills_dirs if supported.
@@ -941,6 +944,7 @@ How can a hook be trusted without a TTY? (Answer: projectash doctor --fix --trus
 How old is a project? (Answer: created is a date, so its age is in whole local days: created today, created 1d ago. Counting from midnight showed a new project as 13h. §10.6, §11.2.)
 Does setup ever edit the shell rc file or the crontab? (Answer: no, not even after a confirmation. It prints the shell-init line and the crontab line for the user to add. §12.)
 How does an agent find subsystem knowledge without loading it all? (Answer: optional knowledge/<topic>.md per layer. AGENTS.md indexes each title and description, never the body; recall --path names the topics whose repo-relative paths cover a file, before it exists, and recall words also match titles and descriptions. Paths in a repo layer belong to that repo; elsewhere repo:prefix binds one. §10.1, §10.2, §10.5.)
+How does an agent on a cloud machine get its context without setup? (Answer: instance add NAME PATH --default registers and selects a brain clone in one step, and is safe to repeat for the same name and path; context --project P --print or --explain then reads the brain alone. No new command. Projectash never sets a Git identity. §10.2, §13.)
 What scope does an inbox line for a space carry? (Answer: to=space:<name> everywhere: learn --to space, repo import and the commit scope. §10.4.)
 Do read commands fetch? (Answer: resume, status and board fetch mirrors older than fetch_ttl_minutes via the same helper; --no-fetch skips it; ls never touches the network.)
 What do status and resume show inside work/main? (Answer: the overview: each repo, the origin/<default> it sits at, how far behind and whether dirty, ending with → projectash main when a repo is behind or missing, else → projectash board.)

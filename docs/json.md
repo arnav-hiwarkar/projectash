@@ -230,7 +230,12 @@ when a repo is behind or missing, else `projectash board`.
     }
   ],
   "workflows": [
-    { "name": "review-pr", "layer": "global", "overrides": [] }
+    {
+      "name": "review-pr",
+      "layer": "global",
+      "overrides": [],
+      "path": "/Users/me/projectash/global/workflows/review-pr/SKILL.md"
+    }
   ],
   "topics": [
     {
@@ -255,10 +260,12 @@ when a repo is behind or missing, else `projectash board`.
 `global`, `space:<name>`, `repo:<name>` or `project`. `part`: `rules` or `learnings`. `size` is in bytes;
 `inlined` is false when the file was replaced by a reference because it is over 2 KiB or to fit the
 budget. `workflows`: the winning
-workflow of each name, with the less specific layers it `overrides`. Top-level `size` is the rendered
+workflow of each name, with the less specific layers it `overrides` and the `path` of its source SKILL.md. Top-level `size` is the rendered
 AGENTS.md in bytes; `budget_kb` is `budget.context_kb`. `topics`: each `knowledge/*.md` indexed in the
 AGENTS.md, general to specific; `covers` are its normalized `paths:` (`src/fx`, `libs:src`, `.`), `size` is
 the file in bytes, and `problems` says what is wrong with its metadata and how to fix it (empty when none).
+With `--project P` the shape is the same, `next` is the matching `--print` command, and `problems` leaves
+out covered-path checks.
 
 ## M3
 

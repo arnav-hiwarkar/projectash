@@ -196,6 +196,9 @@ pub struct InstanceUseArgs {
 pub struct InstanceAddArgs {
     pub name: Name,
     pub path: String,
+    /// Also make it the default instance
+    #[arg(long)]
+    pub default: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -485,13 +488,17 @@ pub struct NoteArgs {
 pub struct TriageArgs {}
 
 #[derive(Args, Debug)]
+#[command(group(ArgGroup::new("view").args(["print", "explain"])))]
 pub struct ContextArgs {
     /// Print the AGENTS.md instead of writing it
-    #[arg(long, conflicts_with = "explain")]
+    #[arg(long)]
     pub print: bool,
     /// Explain which files went in and why
     #[arg(long)]
     pub explain: bool,
+    /// Brief on project P from the brain alone; no workspace needed (with --print or --explain)
+    #[arg(long, value_name = "P", requires = "view")]
+    pub project: Option<Name>,
 }
 
 #[derive(Args, Debug)]

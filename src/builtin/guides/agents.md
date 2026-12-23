@@ -19,6 +19,35 @@ implementation and tests. Ask about unresolved choices that affect the result. R
 reason with `projectash note --section decisions "…"`. Capture a reusable finding with evidence via
 `projectash learn --to repo:editor "…"`. Repo, space and global findings wait for review in the inbox.
 
+## Cloud and disposable machines
+
+When the host already gives you a checkout and a clone of the brain, two commands are enough. Neither
+prompts, uses the network, or creates a workspace, mirror or code root:
+
+```sh
+projectash instance add <instance> <brain-path> --default
+projectash -i <instance> -s <space> context --project <project> --print
+```
+
+The first registers the clone and makes it the default instance, writing only this machine's Projectash
+config. Running it again is safe. If git refuses a clone another user owns, it shows git's own fix.
+Don't run `init` on an existing brain: it can add starter files and commit them. The second prints the
+project's rules, learnings, topic index and workflows with absolute paths to their source files. Use
+`--explain` instead to see where each part came from. Without a workspace, `resume <project> --no-fetch`
+and `recall "<words>"` work with the same `-i` and `-s`; `recall --path` and `note` do not.
+
+Projectash never sets a Git identity. Before committing, check it in the checkout you were given, and
+ask which one to use if it is missing or wrong:
+
+```sh
+git config user.name && git config user.email
+git config --local user.name "<name>" && git config --local user.email "<email>"
+```
+
+`--local` applies to that clone and all its worktrees. Leave `--global` and the brain's own Git config
+alone. `learn` commits to the brain with the brain's identity, and nothing leaves the machine until
+someone saves and pushes it, so ask first or put findings in your handoff.
+
 ## Find or set up the right context
 
 Run `projectash instance ls` and `projectash -i <instance> space ls`, then
