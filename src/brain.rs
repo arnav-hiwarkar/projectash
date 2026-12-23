@@ -40,6 +40,93 @@ pub fn commit(_lock: &BrainLock, inst: &Instance, msg: &str) -> Result<bool> {
     commit_all(inst, msg)
 }
 
+/// Write `path` and commit it alone, leaving whatever else is staged or changed in the brain as it was
+/// (SPEC §10.4). Everything that would stop the commit is checked before the write. With
+/// git.autocommit = false, or a `path` the brain ignores, it only writes.
+pub fn write_and_commit(
+    lock: &BrainLock,
+    inst: &Instance,
+    path: &Path,
+    text: &str,
+    msg: &str,
+) -> Result<()> {
+    let root = &inst.root;
+    if !inst.cfg.git.autocommit || !check_can_commit(root, path)? {
+        return write(lock, path, text);
+    }
+    write(lock, path, text)?;
+    let file = path.as_os_str();
+    // `add` makes a new file known to git; `--only` then takes this path and nothing else staged.
+    git::run(root, ["add".as_ref(), "--".as_ref(), file])
+        .and_then(|_| {
+            let args = ["commit", "-q", "--only", "-m", msg, "--"].map(AsRef::as_ref);
+            git::run(root, args.into_iter().chain([file]))
+        })
+        .with_context(|| {
+            format!(
+                "{} is written but not committed; fix the git error in {}, then: projectash save",
+                paths::contract(path),
+                paths::contract(root)
+            )
+        })?;
+    Ok(())
+}
+
+/// Refuse when a commit of `path` alone would fail or would take in edits that were already there.
+/// False when git ignores `path`, so there is nothing to commit.
+fn check_can_commit(root: &Path, path: &Path) -> Result<bool> {
+    let shown = paths::contract(root);
+    check_no_op_in_progress(root)?;
+    // git refuses a one-path commit during a cherry-pick, and any commit would conclude a revert.
+    for (marker, op) in [
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ] {
+        if root.join(".git").join(marker).exists() {
+            bail!(
+                "the brain has a {op} in progress; finish it in {shown} (git status), then run this again"
+            );
+        }
+    }
+    if !git::run(root, ["ls-files", "--unmerged"])?.is_empty() {
+        bail!(
+            "the brain has unresolved conflicts; fix the files in {shown} (git status) and git add them, then run this again"
+        );
+    }
+    let file = path.as_os_str();
+    let ignored = git::raw(
+        root,
+        ["check-ignore".as_ref(), "-q".as_ref(), "--".as_ref(), file],
+    )?;
+    match ignored.status.code() {
+        Some(0) => return Ok(false),
+        Some(1) => {}
+        _ => bail!(
+            "git cannot track {} in the brain: {}; fix that path, then run this again",
+            paths::contract(path),
+            String::from_utf8_lossy(&ignored.stderr).trim()
+        ),
+    }
+    let args = ["status", "--porcelain", "--untracked-files=all", "--"].map(AsRef::as_ref);
+    if !git::run(root, args.into_iter().chain([file]))?.is_empty() {
+        return Err(error::safety(format!(
+            "{} has uncommitted changes that this would commit too; nothing was written → review them (git status, git diff HEAD in {shown}), then: projectash save, and run this again",
+            paths::contract(path)
+        )));
+    }
+    for (var, who) in [
+        ("GIT_AUTHOR_IDENT", "author"),
+        ("GIT_COMMITTER_IDENT", "committer"),
+    ] {
+        if !git::ok(root, ["var", var])? {
+            bail!(
+                "git has no {who} identity to commit the brain with; nothing was written → git config --global user.name \"Your Name\" and git config --global user.email you@example.com, then run this again"
+            );
+        }
+    }
+    Ok(true)
+}
+
 /// Refuse while the brain has a rebase or merge in progress.
 fn check_no_op_in_progress(root: &Path) -> Result<()> {
     let git_dir = root.join(".git");

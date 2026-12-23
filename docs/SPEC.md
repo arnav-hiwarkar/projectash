@@ -292,7 +292,7 @@ guide [TOPIC]	Built-in docs: concepts, worktrees, memory, blueprints, agents, vi
 doctor [--fix [--trust-hooks]]	Health checks; --fix applies safe repairs; --trust-hooks also trusts new or changed hooks	15.1
 gc [--apply]	Find stale/merged projects, prune, report disk use	15.2
 
-Exit codes: 0 ok, 1 error, 2 usage, 3 safety refusal, 4 paused (e.g. update conflict waiting for --continue).
+Exit codes: 0 ok, 1 error, 2 usage, 3 safety refusal (would lose work or take in changes that aren't the command's own), 4 paused (e.g. update conflict waiting for --continue).
 
 7. Worktrees and syncing
 7.1 Mirrors
@@ -558,7 +558,9 @@ The teach-workflow starter captures an explicitly requested procedure or correct
 Dedupe: skip (and say so) if the normalized text, lowercased with whitespace collapsed, already exists in the target file or the inbox.
 Secret guard: refuse text that looks like a credential (e.g. ghp_, github_pat_, sk-, AKIA, xox[bp]-, -----BEGIN, or a long high-entropy string next to key/token/secret). Tell the user to rephrase.
 One line, at most 300 chars; longer text is refused with a hint to put details in notes.
-Autocommit; with git.push = true, the push happens on the next save/sync, so learn stays fast and works offline.
+Autocommit commits only the file it wrote (notes.md or inbox.md); anything else staged, changed or untracked in the brain stays exactly as it was. With git.push = true, the push happens on the next save/sync, so learn stays fast and works offline.
+Checked before the write, so a refusal changes nothing: no rebase, merge, cherry-pick or revert in progress and no unresolved conflicts, and git has an author and a committer identity (else exit 1); the target has no uncommitted changes of its own, which the commit would take in (else exit 3: review them, run projectash save, then again). A duplicate is reported before these checks. If the commit itself then fails (a hook, signing), the text stays in the file and the error says to fix git and run projectash save.
+With git.autocommit = false, or a target the brain's .gitignore covers, the file is written and git is left alone.
 10.5 recall
 
 A case-insensitive search over rules, learnings, notes, knowledge topics and workflow names and descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section.
@@ -577,7 +579,7 @@ inbox entries from this project; warnings (behind base, update paused, diverged 
 the single suggested next command: status's, but never resume itself (with nothing pending, → pa status).
 Like status, it fetches stale mirrors first (--no-fetch skips).
 
-note [--section Status|Decisions|Open questions|Next steps|Learnings] TEXT appends a dated bullet to that section of notes.md. Agents and humans use it to keep notes current without opening the file.
+note [--section Status|Decisions|Open questions|Next steps|Learnings] TEXT appends a dated bullet to that section of notes.md. Agents and humans use it to keep notes current without opening the file. It checks and commits as learn does (§10.4).
 
 10.7 The learning loop
 Capture during work: learn (inbox or project notes) and note. A learning is one line carrying its evidence:

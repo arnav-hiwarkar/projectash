@@ -64,13 +64,10 @@ pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
         }
     }
     let date = chrono::Local::now().date_naive();
-    if scope == Scope::Project {
+    let (file, doc) = if scope == Scope::Project {
         let bullet = format!("- [{}] {text}", date.format("%Y-%m-%d"));
-        brain::write(
-            &l,
-            &target,
-            &md::append_to_section(&target_doc, "Learnings", &bullet),
-        )?;
+        let doc = md::append_to_section(&target_doc, "Learnings", &bullet);
+        (&target, doc)
     } else {
         let line = brain::inbox_line(&InboxEntry {
             date,
@@ -78,10 +75,11 @@ pub fn learn(app: &App, a: &LearnArgs) -> Result<()> {
             from: here,
             text: text.clone(),
         });
-        brain::write(&l, &inbox, &append_line(&inbox_doc, &line))?;
-    }
+        (&inbox, append_line(&inbox_doc, &line))
+    };
     let summary: String = text.chars().take(COMMIT_CHARS).collect();
-    brain::commit(&l, inst, &format!("learn({commit_scope}): {summary}"))?;
+    let msg = format!("learn({commit_scope}): {summary}");
+    brain::write_and_commit(&l, inst, file, &doc, &msg)?;
     app.out
         .say(&format!("learned {} {scope}", app.out.sym(Sym::Next)));
     Ok(())
@@ -104,8 +102,8 @@ pub fn note(app: &App, a: &NoteArgs) -> Result<()> {
     let doc = read(&file, "")?;
     let date = chrono::Local::now().date_naive();
     let bullet = format!("- [{}] {text}", date.format("%Y-%m-%d"));
-    brain::write(&l, &file, &md::append_to_section(&doc, section, &bullet))?;
-    brain::commit(&l, inst, &format!("note({name}): {section}"))?;
+    let doc = md::append_to_section(&doc, section, &bullet);
+    brain::write_and_commit(&l, inst, &file, &doc, &format!("note({name}): {section}"))?;
     app.out
         .say(&format!("noted {} {section}", app.out.sym(Sym::Next)));
     Ok(())
