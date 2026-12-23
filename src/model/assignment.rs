@@ -13,13 +13,28 @@ use crate::config::Name;
 /// The heading the section lives under in notes.md.
 pub const HEADING: &str = "Assignment";
 
-/// What a project's notes say it is assigned to.
+/// What a project's notes say it is assigned to. The newer host/job/verification fields are optional
+/// and omitted from JSON when absent, so older notes keep their exact output.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Assignment {
     pub owner: Option<String>,
     pub paths: Vec<AssignedPath>,
     pub depends_on: Vec<Dependency>,
     pub acceptance: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_verified_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<String>,
     /// Lines that couldn't be read, each saying how to fix it. The rest of the section still counts.
     pub problems: Vec<String>,
 }
@@ -77,19 +92,45 @@ enum Key {
     Paths,
     Depends,
     Acceptance,
+    Host,
+    Job,
+    Verified,
+    Outcome,
+    Checks,
+    Effort,
+    Retry,
 }
+
+const FIELD_NAMES: &str = "Owner, Paths, Depends on, Acceptance, Host, Job ID, Last verified revision, Outcome, Checks, Effort or Retry";
 
 fn key_of(raw: &str) -> Option<Key> {
     let k = raw
         .trim()
         .trim_matches(|c| c == '*' || c == '_')
         .trim()
-        .to_lowercase();
+        .to_lowercase()
+        .replace('-', " ");
+    let k = k.split_whitespace().collect::<Vec<_>>().join(" ");
     Some(match k.as_str() {
         "owner" => Key::Owner,
         "paths" | "path" => Key::Paths,
         "depends on" | "depends" | "dependencies" => Key::Depends,
         "acceptance" => Key::Acceptance,
+        "host" | "hostname" | "host name" | "machine" | "runner" => Key::Host,
+        "job id" | "job" | "jobid" | "job number" | "task id" | "run id" => Key::Job,
+        "last verified revision"
+        | "last verified rev"
+        | "last verified"
+        | "verified revision"
+        | "verified rev"
+        | "verified"
+        | "revision"
+        | "rev" => Key::Verified,
+        "outcome" | "outcome/checks" | "result" | "status" => Key::Outcome,
+        "checks" | "check" | "check result" | "check results" | "verification" => Key::Checks,
+        "effort" | "size" | "estimate" | "complexity" | "tier" => Key::Effort,
+        "retry" | "retries" | "retry count" | "retries count" | "attempt" | "attempts"
+        | "retry info" | "retry information" => Key::Retry,
         _ => return None,
     })
 }
@@ -123,7 +164,7 @@ pub fn parse(
         }
         let Some((k, v)) = text.split_once(':') else {
             a.problems.push(format!(
-                "\"{t}\" isn't a field: write - Owner:, - Paths:, - Depends on: or - Acceptance:"
+                "\"{t}\" isn't a field: write - Owner:, - Paths:, - Depends on:, - Acceptance:, - Host:, - Job ID:, - Last verified revision:, - Outcome:, - Checks:, - Effort: or - Retry:"
             ));
             current = None;
             continue;
@@ -134,10 +175,8 @@ pub fn parse(
                 add(&mut a, k, v.trim(), &is_repo, &dep_state);
             }
             None => {
-                a.problems.push(format!(
-                    "unknown field \"{}\": use Owner, Paths, Depends on or Acceptance",
-                    k.trim()
-                ));
+                a.problems
+                    .push(format!("unknown field \"{}\": use {FIELD_NAMES}", k.trim()));
                 current = None;
             }
         }
@@ -146,6 +185,13 @@ pub fn parse(
         && a.paths.is_empty()
         && a.depends_on.is_empty()
         && a.acceptance.is_empty()
+        && a.host.is_none()
+        && a.job_id.is_none()
+        && a.last_verified_revision.is_none()
+        && a.outcome.is_none()
+        && a.checks.is_empty()
+        && a.effort.is_none()
+        && a.retry.is_none()
         && a.problems.is_empty();
     (!empty).then_some(a)
 }
@@ -168,14 +214,20 @@ fn add(
             .filter(|s| !s.is_empty() && !is_none(s))
     };
     match k {
-        Key::Owner => match &a.owner {
-            None => a.owner = Some(value.to_string()),
-            Some(o) if o == value => {}
-            Some(o) => a.problems.push(format!(
-                "owner given twice: keeping \"{o}\", drop \"{value}\""
-            )),
-        },
+        Key::Owner => set_once(&mut a.owner, "owner", value, &mut a.problems),
+        Key::Host => set_once(&mut a.host, "host", value, &mut a.problems),
+        Key::Job => set_once(&mut a.job_id, "job ID", value, &mut a.problems),
+        Key::Verified => set_once(
+            &mut a.last_verified_revision,
+            "last verified revision",
+            value,
+            &mut a.problems,
+        ),
+        Key::Outcome => set_once(&mut a.outcome, "outcome", value, &mut a.problems),
+        Key::Effort => set_once(&mut a.effort, "effort", value, &mut a.problems),
+        Key::Retry => set_once(&mut a.retry, "retry", value, &mut a.problems),
         Key::Acceptance => a.acceptance.push(value.to_string()),
+        Key::Checks => a.checks.push(value.to_string()),
         Key::Depends => {
             for item in items() {
                 match item.parse::<Name>() {
@@ -199,6 +251,16 @@ fn add(
                 }
             }
         }
+    }
+}
+
+fn set_once(slot: &mut Option<String>, field: &str, value: &str, problems: &mut Vec<String>) {
+    match slot {
+        None => *slot = Some(value.to_string()),
+        Some(old) if old == value => {}
+        Some(old) => problems.push(format!(
+            "{field} given twice: keeping \"{old}\", drop \"{value}\""
+        )),
     }
 }
 
@@ -380,6 +442,55 @@ mod tests {
             ]
         );
         assert!(a.problems.is_empty(), "{:?}", a.problems);
+    }
+
+    #[test]
+    fn reads_host_job_verification_and_optional_metadata() {
+        let a = read(
+            "- Host: workstation-a\n\
+             - Job ID: job-42\n\
+             - Last verified revision: abc1234\n\
+             - Outcome: passed\n\
+             - Checks:\n  - cargo test -p effectcraft\n  - clippy clean\n\
+             - Effort: medium\n\
+             - Retry: 1 after a test timeout\n",
+        )
+        .unwrap();
+        assert_eq!(a.host.as_deref(), Some("workstation-a"));
+        assert_eq!(a.job_id.as_deref(), Some("job-42"));
+        assert_eq!(a.last_verified_revision.as_deref(), Some("abc1234"));
+        assert_eq!(a.outcome.as_deref(), Some("passed"));
+        assert_eq!(a.checks, vec!["cargo test -p effectcraft", "clippy clean"]);
+        assert_eq!(a.effort.as_deref(), Some("medium"));
+        assert_eq!(a.retry.as_deref(), Some("1 after a test timeout"));
+        assert!(a.problems.is_empty(), "{:?}", a.problems);
+    }
+
+    #[test]
+    fn newer_field_aliases_and_duplicates() {
+        let a = read(
+            "- **Host**: runner-2\n\
+             - job: 7\n\
+             - verified: deadbee\n\
+             - result: failed\n\
+             - check: unit tests pass\n\
+             - Retries: 2\n\
+             - Host: runner-3\n",
+        )
+        .unwrap();
+        assert_eq!(a.host.as_deref(), Some("runner-2"));
+        assert_eq!(a.job_id.as_deref(), Some("7"));
+        assert_eq!(a.last_verified_revision.as_deref(), Some("deadbee"));
+        assert_eq!(a.outcome.as_deref(), Some("failed"));
+        assert_eq!(a.checks, vec!["unit tests pass"]);
+        assert_eq!(a.retry.as_deref(), Some("2"));
+        assert_eq!(
+            a.problems,
+            vec!["host given twice: keeping \"runner-2\", drop \"runner-3\""]
+        );
+
+        let only_new = read("- Outcome: blocked\n").unwrap();
+        assert_eq!(only_new.outcome.as_deref(), Some("blocked"));
     }
 
     #[test]

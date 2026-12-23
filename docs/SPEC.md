@@ -660,12 +660,21 @@ Assignments. A coordinator records who does what before parallel edits in an opt
 - Acceptance:
   - cargo test -p effectcraft
   - VT smoke test passes
+- Host: workstation-a
+- Job ID: job-42
+- Last verified revision: abc1234
+- Outcome: passed
+- Checks:
+  - cargo test -p effectcraft
+  - VT smoke test passes
+- Effort: medium
+- Retry: 1 after a test timeout
 
-Fields are Owner (one), Paths and Depends on (comma-separated, or one per indented bullet) and Acceptance (one criterion per value or indented bullet), case-insensitive. A path is repo:path, or a bare repo name for the whole repo; the repo must be registered in the space. Paths are normalised (no ./, leading or trailing /), a glob component stands for its folder (src/**/*.rs → src), and .. is refused. A dependency names a project: open in the space, done (in projects/_archive/<date>-<name>), or missing. Board rows with an assignment get dim lines underneath: owner · paths · after deps (done/missing marked, missing in yellow), then accept: criteria joined by ;. Each line it can't read becomes a yellow notes.md ## Assignment: … line saying how to fix it, and the rest still counts; an unreadable notes.md is such a line, never a failed board. No section, or an empty one, shows nothing.
+Fields are Owner (one), Paths and Depends on (comma-separated, or one per indented bullet), Acceptance and Checks (one criterion or check result per value or indented bullet), and the optional handoff metadata Host, Job ID, Last verified revision, Outcome, Effort and Retry (one each), case-insensitive. A path is repo:path, or a bare repo name for the whole repo; the repo must be registered in the space. Paths are normalised (no ./, leading or trailing /), a glob component stands for its folder (src/**/*.rs → src), and .. is refused. A dependency names a project: open in the space, done (in projects/_archive/<date>-<name>), or missing. Board rows with an assignment get dim lines underneath: owner · paths · after deps (done/missing marked, missing in yellow), then accept: criteria joined by ;. When given, a compact host · job · verified · outcome · effort · retry line and a checks: line (joined by ;) follow; notes without the newer fields render exactly as before. Each line it can't read becomes a yellow notes.md ## Assignment: … line saying how to fix it, and the rest still counts; an unreadable notes.md is such a line, never a failed board. No section, or an empty one, shows nothing.
 
-Overlap: within one space, two open (not merged) projects whose paths in the same repo contain one another by whole path components (a parent folder, the same file, or the whole repo) get one yellow line after that space's projects: overlap in effectcraft: hardware-encoding (src/encode) and blur-edge (src/encode/vt.rs) ((all) for a whole repo). src/enc and src/encode don't overlap, nor do the same path in two repos, nor the same repo name in two spaces. Stale projects still count. The TUI's detail pane shows the same lines; --json carries assignment on each project (also in status) and overlaps on each space.
+Overlap: within one space, two open (not merged) projects whose paths in the same repo contain one another by whole path components (a parent folder, the same file, or the whole repo) get one yellow line after that space's projects: overlap in effectcraft: hardware-encoding (src/encode) and blur-edge (src/encode/vt.rs) ((all) for a whole repo). src/enc and src/encode don't overlap, nor do the same path in two repos, nor the same repo name in two spaces. Stale projects still count. The TUI's detail pane shows the same lines; --json carries assignment on each project (also in status) and overlaps on each space, omitting absent optional assignment fields. Board reads project assignments and overlaps from brain notes, so two clients sharing a brain can inspect them even for projects with no local worktrees (those rows show the repos as not present).
 
-Assignments are advisory. They reserve nothing, take no lock and change no command's behaviour or → line. Agents choose and coordinate work; projectash only shows what the notes say. Notes travel with the brain, so two disconnected clones can assign the same work until they sync; the overlap line then shows it.
+Assignments are advisory. They reserve nothing, take no lock, schedule nothing and change no command's behaviour or → line; there are no default lanes. Agents choose and coordinate work; projectash only shows what the notes say. Notes travel with the brain, so two disconnected clones can assign the same work until they sync; the overlap line then shows it.
 11.5 log
 
 A readable view of the brain's git history: date, kind (learn / note / triage / project new / done / blueprint), scope, one-line summary. --project P follows one project, including its archived notes. projectash's own brain commits use the subject format kind(scope): summary (e.g. learn(repo:effectcraft): …), which log parses.
