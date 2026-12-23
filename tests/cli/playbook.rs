@@ -1388,6 +1388,11 @@ fn acceptance_cold_start_shared_learning() {
     );
     assert!(read(&skills.join("compare/SKILL.md")).contains("Use measure for the baseline"));
     assert!(read(&skills.join("measure/SKILL.md")).contains("Take two readings"));
+    assert!(!skills.join("summarize-run").exists());
+    write(
+        &brain.join("spaces/demo/workflows/report/SKILL.md"),
+        "---\nname: summarize-run\ndescription: Compare the samples\n---\nOnly report verified results.\n",
+    );
     edit(&measure, "Take two readings", "Take three readings");
     edit(&measure, "Collect samples", "Collect repeated samples");
     // A human moves the inbox observation into the topic and publishes it.
@@ -1404,6 +1409,15 @@ fn acceptance_cold_start_shared_learning() {
         refreshed.contains("Collect repeated samples")
             && !refreshed.contains("Take three readings")
     );
+    assert!(read(&skills.join("summarize-run/SKILL.md")).contains("Only report verified results"));
+    assert!(!refreshed.contains("Only report verified results"));
+    for (name, trigger) in [
+        ("summarize-run", "Compare the samples"),
+        ("measure", "Collect repeated samples"),
+    ] {
+        let results = step(&b, &["-C", &s(&second_ws), "recall", name]);
+        assert!(results.contains(trigger), "{results}");
+    }
     let updated = read(&skills.join("measure/SKILL.md"));
     assert!(updated.contains("Take three readings") && !updated.contains("Take two readings"));
     let found = step(

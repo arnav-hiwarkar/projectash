@@ -104,14 +104,6 @@ fn cut(line: &str) -> String {
 
 /// 0-based indexes of the lines that hit in one file: line hits, then section heading hits.
 fn hit_lines(src: &Source, words: &[String]) -> Vec<usize> {
-    if src.description_only {
-        let name = src.path.rsplit('/').nth(1).unwrap_or_default();
-        return description_line(&src.text)
-            .filter(|(_, v)| has_all(&format!("{name} {v}").to_lowercase(), words))
-            .map(|(i, _)| i)
-            .into_iter()
-            .collect();
-    }
     let lower: Vec<String> = src.text.lines().map(str::to_lowercase).collect();
     let mut hits: Vec<usize> = (0..lower.len())
         .filter(|&i| has_all(&lower[i], words))
@@ -132,24 +124,25 @@ fn hit_lines(src: &Source, words: &[String]) -> Vec<usize> {
     hits
 }
 
-/// 0-based line and value of `description:` in a leading, closed `---` frontmatter block.
-fn description_line(doc: &str) -> Option<(usize, &str)> {
-    let mut lines = doc.lines().enumerate();
-    if lines.next().map(|(_, l)| l.trim_end()) != Some("---") {
+/// Index only workflow metadata. Never quote body text, even without frontmatter.
+fn workflow_hit(src: &Source, words: &[String]) -> Option<Hit> {
+    let (name, description) = md::frontmatter_lines(&src.text);
+    let folder = src.path.rsplit('/').nth(1).unwrap_or_default();
+    let (name_line, name) = name.filter(|(_, v)| !v.is_empty()).unwrap_or((0, folder));
+    let matches = format!("{name} {}", description.map_or("", |(_, v)| v));
+    if !has_all(&matches.to_lowercase(), words) {
         return None;
     }
-    let mut found = None;
-    for (i, line) in lines {
-        if line.trim_end() == "---" {
-            return found;
-        }
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim() == "description"
-        {
-            found = Some((i, v));
-        }
-    }
-    None
+    let (line, text) = match description {
+        Some((i, value)) if !value.is_empty() => (i, format!("description: {value}")),
+        _ => (name_line, format!("name: {name}")),
+    };
+    Some(Hit {
+        layer: src.label.clone(),
+        path: src.path.clone(),
+        line: line + 1,
+        text: cut(&text),
+    })
 }
 
 fn lower_words(query: &[String]) -> Vec<String> {
@@ -243,9 +236,17 @@ pub fn search(sources: &[Source], query: &[String], scope: Option<&Scope>, n: us
         .iter()
         .filter(|s| scope.is_none_or(|sc| in_scope(&s.label, sc)))
     {
+        if src.description_only {
+            if let Some(hit) = workflow_hit(src, &words)
+                && seen.insert((src.path.clone(), hit.line))
+            {
+                hits.push(hit);
+            }
+            continue;
+        }
         let lines: Vec<&str> = src.text.lines().collect();
         for i in hit_lines(src, &words) {
-            if seen.insert((src.path.clone(), i)) {
+            if seen.insert((src.path.clone(), i + 1)) {
                 hits.push(Hit {
                     layer: src.label.clone(),
                     path: src.path.clone(),
