@@ -802,6 +802,8 @@ TUI: unit-test the state/key handling and snapshot rendered frames with ratatui'
 CI: GitHub Actions on ubuntu-latest and macos-latest running fmt, clippy -D warnings, test, and a build with --no-default-features.
 16.6 Release
 
+The release workflow checks installation and rejection of corrupted archives on each target. Manual runs build artifacts without signing or publishing. Version tags publish only after all package checks pass.
+
 Release builds for aarch64-apple-darwin (Apple Silicon only; Intel Macs build from source), x86_64-unknown-linux-musl, aarch64-unknown-linux-musl; install.sh; a Homebrew tap; a changelog; a man page generated from clap (clap_mangen at release time, optional).
 
 17. Milestones

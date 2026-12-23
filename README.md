@@ -32,7 +32,7 @@ sha256 and installs `projectash` to `~/.local/bin`. Set `PROJECTASH_INSTALL_DIR`
 `PROJECTASH_VERSION=v0.1.0` to pin a release. From source (Rust 1.95+):
 
 ```sh
-cargo install --git https://github.com/arnav-hiwarkar/projectash projectash
+cargo install --locked --git https://github.com/arnav-hiwarkar/projectash projectash
 ```
 
 Homebrew: a tap is planned; until then use the script or cargo.
