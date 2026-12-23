@@ -244,6 +244,8 @@ when a repo is behind or missing, else `projectash board`.
     }
   ],
   "size": 2592,
+  "section_bytes": {"orientation": 1500, "rules": 400, "learnings": 200, "knowledge": 192, "workflows": 300},
+  "over_budget_bytes": 0,
   "budget_kb": 48,
   "next": "projectash context"
 }

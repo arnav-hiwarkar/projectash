@@ -365,6 +365,10 @@ fn topic_problems(t: &Topic, ws: &Path, repos: &[Name]) -> Vec<String> {
 }
 
 fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) -> Result<()> {
+    let excess = r
+        .text
+        .len()
+        .saturating_sub(inst.cfg.budget.context_kb as usize * 1024);
     let problems: Vec<Vec<String>> = r
         .topics
         .iter()
@@ -419,6 +423,8 @@ fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) 
             "topics": topics,
             "size": r.text.len(),
             "budget_kb": inst.cfg.budget.context_kb,
+            "section_bytes": r.section_bytes,
+            "over_budget_bytes": excess,
             "next": "projectash context",
         }));
     }
@@ -476,6 +482,16 @@ fn explain(app: &App, inst: &Instance, r: &Rendered, ws: &Path, repos: &[Name]) 
         .collect();
     for line in out::table(&rows) {
         app.out.row(&line);
+    }
+    let parts = r
+        .section_bytes
+        .iter()
+        .map(|(k, v)| format!("{k} {v}"))
+        .collect::<Vec<_>>();
+    app.out
+        .row(&format!("rendered bytes  {}", parts.join("  ")));
+    if excess > 0 {
+        app.out.row(&format!("over budget by {excess} bytes. Keep mandatory rules. Move detail into topics and shorten index descriptions."));
     }
     app.out.row(&format!(
         "total {} of {} KB",
