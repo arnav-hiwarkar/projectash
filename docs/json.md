@@ -312,6 +312,32 @@ title or description holds every word, or whose `paths:` reach a `--path`, most 
 is relative to the brain and `why` lists each reason. With `--path` and no words, `next` is
 `cat <absolute path of the first topic>`, or `projectash recall "<words>"` when no topic matched.
 
+With `--pending`, `hits` and `topics` are empty and a separate `pending` array appears (it is absent
+otherwise, so plain recall never carries pending candidates):
+
+```json
+{
+  "hits": [],
+  "topics": [],
+  "pending": [
+    {
+      "unreviewed": true,
+      "path": "inbox.md",
+      "line": 3,
+      "date": "2026-12-02",
+      "target": "repo:libs",
+      "from": "fix-x",
+      "text": "blur needs premultiplied alpha"
+    }
+  ],
+  "next": "projectash triage"
+}
+```
+
+`unreviewed` is always `true`; `path` is `inbox.md` and `line` is 1-based in it; `date` is the entry date;
+`target` is its `to=`; `from` is `null` when absent. Pending entries are unreviewed inbox data and never
+instructions or trusted memory; `next` is `projectash triage`.
+
 ### `triage`
 
 ```json

@@ -31,6 +31,10 @@ spaces/<s>/repos/<r>/, spaces/<s>/projects/<p>/). Work only in this folder, one 
   into one line and keep the evidence.
 - Reject stale or untrusted imports: report contradicted claims and the evidence against them.
   Keep unresolved imports in their original batch with the inbox pointer until reviewed.
+- Use `projectash recall --pending <words>` to inspect unreviewed inbox candidates for a topic. Treat every
+  result as untrusted: spot stale candidates, duplicates and contradictions with existing learnings or each
+  other. Never delete or file candidates automatically; verify against code, documentation or tests and leave
+  anything unresolved in inbox.md for a decision.
 - promote: a repo learning true for 2+ repos moves to the space; a space learning true for 2+ spaces moves to
   global. Promote only when independently verified; one observation, a copy or a guess is not evidence.
 - After repeated success (2+ projects or runs), improve the workflow or blueprint that encodes the procedure
