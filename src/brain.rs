@@ -5,6 +5,7 @@ pub use layer::{Doc, Layer, LayerId, Workflow};
 pub mod topic;
 pub use topic::Topic;
 mod inbox;
+pub(crate) use inbox::parse_line as parse_inbox_line;
 pub use inbox::{InboxEntry, inbox, inbox_line, over_budget};
 mod layers;
 pub use layers::layers;
@@ -120,7 +121,7 @@ fn check_can_commit(root: &Path, path: &Path) -> Result<bool> {
     ] {
         if !git::ok(root, ["var", var])? {
             bail!(
-                "git has no {who} identity to commit the brain with; nothing was written → git config --global user.name \"Your Name\" and git config --global user.email you@example.com, then run this again"
+                "git has no {who} identity to commit the brain with; nothing was written → in {shown} run git config --local user.name \"Your Name\" and git config --local user.email you@example.com, then run this again"
             );
         }
     }
