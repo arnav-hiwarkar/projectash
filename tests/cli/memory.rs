@@ -163,6 +163,35 @@ fn learn_repo_goes_to_inbox() {
 }
 
 #[test]
+fn contributor_is_optional_and_does_not_distinguish_duplicate_observations() {
+    let fx = setup();
+    fx.ok(&[
+        "learn",
+        "--by",
+        "muse",
+        "--to",
+        "repo:libs",
+        "sample evidence",
+    ]);
+    assert!(
+        fx.inbox()
+            .contains("to=repo:libs from=fix-x by=muse · sample evidence")
+    );
+    let before = fx.inbox();
+    let out = fx.ok(&[
+        "learn",
+        "--by",
+        "dot",
+        "--to",
+        "repo:libs",
+        "Sample evidence",
+    ]);
+    assert!(out.contains("already known"));
+    fx.fail(&["learn", "--by", "dot", "only a note"], 2);
+    assert_eq!(fx.inbox(), before);
+}
+
+#[test]
 fn learn_global_and_space_go_to_inbox() {
     let fx = setup();
     fx.ok(&["learn", "--to", "global", "prefer rebase"]);

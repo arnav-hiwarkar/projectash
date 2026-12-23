@@ -559,6 +559,8 @@ The teach-workflow starter captures an explicitly requested procedure or correct
 
 10.4 learn
 --to project (the default inside a project) appends to notes.md ## Learnings. Other scopes append one line to inbox.md: - [2026-12-02] to=repo:effectcraft from=hardware-encoding · TEXT. The space scope is written with its name, to=space:artcraft, the same form repo import uses.
+An optional --by NAME on an inbox observation records a self-reported contributor after any project, e.g. `to=repo:libs from=fix-x by=muse · TEXT`. It is not authentication. Never infer the label from an account or machine name. Omit it for project-local notes or when older readers need the original format.
+
 Dedupe: skip (and say so) if the normalized text, lowercased with whitespace collapsed, already exists in the target file or the inbox.
 Secret guard: refuse text that looks like a credential (e.g. ghp_, github_pat_, sk-, AKIA, xox[bp]-, -----BEGIN, or a long high-entropy string next to key/token/secret). Tell the user to rephrase.
 One line, at most 300 chars; longer text is refused with a hint to put details in notes.
