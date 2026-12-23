@@ -106,6 +106,7 @@ fn agents_guide_includes_host_bootstrap_and_safe_memory_workflow() {
         "research-round",
         "optimize",
         "pr-factory",
+        "teach-workflow",
         "customized starters are preserved",
     ] {
         assert!(out.contains(text), "agents guide missing {text:?}");

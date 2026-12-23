@@ -189,6 +189,11 @@ fn recall_workflow_description() {
         "---\nname: ship-it\ndescription: Release a tagged build\n---\n\n# Ship\n- tagged build steps\n",
     );
     assert_eq!(
+        fx.rows(&["SHIP-IT", "tagged"]),
+        fx.rows(&["tagged", "build"])
+    );
+    assert!(fx.rows(&["ship-it", "steps"]).is_empty());
+    assert_eq!(
         fx.rows(&["tagged", "build"]),
         pairs(&[("space:demo", "spaces/demo/workflows/ship-it/SKILL.md:3")])
     );
