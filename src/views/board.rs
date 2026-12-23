@@ -97,8 +97,9 @@ pub fn next_for_board(b: &Board, many_instances: bool) -> String {
     }
 }
 
-/// A project's assignment under its board row: owner, paths and dependencies; acceptance; then one
-/// line per problem in its notes. Shared with the TUI's detail pane.
+/// A project's assignment under its board row: owner, paths and dependencies; acceptance; optional
+/// host/job/verification/effort metadata and checks; then one line per problem in its notes. Shared
+/// with the TUI's detail pane. Older notes without the optional fields render exactly as before.
 pub fn assignment_lines(a: &Assignment) -> Vec<(Tone, String)> {
     let mut out = Vec::new();
     let mut head = Vec::new();
@@ -128,6 +129,31 @@ pub fn assignment_lines(a: &Assignment) -> Vec<(Tone, String)> {
     }
     if !a.acceptance.is_empty() {
         out.push((Tone::Dim, format!("accept: {}", a.acceptance.join("; "))));
+    }
+    let mut meta = Vec::new();
+    if let Some(host) = &a.host {
+        meta.push(format!("host {host}"));
+    }
+    if let Some(job) = &a.job_id {
+        meta.push(format!("job {job}"));
+    }
+    if let Some(rev) = &a.last_verified_revision {
+        meta.push(format!("verified {rev}"));
+    }
+    if let Some(outcome) = &a.outcome {
+        meta.push(format!("outcome {outcome}"));
+    }
+    if let Some(effort) = &a.effort {
+        meta.push(format!("effort {effort}"));
+    }
+    if let Some(retry) = &a.retry {
+        meta.push(format!("retry {retry}"));
+    }
+    if !meta.is_empty() {
+        out.push((Tone::Dim, meta.join(" · ")));
+    }
+    if !a.checks.is_empty() {
+        out.push((Tone::Dim, format!("checks: {}", a.checks.join("; "))));
     }
     out.extend(
         a.problems
@@ -410,8 +436,9 @@ mod tests {
             ],
             acceptance: vec!["cargo test -p effectcraft".into(), "VT smoke test".into()],
             problems: vec![
-                "unknown field \"Reviewer\": use Owner, Paths, Depends on or Acceptance".into(),
+                "unknown field \"Reviewer\": use Owner, Paths, Depends on, Acceptance, Host, Job ID, Last verified revision, Outcome, Checks, Effort or Retry".into(),
             ],
+            ..Assignment::default()
         });
         Board {
             instance: n("main"),
@@ -463,6 +490,62 @@ mod tests {
     #[test]
     fn board_snapshot() {
         insta::assert_snapshot!(render_board(&sample(), now(), &Out::default()).join("\n"));
+    }
+
+    #[test]
+    fn assignment_metadata_lines() {
+        let a = Assignment {
+            owner: Some("ash".into()),
+            host: Some("workstation-a".into()),
+            job_id: Some("job-42".into()),
+            last_verified_revision: Some("abc1234".into()),
+            outcome: Some("passed".into()),
+            checks: vec!["cargo test -p effectcraft".into(), "clippy clean".into()],
+            effort: Some("medium".into()),
+            retry: Some("1".into()),
+            ..Assignment::default()
+        };
+        assert_eq!(
+            assignment_lines(&a),
+            vec![
+                (Tone::Dim, "owner ash".into()),
+                (
+                    Tone::Dim,
+                    "host workstation-a · job job-42 · verified abc1234 · outcome passed · effort medium · retry 1".into()
+                ),
+                (
+                    Tone::Dim,
+                    "checks: cargo test -p effectcraft; clippy clean".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn assignment_without_new_fields_is_unchanged() {
+        let a = Assignment {
+            owner: Some("ash".into()),
+            paths: vec![AssignedPath {
+                repo: n("effectcraft"),
+                path: "src/encode".into(),
+            }],
+            depends_on: vec![Dependency {
+                project: n("blur-edge"),
+                state: DepState::Open,
+            }],
+            acceptance: vec!["tests pass".into()],
+            ..Assignment::default()
+        };
+        assert_eq!(
+            assignment_lines(&a),
+            vec![
+                (
+                    Tone::Dim,
+                    "owner ash · effectcraft:src/encode · after blur-edge".into()
+                ),
+                (Tone::Dim, "accept: tests pass".into()),
+            ]
+        );
     }
 
     #[test]

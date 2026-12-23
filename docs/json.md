@@ -157,13 +157,23 @@ the notes.md `## Assignment` (SPEC §11.4), `null` without one or when it is emp
   "paths": [ { "repo": "effectcraft", "path": "src/encode" }, { "repo": "craft-libs", "path": "" } ],
   "depends_on": [ { "project": "blur-edge", "state": "open" } ],
   "acceptance": [ "cargo test -p effectcraft" ],
+  "host": "workstation-a",
+  "job_id": "job-42",
+  "last_verified_revision": "abc1234",
+  "outcome": "passed",
+  "checks": [ "cargo test -p effectcraft" ],
+  "effort": "medium",
+  "retry": "1 after timeout",
   "problems": []
 }
 ```
 
 `owner` is `null` when not given; a `path` of `""` is the whole repo; dependency `state` is `open`, `done`
 (archived) or `missing`; `problems` lists the lines that couldn't be read, each saying how to fix it.
-Advisory only: nothing enforces an assignment.
+`host`, `job_id`, `last_verified_revision`, `outcome`, `effort` and `retry` are optional strings, and
+`checks` is an optional list of check results; absent fields are omitted from the JSON so older notes keep
+their exact output. They are free-form handoff and delegation metadata from notes.md, not a lock or
+scheduler. Advisory only: nothing enforces an assignment.
 
 Repo (`RepoState`): `branch` is the branch checked out, `null` on a detached HEAD; `unpushed` and
 `diverged` compare it with its own `origin/<branch>` (`unpushed` is `null` when detached or when there is

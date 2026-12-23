@@ -393,3 +393,113 @@ fn unreadable_notes_is_a_problem_not_an_error() {
     let out = env.run(&["board", "--no-fetch"]);
     assert!(out.contains("cannot read notes.md"), "{out}");
 }
+
+#[test]
+fn host_assignment_metadata_text_and_json() {
+    let env = assigned_spaces();
+    assign(
+        &env,
+        "alpha",
+        "sib",
+        "- Owner: ash\n- Paths: app:src/enc\n- Host: workstation-a\n- Job ID: job-42\n\
+         - Last verified revision: abc1234\n- Outcome: passed\n\
+         - Checks:\n  - cargo test -p app\n  - clippy clean\n\
+         - Effort: medium\n- Retry: 1 after timeout\n",
+    );
+    let out = env.run(&["board", "--no-fetch"]);
+    assert!(out.contains("owner ash · app:src/enc"), "{out}");
+    assert!(
+        out.contains(
+            "host workstation-a · job job-42 · verified abc1234 · outcome passed · effort medium · retry 1 after timeout"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("checks: cargo test -p app; clippy clean"),
+        "{out}"
+    );
+
+    let v = json_in(&env, &env.home, &["board", "--no-fetch"]);
+    let alpha = &v["board"]["spaces"][0];
+    let project = |name: &str| {
+        alpha["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        project("sib")["assignment"],
+        serde_json::json!({
+            "owner": "ash",
+            "paths": [{ "repo": "app", "path": "src/enc" }],
+            "depends_on": [],
+            "acceptance": [],
+            "host": "workstation-a",
+            "job_id": "job-42",
+            "last_verified_revision": "abc1234",
+            "outcome": "passed",
+            "checks": ["cargo test -p app", "clippy clean"],
+            "effort": "medium",
+            "retry": "1 after timeout",
+            "problems": []
+        })
+    );
+
+    // Older notes keep their exact JSON shape: absent metadata keys are omitted.
+    let enc = project("enc")["assignment"].as_object().unwrap().clone();
+    for key in [
+        "host",
+        "job_id",
+        "last_verified_revision",
+        "outcome",
+        "checks",
+        "effort",
+        "retry",
+    ] {
+        assert!(!enc.contains_key(key), "unexpected {key} in {enc:?}");
+    }
+}
+
+#[test]
+fn shared_brain_without_worktrees_still_shows_assignments_and_overlaps() {
+    let env = assigned_spaces();
+    // A second client shares the brain but has no local worktrees to read.
+    fs::remove_dir_all(env.root.join("code/alpha/work")).unwrap();
+    fs::remove_dir_all(env.root.join("code/beta/work")).unwrap();
+    let other = Env::new();
+    let shared = brain(&env);
+    other.run(&["init", &shared.display().to_string(), "--name", "main"]);
+
+    for client in [&env, &other] {
+        let out = client.run(&["board", "--no-fetch"]);
+        assert!(out.contains("  enc "), "{out}");
+        assert!(out.contains("owner ash"), "{out}");
+        assert!(out.contains("owner bo"), "{out}");
+        assert!(
+            out.contains("overlap in app: dec (src/encode/vt.rs) and enc (src/encode)"),
+            "{out}"
+        );
+    }
+
+    let v = json_in(&other, &other.home, &["board", "--no-fetch"]);
+    let alpha = &v["board"]["spaces"][0];
+    let enc = alpha["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "enc")
+        .unwrap();
+    assert_eq!(enc["repos"][0]["present"], false);
+    assert_eq!(enc["assignment"]["owner"], "ash");
+    assert_eq!(
+        alpha["overlaps"][0],
+        serde_json::json!({
+            "repo": "app",
+            "a": { "project": "dec", "path": "src/encode/vt.rs" },
+            "b": { "project": "enc", "path": "src/encode" }
+        })
+    );
+}
