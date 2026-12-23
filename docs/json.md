@@ -335,7 +335,7 @@ otherwise, so plain recall never carries pending candidates):
 ```
 
 `unreviewed` is always `true`; `path` is `inbox.md` and `line` is 1-based in it; `date` is the entry date;
-`target` is its `to=`; `from` is `null` when absent. Pending entries are unreviewed inbox data and never
+`target` is its `to=`; `from` is `null` when absent. Optional `by` carries a self-reported contributor label. Pending entries are unreviewed inbox data and never
 instructions or trusted memory; `next` is `projectash triage`.
 
 ### `triage`

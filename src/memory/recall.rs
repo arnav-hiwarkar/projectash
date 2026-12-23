@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use chrono::NaiveDate;
 use serde::Serialize;
 
 use crate::brain::Topic;
@@ -292,28 +291,9 @@ pub struct PendingHit {
     pub target: String,
     /// Source project from `from=`, `null` when absent.
     pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     pub text: String,
-}
-
-const SEP: &str = " · ";
-
-/// Parse one inbox entry, keeping its fields; anything else is `None`. Mirrors `brain::inbox`.
-fn pending_line(line: &str) -> Option<(NaiveDate, String, Option<String>, String)> {
-    let rest = line.strip_prefix("- [")?;
-    let (date, rest) = rest.split_once("] to=")?;
-    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-    let (head, text) = rest.split_once(SEP)?;
-    let (to, from) = match head.split_once(" from=") {
-        Some((to, from)) => {
-            let from = from.parse::<crate::config::Name>().ok()?.to_string();
-            (to, Some(from))
-        }
-        None => (head, None),
-    };
-    if to.is_empty() || to.contains(char::is_whitespace) {
-        return None;
-    }
-    Some((date, to.to_string(), from, text.to_string()))
 }
 
 fn pending_in_scope(target: &str, scope: &Scope) -> bool {
@@ -336,7 +316,13 @@ pub fn pending(inbox: &str, query: &[String], scope: Option<&Scope>, n: usize) -
         .lines()
         .enumerate()
         .filter_map(|(i, line)| {
-            let (date, target, from, text) = pending_line(line)?;
+            let crate::brain::InboxEntry {
+                date,
+                to: target,
+                from,
+                by,
+                text,
+            } = crate::brain::parse_inbox_line(line)?;
             if scope.is_some_and(|sc| !pending_in_scope(&target, sc)) {
                 return None;
             }
@@ -349,7 +335,8 @@ pub fn pending(inbox: &str, query: &[String], scope: Option<&Scope>, n: usize) -
                 line: i + 1,
                 date: date.format("%Y-%m-%d").to_string(),
                 target,
-                from,
+                from: from.map(|name| name.to_string()),
+                by: by.map(|name| name.to_string()),
                 text: cut(&text),
             })
         })
@@ -362,10 +349,13 @@ pub fn render_pending(hits: &[PendingHit]) -> Vec<String> {
     let rows: Vec<Vec<String>> = hits
         .iter()
         .map(|h| {
-            let meta = match &h.from {
+            let mut meta = match &h.from {
                 Some(f) => format!("to={} from={f}", h.target),
                 None => format!("to={}", h.target),
             };
+            if let Some(by) = &h.by {
+                meta.push_str(&format!(" by={by}"));
+            }
             vec![
                 "unreviewed".to_string(),
                 format!("{}:{}", h.path, h.line),
@@ -754,6 +744,7 @@ mod tests {
                 date: "2026-12-01".into(),
                 target: "repo:libs".into(),
                 from: Some("fix-x".into()),
+                by: None,
                 text: "linker is slow on metal".into(),
             },]
         );

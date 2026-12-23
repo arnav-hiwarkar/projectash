@@ -36,17 +36,29 @@ project's rules, learnings, topic index and workflows with absolute paths to the
 `--explain` instead to see where each part came from. Without a workspace, `resume <project> --no-fetch`
 and `recall "<words>"` work with the same `-i` and `-s`; `recall --path` and `note` do not.
 
-Projectash never sets a Git identity. Before committing, check it in the checkout you were given, and
-ask which one to use if it is missing or wrong:
+Reading is enough for most workers. Give a worker the outcome, owned paths, actual checkout
+revision and acceptance checks. Keep the job ID with the host. When coordination spans hosts,
+record only the needed fields in the project's optional `## Assignment` section, e.g. Host, Job ID,
+Last verified revision, Outcome and Checks. Recheck the live job and branch before taking over.
+
+A lead with permission to contribute can search curated memory and pending observations separately.
+Review evidence before filing. Choose any short non-secret contributor label, or omit `--by`.
 
 ```sh
-git config user.name && git config user.email
-git config --local user.name "<name>" && git config --local user.email "<email>"
+projectash recall "query"
+projectash recall --pending "query"
+git -C "$BRAIN" status --short
+git -C "$BRAIN" var GIT_AUTHOR_IDENT
+git -C "$BRAIN" var GIT_COMMITTER_IDENT
+projectash -s demo learn --to repo:editor --by lead-a "Finding, evidence and recheck condition"
 ```
 
-`--local` applies to that clone and all its worktrees. Leave `--global` and the brain's own Git config
-alone. `learn` commits to the brain with the brain's identity, and nothing leaves the machine until
-someone saves and pushes it, so ask first or put findings in your handoff.
+Set `BRAIN` to the registered clone. If an identity is missing, use the approved name and email
+in that clone with `git -C "$BRAIN" config --local user.name "<name>"` and the equivalent
+`user.email`. Projectash never sets an identity. With autocommit enabled, `learn` and `note`
+commit only the destination file. Review the whole brain diff and outgoing commits before any
+authorized `projectash save`. It can commit all changes and publish them. Background sync can
+also publish local commits. Without permission to contribute, return evidence to the lead.
 
 ## Find or set up the right context
 

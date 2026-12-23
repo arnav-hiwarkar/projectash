@@ -356,3 +356,66 @@ fn one_sync_pulls_the_brain_before_regenerating_contexts() {
     assert_eq!(head(&t.a), remote_head(&t));
     assert_eq!(head(&t.b), remote_head(&t));
 }
+
+#[test]
+fn cloud_lead_contributes_without_a_workspace() {
+    let Two { a, remote, .. } = two();
+    let cloud = Env::new();
+    let clone = brain(&cloud);
+    cloud.git(
+        &cloud.home,
+        &["clone", remote.to_str().unwrap(), "projectash"],
+    );
+    cloud.run(&["instance", "add", "team", "~/projectash", "--default"]);
+    let brief = ["-s", "demo", "context", "--project", "feat", "--print"];
+    let original = cloud.run(&brief);
+    assert!(original.contains("teach-workflow"));
+    let observation = "ScopedSample confirmed on revision 123abc";
+    cloud.run(&[
+        "-s",
+        "demo",
+        "learn",
+        "--to",
+        "repo:libs",
+        "--by",
+        "lead-a",
+        observation,
+    ]);
+    assert_eq!(
+        cloud.git(&clone, &["show", "--format=", "--name-only", "HEAD"]),
+        "inbox.md"
+    );
+    assert_eq!(original, cloud.run(&brief));
+    assert!(!cloud.home.join("code").exists());
+    cloud.run(&["save", "-m", "publish verified candidate"]);
+    a.run(&["save", "-m", "receive candidate"]);
+    let normal = a.run(&["--json", "recall", "ScopedSample"]);
+    let regular: serde_json::Value = serde_json::from_str(&normal).unwrap();
+    assert_eq!(regular["hits"], serde_json::json!([]));
+    let raw = a.run(&[
+        "--json",
+        "recall",
+        "--pending",
+        "--scope",
+        "repo:libs",
+        "ScopedSample",
+    ]);
+    let found: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(found["pending"][0]["by"], "lead-a");
+    assert_eq!(found["pending"][0]["unreviewed"], true);
+    assert!(
+        a.run(&["recall", "--pending", "ScopedSample"])
+            .contains("by=lead-a")
+    );
+    let result = a.run(&[
+        "-s",
+        "demo",
+        "learn",
+        "--to",
+        "repo:libs",
+        "--by",
+        "lead-b",
+        observation,
+    ]);
+    assert!(result.contains("already known"));
+}

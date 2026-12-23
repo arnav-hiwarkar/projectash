@@ -332,7 +332,7 @@ fn note_outside_project_exits_2() {
 fn missing_identity_refuses_before_writing() {
     let fx = setup();
     drop_identity(&fx);
-    fx.refuses_all(1, "git config --global user.email");
+    fx.refuses_all(1, "git config --local user.email");
 }
 
 #[test]
