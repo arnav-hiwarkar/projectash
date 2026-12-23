@@ -5,6 +5,7 @@ spaces/<s>/repos/<r>/, spaces/<s>/projects/<p>/). Work only in this folder, one 
 
 ## Waiting
 - Inbox: {{inbox_lines}} in inbox.md (oldest {{inbox_oldest}}).
+- Review flags: {{review_counts}}. Age and repetition alone never justify deletion or promotion.
 - Imported memory waiting in spaces/*/imported/:
 {{imports}}
 - Files over budget (rules.md {{rules_kb}} KB, learnings.md {{learnings_kb}} KB):

@@ -110,6 +110,26 @@ pub fn resume(app: &App, a: &ResumeArgs) -> Result<()> {
     Ok(())
 }
 
+/// Count observations, never echo untrusted inbox content into the curator prompt.
+fn review_counts(
+    entries: &[crate::brain::InboxEntry],
+    today: chrono::NaiveDate,
+    days: u32,
+) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let mut aged = 0;
+    let mut repeated = 0;
+    for entry in entries {
+        if (today - entry.date).num_days() >= i64::from(days) {
+            aged += 1;
+        }
+        if !seen.insert((&entry.to, text::normalize(&entry.text))) {
+            repeated += 1;
+        }
+    }
+    format!("{aged} aged at least {days} days, {repeated} repeated within a scope")
+}
+
 pub fn triage(app: &App, _a: &TriageArgs) -> Result<()> {
     let inst = app.instance()?;
     let inbox = crate::brain::inbox(inst)?;
@@ -138,6 +158,14 @@ pub fn triage(app: &App, _a: &TriageArgs) -> Result<()> {
             ("brain", &brain),
             ("inbox_lines", &crate::space::plural(inbox.len(), "line")),
             ("inbox_oldest", &oldest),
+            (
+                "review_counts",
+                &review_counts(
+                    &inbox,
+                    chrono::Local::now().date_naive(),
+                    inst.cfg.views.stale_days,
+                ),
+            ),
             ("imports", &bullets(&imports)),
             ("over_budget", &bullets(&over)),
             ("rules_kb", &inst.cfg.budget.rules_kb.to_string()),

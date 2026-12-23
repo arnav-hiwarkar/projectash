@@ -193,3 +193,19 @@ fn log_json() {
     assert_eq!(entries[0]["summary"], "y builds with make");
     assert_eq!(entries[0]["date"].as_str().unwrap().len(), 10);
 }
+
+#[test]
+fn triage_flags_old_and_repeated_observations_without_echoing_them() {
+    let env = Env::new();
+    env.run(&["init"]);
+    let file = brain(&env).join("inbox.md");
+    let input = "# Inbox\n- [2001-01-01] to=global · Hidden sample\n- [2002-01-01] to=global from=fix · hidden   SAMPLE\n- [2999-01-01] to=repo:x · Hidden sample\n";
+    fs::write(&file, input).unwrap();
+    let prompt = env.run(&["triage"]);
+    assert!(
+        prompt.contains("2 aged at least 14 days, 1 repeated within a scope"),
+        "{prompt}"
+    );
+    assert!(!prompt.to_lowercase().contains("hidden sample"));
+    assert_eq!(fs::read_to_string(file).unwrap(), input);
+}
