@@ -71,7 +71,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 printf 'Downloading %s (%s)\n' "$asset" "${version:-latest}"
 curl --proto '=https' --tlsv1.2 -fsSL "${base}/${asset}" -o "${tmp}/${asset}" ||
-	err "download failed: ${base}/${asset} (check the version exists and has a ${target} build)"
+	err "download failed: ${base}/${asset} (check the version and platform, or build from source with Rust 1.95+: cargo install --locked --git https://github.com/${REPO} projectash)"
 curl --proto '=https' --tlsv1.2 -fsSL "${base}/${asset}.sha256" -o "${tmp}/${asset}.sha256" ||
 	err "download failed: ${base}/${asset}.sha256"
 

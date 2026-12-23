@@ -1,5 +1,6 @@
 name: release
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
 permissions:
@@ -32,6 +33,7 @@ jobs:
         with:
           tool: cross
       - name: Check tag matches Cargo.toml version
+        if: github.event_name == 'push'
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -42,7 +44,7 @@ jobs:
       - run: cargo fetch --locked
       - run: ${{ matrix.cargo }} build --release --locked --target ${{ matrix.target }}
       - name: Sign and notarize (macOS, optional)
-        if: runner.os == 'macOS' && env.HAS_MACOS_SIGNING == 'true'
+        if: github.event_name == 'push' && runner.os == 'macOS' && env.HAS_MACOS_SIGNING == 'true'
         shell: bash
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -77,6 +79,8 @@ jobs:
           tar -czf "$name.tar.gz" "$name"
           if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz"; else shasum -a 256 "$name.tar.gz"; fi > "$name.tar.gz.sha256"
           cat "$name.tar.gz.sha256"
+      - name: Test packaged installer and checksum rejection
+        run: sh scripts/test-install.sh "${{ matrix.target }}" dist
       - uses: actions/upload-artifact@v4
         with:
           name: projectash-${{ matrix.target }}
@@ -86,6 +90,7 @@ jobs:
           if-no-files-found: error
 
   release:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     permissions:
