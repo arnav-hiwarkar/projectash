@@ -200,6 +200,31 @@ fn recall_workflow_description() {
 }
 
 #[test]
+fn recall_workflow_visible_name_and_archived_metadata() {
+    let fx = setup();
+    let rel = "spaces/demo/projects/_archive/2026-01-02-old/workflows/old-folder/SKILL.md";
+    write(
+        &fx.brain.join(rel),
+        "---\nname: 'visible-alias'\ndescription: Sample collection\n---\nprivate-steps\n",
+    );
+    assert!(fx.rows(&["--archive", "private-steps"]).is_empty());
+    assert!(fx.rows(&["--archive", "old-folder"]).is_empty());
+    assert_eq!(
+        fx.rows(&["--archive", "visible-alias", "collection"]),
+        pairs(&[("archive", &format!("{rel}:3"))])
+    );
+    let path = fx.brain.join("spaces/demo/workflows/legacy-task/SKILL.md");
+    write(&path, "---\nname: renamed-task\n---\nprivate-steps\n");
+    assert!(fx.recall(&["renamed-task"]).contains("SKILL.md:2"));
+    write(&path, "private-steps\n");
+    let hit = fx.recall(&["legacy-task"]);
+    assert!(
+        hit.contains("name: legacy-task") && !hit.contains("private-steps"),
+        "{hit}"
+    );
+}
+
+#[test]
 fn recall_no_hits_suggests_archive() {
     let fx = setup();
     let out = fx.recall(&["nothing", "here"]);

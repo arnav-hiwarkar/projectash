@@ -273,7 +273,9 @@ impl Gather<'_> {
         for f in files {
             if let Ok(rel) = f.strip_prefix(self.root) {
                 let rel = rel.to_string_lossy().into_owned();
-                self.add("archive", rel, false)?;
+                let workflow =
+                    rel.ends_with("/SKILL.md") && rel.rsplit('/').nth(2) == Some("workflows");
+                self.add("archive", rel, workflow)?;
             }
         }
         Ok(())

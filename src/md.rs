@@ -156,12 +156,23 @@ pub fn demote(doc: &str, levels: usize) -> String {
 /// `name:` and `description:` from a leading `---` … `---` block.
 /// Values are trimmed and surrounding quotes removed.
 pub fn frontmatter(doc: &str) -> (Option<String>, Option<String>) {
+    let (name, description) = frontmatter_lines(doc);
+    (
+        name.map(|(_, v)| v.to_owned()),
+        description.map(|(_, v)| v.to_owned()),
+    )
+}
+
+type Field<'a> = Option<(usize, &'a str)>;
+
+/// Same fields with zero-based source lines for recall.
+pub fn frontmatter_lines(doc: &str) -> (Field<'_>, Field<'_>) {
     let mut lines = doc.lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return (None, None);
     }
     let (mut name, mut description) = (None, None);
-    for line in lines {
+    for (i, line) in lines.enumerate() {
         if line.trim_end() == "---" {
             return (name, description);
         }
@@ -171,7 +182,7 @@ pub fn frontmatter(doc: &str) -> (Option<String>, Option<String>) {
                 "description" => &mut description,
                 _ => continue,
             };
-            *slot = Some(unquote(v.trim()).to_string());
+            *slot = Some((i + 1, unquote(v.trim())));
         }
     }
     (None, None)
