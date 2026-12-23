@@ -178,6 +178,7 @@ fn context_explain_lists_files() {
             && l.ends_with("(overrides Global)")),
         "{out}"
     );
+    assert!(out.contains("rendered bytes"), "{out}");
     assert!(out.contains("total "), "{out}");
     assert!(out.contains(" of 48 KB"), "{out}");
     assert!(!fx.ws.join("AGENTS.md").exists());
@@ -718,4 +719,30 @@ fn nested_agent_discovers_context_and_records_a_decision_without_repo_edits() {
         fs::read_to_string(repo.join("AGENTS.md")).unwrap(),
         "Repo instructions\n"
     );
+}
+
+#[test]
+fn context_reports_actual_rendered_bytes_even_over_budget() {
+    let fx = setup();
+    fx.all_layers();
+    let config = fx.brain.join("projectash.toml");
+    let cfg = fs::read_to_string(&config).unwrap();
+    fs::write(config, cfg.replace("context_kb = 48", "context_kb = 1")).unwrap();
+    fs::write(
+        fx.brain.join("global/rules.md"),
+        format!("# Rules\n## Knowledge\n{}", "界".repeat(600)),
+    )
+    .unwrap();
+    let ws = fx.ws.to_str().unwrap();
+    let v: serde_json::Value =
+        serde_json::from_str(&fx.env.run(&["-C", ws, "--json", "context", "--explain"])).unwrap();
+    let parts = v["section_bytes"].as_object().unwrap();
+    assert_eq!(
+        parts.values().map(|v| v.as_u64().unwrap()).sum::<u64>(),
+        v["size"]
+    );
+    assert!(parts["rules"].as_u64().unwrap() >= 1800);
+    assert_eq!(parts["knowledge"], 0);
+    assert_eq!(v["over_budget_bytes"], v["size"].as_u64().unwrap() - 1024);
+    assert!(fx.context(&["--explain"]).contains("over budget by"));
 }

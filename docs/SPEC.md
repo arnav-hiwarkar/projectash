@@ -547,6 +547,8 @@ After the learnings, a ## Knowledge section indexes every topic of the workspace
 
 context --explain prints which files were included, from which layer, their sizes, what was replaced by references, which workflows were linked and which one won a name clash, every indexed topic, and each topic's problems: no description, an unclosed front matter, an ignored path, a repo the space doesn't have, and a covered path that is in none of the workspace's repos (stale, or not created yet).
 
+The explain report accounts for exact rendered UTF-8 bytes by section (orientation, rules, learnings, knowledge and workflows), including separators. It reports any excess after compression and suggests ways to reduce it without dropping mandatory rules. Host instructions and conversation history are outside this budget.
+
 10.3 Workflows
 
 workflows/<name>/SKILL.md with frontmatter name and description. The workflows visible in a workspace are global + space + the project's repos + the project; the most specific layer wins a name clash. Each is symlinked into every agents.skills_dirs entry and listed in AGENTS.md.
