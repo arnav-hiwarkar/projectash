@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use chrono::NaiveDate;
 use serde::Serialize;
 
 use crate::brain::Topic;
@@ -269,6 +270,107 @@ pub fn render_hits(hits: &[Hit]) -> Vec<String> {
             vec![
                 h.layer.clone(),
                 format!("{}:{}", h.path, h.line),
+                h.text.clone(),
+            ]
+        })
+        .collect();
+    out::table(&rows)
+}
+
+/// One unreviewed `inbox.md` candidate matched by `recall --pending` (SPEC §10.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PendingHit {
+    /// Always true: inbox candidates are untrusted until triage.
+    pub unreviewed: bool,
+    /// Relative to the brain (`inbox.md`).
+    pub path: String,
+    /// 1-based line in `inbox.md`.
+    pub line: usize,
+    /// Entry date (`YYYY-MM-DD`).
+    pub date: String,
+    /// Target layer from `to=`.
+    pub target: String,
+    /// Source project from `from=`, `null` when absent.
+    pub from: Option<String>,
+    pub text: String,
+}
+
+const SEP: &str = " · ";
+
+/// Parse one inbox entry, keeping its fields; anything else is `None`. Mirrors `brain::inbox`.
+fn pending_line(line: &str) -> Option<(NaiveDate, String, Option<String>, String)> {
+    let rest = line.strip_prefix("- [")?;
+    let (date, rest) = rest.split_once("] to=")?;
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let (head, text) = rest.split_once(SEP)?;
+    let (to, from) = match head.split_once(" from=") {
+        Some((to, from)) => {
+            let from = from.parse::<crate::config::Name>().ok()?.to_string();
+            (to, Some(from))
+        }
+        None => (head, None),
+    };
+    if to.is_empty() || to.contains(char::is_whitespace) {
+        return None;
+    }
+    Some((date, to.to_string(), from, text.to_string()))
+}
+
+fn pending_in_scope(target: &str, scope: &Scope) -> bool {
+    match scope {
+        Scope::Project => target == "project" || target.starts_with("project:"),
+        Scope::Space => target == "space" || target.starts_with("space:"),
+        Scope::Global => target == "global",
+        Scope::Repo(r) => target.strip_prefix("repo:") == Some(&**r),
+    }
+}
+
+/// Unreviewed `inbox.md` candidates holding every query word, in file order, at most `n`.
+/// `--scope` filters by each entry's `to=` target. Never part of trusted recall results.
+pub fn pending(inbox: &str, query: &[String], scope: Option<&Scope>, n: usize) -> Vec<PendingHit> {
+    let words = lower_words(query);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    inbox
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let (date, target, from, text) = pending_line(line)?;
+            if scope.is_some_and(|sc| !pending_in_scope(&target, sc)) {
+                return None;
+            }
+            if !has_all(&text.to_lowercase(), &words) {
+                return None;
+            }
+            Some(PendingHit {
+                unreviewed: true,
+                path: "inbox.md".to_string(),
+                line: i + 1,
+                date: date.format("%Y-%m-%d").to_string(),
+                target,
+                from,
+                text: cut(&text),
+            })
+        })
+        .take(n)
+        .collect()
+}
+
+/// `unreviewed  inbox.md:line  date  to=target from=from  text`, aligned.
+pub fn render_pending(hits: &[PendingHit]) -> Vec<String> {
+    let rows: Vec<Vec<String>> = hits
+        .iter()
+        .map(|h| {
+            let meta = match &h.from {
+                Some(f) => format!("to={} from={f}", h.target),
+                None => format!("to={}", h.target),
+            };
+            vec![
+                "unreviewed".to_string(),
+                format!("{}:{}", h.path, h.line),
+                h.date.clone(),
+                meta,
                 h.text.clone(),
             ]
         })
@@ -625,6 +727,81 @@ mod tests {
             [
                 "project           projects/p/notes.md:4              - a",
                 "repo:effectcraft  repos/effectcraft/learnings.md:12  - b",
+            ]
+        );
+    }
+
+    fn inbox_text() -> String {
+        "# Inbox\n\
+         \n\
+         - [2026-12-01] to=repo:libs from=fix-x · linker is slow on metal\n\
+         - [2026-12-02] to=global · prefer rebase for shared branches\n\
+         - [2026-12-03] to=space:demo from=fix-y · metal tests need ffmpeg\n\
+         - not an entry\n\
+         - [2026-12-04] to=repo:libs from=Bad Name · malformed from\n"
+            .to_string()
+    }
+
+    #[test]
+    fn pending_matches_words_and_keeps_source_fields() {
+        let got = pending(&inbox_text(), &q("METAL slow"), None, 30);
+        assert_eq!(
+            got,
+            [PendingHit {
+                unreviewed: true,
+                path: "inbox.md".into(),
+                line: 3,
+                date: "2026-12-01".into(),
+                target: "repo:libs".into(),
+                from: Some("fix-x".into()),
+                text: "linker is slow on metal".into(),
+            },]
+        );
+        let global = pending(&inbox_text(), &q("rebase"), None, 30);
+        assert_eq!(global.len(), 1);
+        assert_eq!(global[0].line, 4);
+        assert_eq!(global[0].from, None);
+    }
+
+    #[test]
+    fn pending_scope_filters_targets() {
+        let scoped = |sc: Scope| -> Vec<String> {
+            pending(&inbox_text(), &q("metal"), Some(&sc), 30)
+                .into_iter()
+                .map(|p| p.target)
+                .collect()
+        };
+        assert_eq!(scoped(Scope::Repo("libs".parse().unwrap())), ["repo:libs"]);
+        assert!(scoped(Scope::Repo("other".parse().unwrap())).is_empty());
+        assert_eq!(scoped(Scope::Space), ["space:demo"]);
+        assert!(scoped(Scope::Global).is_empty());
+        let rebase = pending(&inbox_text(), &q("rebase"), Some(&Scope::Global), 30);
+        assert_eq!(rebase.len(), 1);
+        assert_eq!(rebase[0].target, "global");
+        assert!(scoped(Scope::Project).is_empty());
+    }
+
+    #[test]
+    fn pending_bounds_n_and_ignores_bad_lines() {
+        let all = pending(&inbox_text(), &q("metal"), None, 30);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].line, 3);
+        assert_eq!(all[1].line, 5);
+        let one = pending(&inbox_text(), &q("metal"), None, 1);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].line, 3);
+        assert!(pending(&inbox_text(), &q("malformed"), None, 30).is_empty());
+        assert!(pending(&inbox_text(), &[], None, 30).is_empty());
+    }
+
+    #[test]
+    fn render_pending_rows() {
+        let hits = pending(&inbox_text(), &q("metal"), None, 30);
+        assert_eq!(
+            render_pending(&hits),
+            [
+                "unreviewed  inbox.md:3  2026-12-01  to=repo:libs from=fix-x   linker is slow on metal",
+                "unreviewed  inbox.md:5  2026-12-03  to=space:demo from=fix-y  metal tests need ffmpeg",
             ]
         );
     }

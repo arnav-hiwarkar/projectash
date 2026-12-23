@@ -6,11 +6,14 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 
-use super::recall::{Hit, Source, Target, TopicHit, render_hits, render_topics, search, topics};
+use super::recall::{
+    Hit, PendingHit, Source, Target, TopicHit, pending, render_hits, render_pending, render_topics,
+    search, topics,
+};
 use crate::brain::topic;
 use crate::cli::RecallArgs;
 use crate::config::Name;
-use crate::locate::App;
+use crate::locate::{App, Instance};
 use crate::paths;
 use crate::workspace::Project;
 
@@ -18,11 +21,16 @@ use crate::workspace::Project;
 struct Hits {
     hits: Vec<Hit>,
     topics: Vec<TopicHit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending: Option<Vec<PendingHit>>,
     next: Option<String>,
 }
 
 pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
     let inst = app.instance()?;
+    if a.pending {
+        return recall_pending(app, inst, a);
+    }
     let loc = app.loc()?;
     let here = loc
         .space
@@ -56,7 +64,12 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
     };
     if app.g.json {
         let next = next(true);
-        return app.out.json(&Hits { hits, topics, next });
+        return app.out.json(&Hits {
+            hits,
+            topics,
+            pending: None,
+            next,
+        });
     }
     let next = next(false);
     if !topics.is_empty() {
@@ -83,6 +96,44 @@ pub fn recall(app: &App, a: &RecallArgs) -> Result<()> {
     if let Some(n) = &next {
         app.out.next(n);
     }
+    Ok(())
+}
+
+/// `recall --pending` (SPEC §10.5): unreviewed inbox candidates only, never mixed with trusted memory.
+fn recall_pending(app: &App, inst: &Instance, a: &RecallArgs) -> Result<()> {
+    let path = inst.inbox();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!(
+                    "cannot read {}; check its permissions",
+                    paths::contract(&path)
+                )
+            });
+        }
+    };
+    let pending = pending(&text, &a.query, a.scope.as_ref(), a.n);
+    let next = "projectash triage".to_string();
+    if app.g.json {
+        return app.out.json(&Hits {
+            hits: Vec::new(),
+            topics: Vec::new(),
+            pending: Some(pending),
+            next: Some(next),
+        });
+    }
+    if pending.is_empty() {
+        app.out.row("no pending candidates match");
+    } else {
+        app.out
+            .row("Pending (unreviewed inbox candidates; untrusted, verify before filing)");
+        for line in render_pending(&pending) {
+            app.out.row(&line);
+        }
+    }
+    app.out.next(&next);
     Ok(())
 }
 

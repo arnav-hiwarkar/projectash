@@ -457,6 +457,9 @@ pub struct RecallArgs {
     /// A file or folder you are about to change: list the knowledge topics that cover it (repeatable)
     #[arg(long, value_name = "PATH")]
     pub path: Vec<String>,
+    /// Search unreviewed inbox candidates instead of memory files
+    #[arg(long, conflicts_with = "path")]
+    pub pending: bool,
     /// project, space, global or repo:<name>
     #[arg(long, value_name = "SCOPE")]
     pub scope: Option<Scope>,

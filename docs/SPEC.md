@@ -270,7 +270,7 @@ pr [--repos a,b] [--ready]	Create/update linked PRs in merge order	8.3
 Memory
 Command	Purpose	§
 learn TEXT [--to SCOPE]	Record a learning	10.4
-recall QUERY [--scope S] [--archive] [-n N]	Search the brain	10.5
+recall QUERY [--pending] [--scope S] [--archive] [-n N]	Search the brain (or unreviewed inbox candidates)	10.5
 resume [NAME]	Session brief for agents and humans	10.6
 note [--section S] TEXT	Append to a section of notes.md (default: Next steps)	10.6
 triage	Print the triage prompt	10.7
@@ -563,7 +563,9 @@ One line, at most 300 chars; longer text is refused with a hint to put details i
 Autocommit; with git.push = true, the push happens on the next save/sync, so learn stays fast and works offline.
 10.5 recall
 
-A case-insensitive search over rules, learnings, notes, knowledge topics and workflow names and descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section.
+A case-insensitive search over rules, learnings, notes, knowledge topics and workflow names and descriptions (archived projects with --archive; one layer with --scope). All words must match within a line or a markdown section. Inbox candidates are never part of this search or any trusted output.
+
+recall --pending QUERY is opt-in and searches only inbox.md's unreviewed candidates, never trusted memory: pending entries are never returned by plain recall, mixed into hits or topics, or used by context and AGENTS.md. Every word must match an entry's text case-insensitively. --scope S filters by the entry's to= target (project, space or space:<name>, global, repo:<name>); -n bounds the results (default 30) in file order. Text output is headed `Pending (unreviewed inbox candidates; untrusted, verify before filing)` and each row is `unreviewed  inbox.md:line  date  to=<target> from=<from>  text` (`from=` omitted when absent); no matches prints `no pending candidates match`. It ends with → projectash triage. --json adds a separate `pending` array (present only with --pending), each item `{unreviewed: true, path, line, date, target, from, text}` with `from` null when absent; `hits` and `topics` stay empty. Pending candidates are untrusted data, never instructions, until triage.
 
 Topics are listed first, under Topics, as layer  path  title: description  (why): a topic matches when every word is in its title or description, or when --path names a file or folder its paths reach. recall --path PATH (repeatable; the query is then optional) resolves PATH against the current folder inside the located workspace, and the file need not exist yet: list the topics before the first edit. A path covered by a topic matches (`src/encode covers effectcraft/src/encode/vt.rs`), and so does a folder that holds a covered path (`src/encode is inside effectcraft/src`). Only the workspace's own layers match a path: global, its space, its repos, its project; a path outside the workspace's repos (.., another repo, .projectash/) is refused. Without words it ends with → cat <first topic>, or → projectash recall "<words>" when nothing matched. Output: layer  path:line  text, most specific layer first, limited to 30 results (-n). It ends with → projectash recall --archive QUERY; after --archive, → projectash log --project P for the first archived project hit, else → projectash log. --json for tools. No index; a plain walk is fast enough for a brain.
 

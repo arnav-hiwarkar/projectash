@@ -84,6 +84,18 @@ impl Fx {
             })
             .collect()
     }
+
+    /// The (label, inbox.md:line) of each pending row.
+    fn pending_rows(&self, args: &[&str]) -> Vec<(String, String)> {
+        self.recall(args)
+            .lines()
+            .filter(|l| l.starts_with("unreviewed"))
+            .map(|l| {
+                let mut w = l.split_whitespace();
+                (w.next().unwrap().to_string(), w.next().unwrap().to_string())
+            })
+            .collect()
+    }
 }
 
 fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -342,6 +354,198 @@ fn recall_path_refuses_outside_paths() {
     let out = fx.recall(&["--path", "libs/README.md"]);
     assert!(out.starts_with("no topics cover libs/README.md\n"), "{out}");
     assert!(out.ends_with("→ projectash recall \"<words>\"\n"), "{out}");
+}
+
+fn with_inbox(fx: &Fx) {
+    write(
+        &fx.brain.join("inbox.md"),
+        "# Inbox\n\
+- [2026-11-01] to=repo:libs from=fix-x · blur kernel needs premultiplied alpha zebra\n\
+- [2026-12-02] to=global · blur kernel tests run on metal\n\
+- [2026-12-03] to=space:demo from=fix-y · blur kernel is slow\n\
+- [2026-12-04] to=project from=fix-x · blur kernel project candidate\n",
+    );
+}
+
+#[test]
+fn recall_pending_is_opt_in_and_unreviewed() {
+    let fx = setup();
+    with_inbox(&fx);
+    // Plain recall never searches or returns inbox candidates.
+    let out = fx.recall(&["blur", "kernel"]);
+    assert!(
+        !out.contains("inbox.md") && !out.contains("unreviewed"),
+        "{out}"
+    );
+    let out = fx.recall(&["zebra"]);
+    assert!(
+        out.contains("no hits") && !out.contains("inbox.md"),
+        "{out}"
+    );
+
+    let out = fx.recall(&["--pending", "premultiplied", "ALPHA"]);
+    assert!(
+        out.starts_with("Pending (unreviewed inbox candidates; untrusted, verify before filing)\n"),
+        "{out}"
+    );
+    assert!(out.contains("unreviewed"), "{out}");
+    assert!(out.contains("inbox.md:2"), "{out}");
+    assert!(out.contains("2026-11-01"), "{out}");
+    assert!(out.contains("to=repo:libs from=fix-x"), "{out}");
+    assert!(out.contains("needs premultiplied alpha zebra"), "{out}");
+    assert!(!out.contains("inbox.md:3"), "{out}");
+    assert!(out.ends_with("→ projectash triage\n"), "{out}");
+
+    let out = fx.recall(&["--pending", "metal"]);
+    assert!(
+        out.contains("inbox.md:3") && out.contains("to=global"),
+        "{out}"
+    );
+    assert!(!out.contains("from="), "{out}");
+    assert!(!out.contains("inbox.md:2"), "{out}");
+
+    let out = fx.recall(&["--pending", "nothing", "matches"]);
+    assert!(out.starts_with("no pending candidates match\n"), "{out}");
+    assert!(out.ends_with("→ projectash triage\n"), "{out}");
+}
+
+#[test]
+fn recall_pending_scope_and_limit() {
+    let fx = setup();
+    with_inbox(&fx);
+    assert_eq!(
+        fx.pending_rows(&["--pending", "--scope", "repo:libs", "blur"]),
+        pairs(&[("unreviewed", "inbox.md:2")])
+    );
+    for (scope, line) in [
+        ("global", "inbox.md:3"),
+        ("space", "inbox.md:4"),
+        ("project", "inbox.md:5"),
+    ] {
+        assert_eq!(
+            fx.pending_rows(&["--pending", "--scope", scope, "blur"]),
+            pairs(&[("unreviewed", line)]),
+            "{scope}"
+        );
+    }
+    assert!(
+        fx.pending_rows(&["--pending", "--scope", "repo:other", "blur"])
+            .is_empty()
+    );
+    assert_eq!(
+        fx.pending_rows(&["--pending", "-n", "2", "blur"]),
+        pairs(&[("unreviewed", "inbox.md:2"), ("unreviewed", "inbox.md:3"),])
+    );
+    assert_eq!(
+        fx.pending_rows(&["--pending", "-n", "1", "blur"]),
+        pairs(&[("unreviewed", "inbox.md:2")])
+    );
+}
+
+#[test]
+fn recall_pending_json_is_separate_and_plain_json_has_no_pending() {
+    let fx = setup();
+    with_inbox(&fx);
+    let ws = fx.ws.display().to_string();
+    let plain = fx.env.run(&["-C", &ws, "--json", "recall", "blur"]);
+    let plain: serde_json::Value = serde_json::from_str(&plain).unwrap();
+    assert!(plain.get("pending").is_none(), "{plain}");
+    assert!(
+        plain["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|h| h["path"] != "inbox.md"),
+        "{plain}"
+    );
+
+    let out = fx
+        .env
+        .run(&["-C", &ws, "--json", "recall", "--pending", "blur"]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "hits": [],
+            "topics": [],
+            "pending": [
+                {
+                    "unreviewed": true,
+                    "path": "inbox.md",
+                    "line": 2,
+                    "date": "2026-11-01",
+                    "target": "repo:libs",
+                    "from": "fix-x",
+                    "text": "blur kernel needs premultiplied alpha zebra",
+                },
+                {
+                    "unreviewed": true,
+                    "path": "inbox.md",
+                    "line": 3,
+                    "date": "2026-12-02",
+                    "target": "global",
+                    "from": null,
+                    "text": "blur kernel tests run on metal",
+                },
+                {
+                    "unreviewed": true,
+                    "path": "inbox.md",
+                    "line": 4,
+                    "date": "2026-12-03",
+                    "target": "space:demo",
+                    "from": "fix-y",
+                    "text": "blur kernel is slow",
+                },
+                {
+                    "unreviewed": true,
+                    "path": "inbox.md",
+                    "line": 5,
+                    "date": "2026-12-04",
+                    "target": "project",
+                    "from": "fix-x",
+                    "text": "blur kernel project candidate",
+                },
+            ],
+            "next": "projectash triage",
+        })
+    );
+
+    let scoped = fx.env.run(&[
+        "-C",
+        &ws,
+        "--json",
+        "recall",
+        "--pending",
+        "--scope",
+        "global",
+        "-n",
+        "1",
+        "blur",
+    ]);
+    let scoped: serde_json::Value = serde_json::from_str(&scoped).unwrap();
+    assert_eq!(scoped["pending"].as_array().unwrap().len(), 1, "{scoped}");
+    assert_eq!(scoped["pending"][0]["target"], "global", "{scoped}");
+}
+
+#[test]
+fn recall_pending_works_outside_a_workspace_and_triage_guides_it() {
+    let fx = setup();
+    with_inbox(&fx);
+    let out = fx.env.run(&["recall", "--pending", "zebra"]);
+    assert!(
+        out.contains("inbox.md:2") && out.contains("unreviewed"),
+        "{out}"
+    );
+    let triage = fx.env.run(&["triage"]);
+    for needle in [
+        "recall --pending",
+        "stale",
+        "duplicates",
+        "contradictions",
+        "Never delete or file candidates automatically",
+    ] {
+        assert!(triage.contains(needle), "{needle} missing:\n{triage}");
+    }
 }
 
 #[test]
